@@ -1,0 +1,6 @@
+{
+  "name": "KaijuBrawler",
+  "description": "3D platform-fighter kaiju brawler with destructible city towers, explosive hazards, projectile parry deflection, mutations, and slow-motion Kill-Cam.",
+  "requestFramePermissions": [],
+  "capabilities": []
+}
