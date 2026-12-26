@@ -2,6 +2,8 @@ import portraitPyroclast from '../assets/images/portrait_pyroclast_1798269031362
 import portraitMechaKong from '../assets/images/portrait_mecha_kong_1798269031732.jpg';
 import portraitBrambleTitan from '../assets/images/portrait_bramble_titan_1798269032087.jpg';
 import portraitCyberDrake from '../assets/images/portrait_cyber_drake_1798269032583.jpg';
+import portraitFrostYeti from '../assets/images/portrait_frost_yeti_1798275183119.jpg';
+import portraitAbyssKraken from '../assets/images/portrait_abyss_kraken_1798275183740.jpg';
 import { KaijuMutation, KaijuSpecies, MutationEffectType } from './types';
 
 export const ROSTER: KaijuSpecies[] = [
@@ -57,43 +59,72 @@ export const ROSTER: KaijuSpecies[] = [
     portraitSrc: portraitCyberDrake,
     unlockedByDefault: true,
   },
+  {
+    speciesId: 'frost_yeti',
+    monsterName: 'Yeti Glacial',
+    archetype: 'Arctic Bruiser',
+    baseWeight: 130.0,
+    walkSpeed: 9.2,
+    jumpVelocity: 12.8,
+    airControl: 0.62,
+    primaryColor: '#7dd3fc',
+    accentColor: '#e0f2fe',
+    portraitSrc: portraitFrostYeti,
+    unlockedByDefault: true,
+  },
+  {
+    speciesId: 'abyss_kraken',
+    monsterName: 'Kraken Abisal',
+    archetype: 'Abyss Controller',
+    baseWeight: 112.0,
+    walkSpeed: 10.2,
+    jumpVelocity: 13.6,
+    airControl: 0.76,
+    primaryColor: '#c084fc',
+    accentColor: '#38bdf8',
+    portraitSrc: portraitAbyssKraken,
+    unlockedByDefault: true,
+  },
 ];
 
 export const MUTATIONS: KaijuMutation[] = [
   {
-    mutationId: 'explosive_throws',
-    title: 'Explosive Throws',
-    description: 'Throws and projectiles detonate on impact in a shock radius.',
-    effectType: MutationEffectType.EXPLOSIVE_THROWS,
-    magnitude: 2.5,
-  },
-  {
     mutationId: 'boost_knockback',
-    title: 'Seismic Force',
-    description: 'Increases melee and special knockback scaling by 25%.',
+    title: 'Fuerza Sísmica',
+    description: 'Aumenta en 25% el empuje de todos tus ataques cuerpo a cuerpo y especiales.',
     effectType: MutationEffectType.BOOST_KNOCKBACK,
     magnitude: 1.25,
   },
   {
+    mutationId: 'super_armor_weight',
+    title: 'Densidad Titán',
+    description: 'Añade +35 de peso efectivo para resistir lanzamientos enemigos.',
+    effectType: MutationEffectType.SUPER_ARMOR_WEIGHT,
+    magnitude: 35.0,
+  },
+  {
     mutationId: 'building_demolisher',
-    title: 'City Wrecker',
-    description: 'Doubles damage dealt to destructible towers and hazards.',
+    title: 'Demoledor Urbano',
+    description: 'Duplica el daño contra edificios, silos, faros y peligros explosivos.',
     effectType: MutationEffectType.BUILDING_DEMOLISHER,
     magnitude: 2.0,
+    unlockRequirementLabel: 'Derrumba 3 estructuras',
+  },
+  {
+    mutationId: 'explosive_throws',
+    title: 'Lanzamientos Explosivos',
+    description: 'Los agarres y proyectiles detonan en un radio expansivo al impactar.',
+    effectType: MutationEffectType.EXPLOSIVE_THROWS,
+    magnitude: 2.5,
+    unlockRequirementLabel: '3 lanzamientos con agarre o 2 victorias',
   },
   {
     mutationId: 'parry_shockwave',
-    title: 'Parry Shockwave',
-    description: 'Successful parries unleash a radial blast pushing foes back.',
+    title: 'Onda de Parada',
+    description: 'Cada parada exitosa libera una onda radial que empuja al atacante.',
     effectType: MutationEffectType.PARRY_SHOCKWAVE,
     magnitude: 16.0,
-  },
-  {
-    mutationId: 'super_armor_weight',
-    title: 'Titan Density',
-    description: 'Adds +35 effective weight to resist enemy launch knockback.',
-    effectType: MutationEffectType.SUPER_ARMOR_WEIGHT,
-    magnitude: 35.0,
+    unlockRequirementLabel: '3 paradas exitosas o vence en Difícil',
   },
 ];
 

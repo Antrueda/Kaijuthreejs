@@ -1,70 +1,181 @@
-import { CombatState, FighterSnapshot } from '../game/types';
+import { CombatState, FighterSnapshot, StatusEffectType } from '../game/types';
 
 interface FighterHUDCardProps {
   fighter: FighterSnapshot;
   sideLabel: string;
+  inputLabel?: string;
+  maxStocks?: number;
   align: 'left' | 'right';
+  compact?: boolean;
+  highContrast?: boolean;
+  teamLabel?: 'AZUL' | 'ROJO';
 }
 
-function getDamageColor(pct: number): string {
-  if (pct >= 130) return 'text-red-400';
-  if (pct >= 80) return 'text-orange-400';
+function getDamageColor(pct: number, highContrast?: boolean): string {
+  if (pct >= 130) return highContrast ? 'text-rose-300' : 'text-red-400';
+  if (pct >= 80) return highContrast ? 'text-amber-300' : 'text-orange-400';
   if (pct >= 40) return 'text-amber-300';
-  return 'text-slate-100';
+  return 'text-white';
 }
 
 function getStateLabel(state: CombatState): string | null {
   switch (state) {
     case CombatState.PARRYING:
-      return 'Parry';
+      return 'Parada';
     case CombatState.SHIELDING:
-      return 'Shield';
+      return 'Escudo';
     case CombatState.SHIELD_BROKEN:
-      return 'Shield Broken';
+      return 'Escudo Roto';
     case CombatState.DODGING:
-      return 'Dodge';
+      return 'Esquiva';
     case CombatState.HITSTUN:
-      return 'Hitstun';
+      return 'Aturdido';
+    case CombatState.STAGGERED:
+      return '¡REMÁTALO!';
     case CombatState.LAUNCHED:
-      return 'Launched';
+      return 'Lanzado';
     case CombatState.GRABBED:
-      return 'Grabbed';
+      return 'Agarrado';
+    case CombatState.HANGING_ON_LEDGE:
+      return 'En el Borde';
     default:
       return null;
   }
 }
 
-export function FighterHUDCard({ fighter, sideLabel, align }: FighterHUDCardProps) {
+function getStatusMeta(status: StatusEffectType): { label: string; colorClass: string } {
+  switch (status) {
+    case 'burn':
+      return { label: 'Quemadura', colorClass: 'text-orange-400' };
+    case 'poison':
+      return { label: 'Veneno', colorClass: 'text-emerald-400' };
+    case 'shock':
+      return { label: 'Sobrecarga', colorClass: 'text-sky-300' };
+    case 'freeze':
+      return { label: 'Congelado', colorClass: 'text-cyan-300' };
+    case 'ink':
+      return { label: 'Tinta', colorClass: 'text-purple-300' };
+  }
+}
+
+export function FighterHUDCard({
+  fighter,
+  sideLabel,
+  inputLabel,
+  maxStocks,
+  align,
+  compact = false,
+  highContrast = false,
+  teamLabel,
+}: FighterHUDCardProps) {
   const stateLabel = getStateLabel(fighter.combatState);
+  const statusMeta = fighter.activeStatus ? getStatusMeta(fighter.activeStatus) : null;
   const shieldPct = Math.max(0, Math.min(100, (fighter.shieldHealth / fighter.maxShieldHealth) * 100));
+  const furyPct = Math.max(0, Math.min(100, fighter.furyMeter));
+  const staggerPct = Math.max(0, Math.min(100, fighter.staggerMeter));
+  const furyReady = furyPct >= 100;
+  const isDanger = fighter.damagePercent >= 120 || fighter.stocks === 1;
+  const isStaggered = fighter.combatState === CombatState.STAGGERED;
+  const stockSlots = Math.max(1, maxStocks ?? Math.max(3, fighter.stocks));
+
+  const portraitFilter = fighter.hitFlashActive
+    ? 'brightness-150 saturate-150 contrast-125'
+    : fighter.activeStatus === 'freeze'
+      ? 'hue-rotate-[175deg] saturate-150 brightness-110'
+      : fighter.activeStatus === 'ink'
+        ? 'brightness-50 contrast-150 grayscale-[40%]'
+        : isStaggered
+          ? 'sepia-[45%] saturate-150'
+          : fighter.eliminated
+            ? 'grayscale brightness-50'
+            : '';
+
+  const cardBg = highContrast ? 'bg-[#05080f]/96' : 'bg-[#0d141f]/90';
+  const cardBorder = isStaggered
+    ? 'border-yellow-300'
+    : furyReady
+      ? 'border-amber-400'
+      : isDanger && !fighter.eliminated
+        ? 'border-rose-500/85'
+        : highContrast
+          ? 'border-white/55'
+          : 'border-white/15';
 
   return (
     <div
-      className={`flex items-center gap-3 px-3 py-2.5 bg-[#0d141f]/90 border border-white/15 rounded-lg min-w-[235px] sm:min-w-[268px] ${
+      className={`flex items-center ${compact ? 'gap-2 px-2.5 py-1.5 min-w-[168px] sm:min-w-[196px]' : 'gap-3 px-3 py-2.5 min-w-[244px] sm:min-w-[292px]'} ${cardBg} border ${
+        highContrast ? 'border-2' : ''
+      } rounded-lg ${cardBorder} ${fighter.eliminated ? 'opacity-55' : ''} ${
         align === 'right' ? 'flex-row-reverse text-right' : 'flex-row text-left'
       }`}
     >
       <div
-        className="relative w-14 h-14 shrink-0 rounded-md overflow-hidden bg-slate-900 border"
-        style={{ borderColor: `${fighter.species.primaryColor}88` }}
+        className={`relative shrink-0 rounded-md overflow-hidden bg-slate-900 border transition-transform duration-75 ${
+          compact ? 'w-11 h-11' : 'w-14 h-14'
+        } ${fighter.hitFlashActive ? 'scale-105 -rotate-3' : isStaggered ? 'rotate-2' : ''}`}
+        style={{
+          borderColor: fighter.hitFlashActive
+            ? '#ef4444'
+            : isStaggered
+              ? '#fde047'
+              : isDanger
+                ? '#f43f5e'
+                : `${fighter.species.primaryColor}aa`,
+        }}
       >
         <img
           src={fighter.species.portraitSrc}
           alt={fighter.species.monsterName}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className={`w-full h-full object-cover transition-[filter] duration-75 ${portraitFilter}`}
         />
+        {fighter.hitFlashActive && (
+          <div className="absolute inset-0 bg-red-500/35 pointer-events-none" />
+        )}
+        {fighter.activeStatus === 'freeze' && (
+          <div className="absolute inset-0 bg-cyan-300/25 pointer-events-none" />
+        )}
+        {fighter.activeStatus === 'ink' && (
+          <div className="absolute inset-0 bg-purple-950/55 pointer-events-none" />
+        )}
+        {fighter.eliminated && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/55 text-[10px] font-black text-rose-400">
+            KO
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-w-0">
         <div
-          className={`flex items-center gap-2 text-xs text-slate-400 ${
+          className={`flex items-center gap-1.5 text-xs text-slate-300 ${
             align === 'right' ? 'justify-end' : 'justify-start'
           }`}
         >
-          <span className="font-semibold text-slate-200 whitespace-nowrap">{sideLabel}</span>
-          <span aria-hidden="true">·</span>
+          <span className="font-semibold text-white whitespace-nowrap">{sideLabel}</span>
+          {teamLabel && (
+            <span
+              className={`px-1 py-0.2 rounded text-[9px] font-bold whitespace-nowrap ${
+                teamLabel === 'AZUL' ? 'bg-sky-500 text-slate-950' : 'bg-rose-500 text-white'
+              }`}
+            >
+              {teamLabel}
+            </span>
+          )}
+          {fighter.isBoss && (
+            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-[10px] font-bold tracking-wider text-white whitespace-nowrap">
+              JEFE
+            </span>
+          )}
+          {!compact && <span aria-hidden="true">·</span>}
           <span className="truncate">{fighter.species.monsterName}</span>
+          {!compact && inputLabel && (
+            <>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline text-[10px] text-slate-400 truncate max-w-[92px]">
+                {inputLabel}
+              </span>
+            </>
+          )}
         </div>
 
         <div
@@ -73,22 +184,36 @@ export function FighterHUDCard({ fighter, sideLabel, align }: FighterHUDCardProp
           }`}
         >
           <span
-            className={`font-display text-3xl leading-none font-bold font-mono-tabular ${getDamageColor(
-              fighter.damagePercent
+            className={`font-display ${compact ? 'text-2xl' : 'text-3xl'} leading-none font-bold font-mono-tabular ${getDamageColor(
+              fighter.damagePercent,
+              highContrast
             )}`}
           >
             {Math.round(fighter.damagePercent)}%
           </span>
-          {stateLabel && (
-            <span className="text-xs font-medium text-amber-300 whitespace-nowrap">
+          {fighter.comboCount >= 2 ? (
+            <span className="text-[11px] font-bold text-amber-300 font-mono-tabular whitespace-nowrap">
+              {fighter.comboCount}× {compact ? '' : `(${fighter.comboDamage}%)`}
+            </span>
+          ) : stateLabel ? (
+            <span
+              className={`text-[11px] font-bold whitespace-nowrap ${
+                isStaggered ? 'text-yellow-300' : 'text-sky-300'
+              }`}
+            >
               {stateLabel}
+            </span>
+          ) : null}
+          {!compact && fighter.advantageLabel && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black tracking-wide whitespace-nowrap">
+              {fighter.advantageLabel}
             </span>
           )}
         </div>
 
-        {/* Shield health bar + stocks */}
+        {/* Shield Bar + Stocks */}
         <div
-          className={`flex items-center gap-2 mt-1.5 ${
+          className={`flex items-center gap-2 mt-1 ${
             align === 'right' ? 'flex-row-reverse' : 'flex-row'
           }`}
         >
@@ -101,11 +226,11 @@ export function FighterHUDCard({ fighter, sideLabel, align }: FighterHUDCardProp
               }}
             />
           </div>
-          <div className="flex items-center gap-1 shrink-0" aria-label={`${fighter.stocks} stocks left`}>
-            {[0, 1, 2].map((idx) => (
+          <div className="flex items-center gap-1 shrink-0" aria-label={`${fighter.stocks} vidas`}>
+            {Array.from({ length: stockSlots }).map((_, idx) => (
               <span
                 key={idx}
-                className="w-2.5 h-2.5 rounded-sm border border-white/25"
+                className="w-2.5 h-2.5 rounded-sm border border-white/30"
                 style={{
                   backgroundColor: idx < fighter.stocks ? fighter.species.primaryColor : 'rgba(255,255,255,0.08)',
                 }}
@@ -113,6 +238,126 @@ export function FighterHUDCard({ fighter, sideLabel, align }: FighterHUDCardProp
             ))}
           </div>
         </div>
+
+        {/* Fury Meter Bar */}
+        <div
+          className={`flex items-center gap-2 mt-1 ${
+            align === 'right' ? 'flex-row-reverse' : 'flex-row'
+          }`}
+        >
+          <div className="flex-1 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+            <div
+              className="h-full transition-[width] duration-100"
+              style={{
+                width: `${furyPct}%`,
+                backgroundColor: furyReady ? '#fbbf24' : fighter.species.primaryColor,
+              }}
+            />
+          </div>
+          {!compact && (
+            <span
+              className={`text-[10px] font-mono-tabular font-bold whitespace-nowrap shrink-0 ${
+                furyReady ? 'text-amber-300' : 'text-slate-400'
+              }`}
+            >
+              {furyReady ? 'FURIA LISTA' : `Furia ${furyPct}%`}
+            </span>
+          )}
+        </div>
+
+        {/* Stagger Bar */}
+        {!compact && (
+          <div
+            className={`flex items-center gap-2 mt-1 ${
+              align === 'right' ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            <div className="flex-1 h-1 bg-slate-800 rounded-sm overflow-hidden">
+              <div
+                className="h-full transition-[width] duration-100"
+                style={{
+                  width: `${isStaggered ? 100 : staggerPct}%`,
+                  backgroundColor: isStaggered ? '#fde047' : '#f59e0b',
+                }}
+              />
+            </div>
+            <span
+              className={`text-[9px] font-mono-tabular font-semibold whitespace-nowrap shrink-0 ${
+                isStaggered ? 'text-yellow-300 font-bold' : 'text-slate-400'
+              }`}
+            >
+              {isStaggered ? '¡REMATE!' : `Aturd. ${staggerPct}%`}
+            </span>
+          </div>
+        )}
+
+        {!compact && (
+          <div
+            className={`flex items-center gap-2 mt-1 text-[10px] font-mono-tabular text-slate-400 flex-wrap ${
+              align === 'right' ? 'justify-end' : 'justify-start'
+            }`}
+          >
+            <span className={fighter.jumpsRemaining > 0 ? 'text-slate-200' : 'text-slate-600'}>
+              Saltos {fighter.jumpsRemaining}/2
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className={fighter.recoveryAvailable ? 'text-emerald-400' : 'text-slate-600'}>
+              {fighter.recoveryAvailable ? 'Recup. Lista' : 'Recup. Usada'}
+            </span>
+            {fighter.carryingRubble && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-300 font-semibold whitespace-nowrap">Roca lista</span>
+              </>
+            )}
+            {!fighter.carryingRubble && fighter.nearRubble && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-200 whitespace-nowrap">F: Escombro</span>
+              </>
+            )}
+            {fighter.shieldBuffRemaining > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-sky-300 font-semibold whitespace-nowrap">
+                  Escudo+ {fighter.shieldBuffRemaining.toFixed(1)}s
+                </span>
+              </>
+            )}
+            {fighter.reflectShieldRemaining > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-cyan-300 font-semibold whitespace-nowrap">
+                  Reflejo {fighter.reflectShieldRemaining.toFixed(1)}s
+                </span>
+              </>
+            )}
+            {statusMeta && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className={`font-semibold whitespace-nowrap ${statusMeta.colorClass}`}>
+                  {statusMeta.label} {fighter.statusRemaining.toFixed(1)}s
+                </span>
+              </>
+            )}
+            {fighter.isGrabbing && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-300 font-semibold whitespace-nowrap">
+                  Lanzar {fighter.grabHoldRemaining.toFixed(1)}s
+                </span>
+              </>
+            )}
+            {fighter.combatState === CombatState.HANGING_ON_LEDGE && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-sky-300 font-semibold whitespace-nowrap">
+                  Borde {fighter.ledgeHangRemaining.toFixed(1)}s
+                </span>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
