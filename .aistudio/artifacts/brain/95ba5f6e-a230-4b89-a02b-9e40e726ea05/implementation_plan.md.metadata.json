@@ -1,0 +1,6 @@
+{
+  "summary":  "Plan de implementación para KaijuBrawler: multijugador local multi-dispositivo (teclado compartido, Xbox, PlayStation, Nintendo y controles táctiles), identidad única de ataques y efectos para los 4 Kaiju, derrumbe direccional de estructuras con escombros pisables, dificultad CPU, claridad de combate (números de daño e indicadores fuera de pantalla) y progresión local con desbloqueo de mutaciones.",
+  "updatedAt":  "2026-12-26T07:58:00.970454374Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

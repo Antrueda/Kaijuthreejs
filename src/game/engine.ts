@@ -3,6 +3,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { buildArenaBiome, BuiltBiome, BuiltStructure } from './arenaBuilder';
 import { ARENAS, getArenaById } from './arenas';
 import { SoundEngine } from './audio';
+import { calculateKnockbackSpeed } from './combat/knockback';
+import { canPerformAirRecovery } from './combat/recovery';
+import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
+import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
 import { applySkinToRig, buildKaijuRig, KaijuRig } from './kaijuModels';
 import { CHARACTER_PROFILES } from './movelist';
@@ -444,6 +448,7 @@ export class KaijuArenaEngine {
   private envRefreshTimer = 0;
 
   private frameId = 0;
+  private touchGuardTimeout: number | null = null;
   private lastTimestamp = 0;
   private elapsedClock = 0;
   private disposed = false;
@@ -601,6 +606,9 @@ export class KaijuArenaEngine {
     this.inputManager.setKeyBindings(savedSettings.keys);
 
     this.initScene();
+    if (!this.renderer) {
+      throw new Error(this.webglError ?? 'No se pudo inicializar WebGL.');
+    }
     this.loadArena(this.selectedArenaId);
     this.spawnFighters();
     this.refreshDynamicReflections();
@@ -740,7 +748,16 @@ export class KaijuArenaEngine {
       this.biome.dispose();
       this.biome = null;
     }
-    for (const h of this.hazards) this.scene.remove(h.group);
+    for (const h of this.hazards) {
+      this.scene.remove(h.group);
+      h.group.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          materials.forEach((material) => material.dispose());
+        }
+      });
+    }
     this.hazards = [];
     this.clearStatusZones();
     this.clearGroundDecals();
@@ -798,6 +815,9 @@ export class KaijuArenaEngine {
         alive: true,
       });
     }
+    // The per-hazard meshes own cloned materials; release the two templates.
+    bodyMat.dispose();
+    capMat.dispose();
   }
 
   private refreshDynamicReflections(): void {
@@ -1063,6 +1083,11 @@ export class KaijuArenaEngine {
     fighter.rig.disposables.forEach((d) => d.dispose());
     fighter.shadowDisc.geometry.dispose();
     (fighter.shadowDisc.material as THREE.Material).dispose();
+    // rubbleMesh uses the shared boulder geometry, so only its unique material is owned here.
+    const rubbleMaterials = Array.isArray(fighter.rubbleMesh.material)
+      ? fighter.rubbleMesh.material
+      : [fighter.rubbleMesh.material];
+    rubbleMaterials.forEach((material) => material.dispose());
   }
 
   private spawnFighters(): void {
@@ -1617,7 +1642,11 @@ export class KaijuArenaEngine {
       this.tryBurstBreaker(this.player);
     } else if (action === 'guard') {
       this.inputManager.setTouchGuard(true);
-      window.setTimeout(() => this.inputManager.setTouchGuard(false), 380);
+      if (this.touchGuardTimeout !== null) window.clearTimeout(this.touchGuardTimeout);
+      this.touchGuardTimeout = window.setTimeout(() => {
+        this.touchGuardTimeout = null;
+        this.inputManager.setTouchGuard(false);
+      }, 380);
     } else {
       this.inputManager.triggerTouchAction(action);
     }
@@ -2711,7 +2740,12 @@ export class KaijuArenaEngine {
   }
 
   private performAirRecovery(f: FighterEntity): void {
-    if (!f.recoveryAvailable || f.heavyChargeTimer > 0 || f.grabTarget) return;
+    if (!canPerformAirRecovery({
+      isOnFloor: f.isOnFloor,
+      recoveryAvailable: f.recoveryAvailable,
+      heavyChargeTimer: f.heavyChargeTimer,
+      hasGrabTarget: Boolean(f.grabTarget),
+    })) return;
     f.recoveryAvailable = false;
     f.recoveryAuraTimer = 0.45;
     f.attackPose = 'recovery';
@@ -3126,7 +3160,7 @@ export class KaijuArenaEngine {
     f.attackAnimTimer = 0.24;
     f.attackPose = 'grab';
 
-    const other = f.isPlayer ? this.enemy : this.player;
+    const other = this.findNearestEnemy(f);
     if (f.pos.distanceTo(other.pos) > 4.2 || other.combatState === CombatState.DODGING) {
       this.sound.playDodge();
       return;
@@ -3217,7 +3251,8 @@ export class KaijuArenaEngine {
 
   private performSpecialProjectile(f: FighterEntity): void {
     if (f.specialCooldown > 0) return;
-    f.specialCooldown = f.species.speciesId === 'cyber_drake' ? 0.72 : 1.05;
+    const tuning = getKaijuAbilityProfile(f.species.speciesId);
+    f.specialCooldown = tuning.specialCooldown;
     f.attackAnimDuration = 0.22;
     f.attackAnimTimer = 0.22;
     f.attackPose = 'jab';
@@ -3244,16 +3279,16 @@ export class KaijuArenaEngine {
       this.projectiles.push({
         mesh,
         pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * 18.0, 2.2, fwdZ * 18.0),
-        gravityScale: 0.22,
-        damage: 14.0,
-        knockback: 14.5,
-        shieldMult: 1.25,
-        radius: 1.0,
+        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        gravityScale: tuning.gravityScale,
+        damage: tuning.damage,
+        knockback: tuning.knockback,
+        shieldMult: tuning.shieldMult,
+        radius: tuning.radius,
         shooter: f,
         speciesId: 'pyroclast',
         deflectCount: 0,
-        life: 3.4,
+        life: tuning.lifetime,
       });
     } else if (f.species.speciesId === 'mecha_kong') {
       f.currentMoveLabel = 'Arco Tesla';
@@ -3274,16 +3309,16 @@ export class KaijuArenaEngine {
       this.projectiles.push({
         mesh: group,
         pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * 29.0, 0, fwdZ * 29.0),
-        gravityScale: 0,
-        damage: 11.5,
-        knockback: 12.5,
-        shieldMult: 1.85,
-        radius: 0.85,
+        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        gravityScale: tuning.gravityScale,
+        damage: tuning.damage,
+        knockback: tuning.knockback,
+        shieldMult: tuning.shieldMult,
+        radius: tuning.radius,
         shooter: f,
         speciesId: 'mecha_kong',
         deflectCount: 0,
-        life: 2.8,
+        life: tuning.lifetime,
       });
     } else if (f.species.speciesId === 'bramble_titan') {
       f.currentMoveLabel = 'Espora Bio-Tóxica';
@@ -3300,16 +3335,16 @@ export class KaijuArenaEngine {
       this.projectiles.push({
         mesh,
         pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * 19.5, 7.6, fwdZ * 19.5),
-        gravityScale: 0.72,
-        damage: 10.5,
-        knockback: 10.5,
-        shieldMult: 1.15,
-        radius: 0.85,
+        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        gravityScale: tuning.gravityScale,
+        damage: tuning.damage,
+        knockback: tuning.knockback,
+        shieldMult: tuning.shieldMult,
+        radius: tuning.radius,
         shooter: f,
         speciesId: 'bramble_titan',
         deflectCount: 0,
-        life: 3.4,
+        life: tuning.lifetime,
       });
     } else if (f.species.speciesId === 'frost_yeti') {
       f.currentMoveLabel = 'Lanza de Hielo';
@@ -3328,16 +3363,16 @@ export class KaijuArenaEngine {
       this.projectiles.push({
         mesh,
         pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * 30.0, 0.3, fwdZ * 30.0),
-        gravityScale: 0.05,
-        damage: 12.5,
-        knockback: 13.5,
-        shieldMult: 1.5,
+        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        gravityScale: tuning.gravityScale,
+        damage: tuning.damage,
+        knockback: tuning.knockback,
+        shieldMult: tuning.shieldMult,
         radius: 0.82,
         shooter: f,
         speciesId: 'frost_yeti',
         deflectCount: 0,
-        life: 2.8,
+        life: tuning.lifetime,
       });
     } else if (f.species.speciesId === 'abyss_kraken') {
       f.currentMoveLabel = 'Orbe de Tinta Abisal';
@@ -3354,16 +3389,16 @@ export class KaijuArenaEngine {
       this.projectiles.push({
         mesh,
         pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * 21.5, 5.4, fwdZ * 21.5),
-        gravityScale: 0.52,
-        damage: 11.5,
-        knockback: 11.5,
-        shieldMult: 1.3,
-        radius: 0.9,
+        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        gravityScale: tuning.gravityScale,
+        damage: tuning.damage,
+        knockback: tuning.knockback,
+        shieldMult: tuning.shieldMult,
+        radius: tuning.radius,
         shooter: f,
         speciesId: 'abyss_kraken',
         deflectCount: 0,
-        life: 3.3,
+        life: tuning.lifetime,
       });
     } else {
       // Cyber-Drake: twin angled rapid plasma orbs
@@ -3388,16 +3423,16 @@ export class KaijuArenaEngine {
         this.projectiles.push({
           mesh,
           pos: pPos,
-          vel: new THREE.Vector3(dx * 33.0, 0, dz * 33.0),
-          gravityScale: 0,
-          damage: 7.5,
-          knockback: 9.0,
-          shieldMult: 1.0,
-          radius: 0.65,
+          vel: new THREE.Vector3(dx * tuning.projectileSpeed, tuning.verticalSpeed, dz * tuning.projectileSpeed),
+          gravityScale: tuning.gravityScale,
+          damage: tuning.damage,
+          knockback: tuning.knockback,
+          shieldMult: tuning.shieldMult,
+          radius: tuning.radius,
           shooter: f,
           speciesId: 'cyber_drake',
           deflectCount: 0,
-          life: 2.4,
+          life: tuning.lifetime,
         });
       }
     }
@@ -3518,7 +3553,7 @@ export class KaijuArenaEngine {
     this.pushWaterRipple(h.pos.x, h.pos.z, 1.8);
     this.postBanner('¡EXPLOSIÓN!', '#ff6b2b');
 
-    for (const f of [this.player, this.enemy]) {
+    for (const f of this.getLivingFighters()) {
       if (f.pos.distanceTo(h.pos) <= h.blastRadius) {
         const dir = _vecC.set(f.pos.x - h.pos.x, 0, f.pos.z - h.pos.z).normalize().multiplyScalar(0.8);
         if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
@@ -3686,10 +3721,16 @@ export class KaijuArenaEngine {
             : '#fbbf24'
     );
 
-    const weightFactor = 200.0 / (target.weight + (target.shieldBuffTimer > 0 ? 155.0 : 100.0));
-    const percentScale = target.damagePercent / 10.0 + (target.damagePercent * effectiveDamage) / 20.0;
     const kbMult = isFinisherStrike ? 1.55 : target.activeStatus === 'freeze' ? 1.18 : 1.0;
-    const kbSpeed = (baseKb + percentScale * kbScaling * 0.14) * weightFactor * kbMult;
+    const kbSpeed = calculateKnockbackSpeed({
+      damagePercent: target.damagePercent,
+      effectiveDamage,
+      targetWeight: target.weight,
+      baseKnockback: baseKb,
+      scaling: kbScaling,
+      weightBonus: target.shieldBuffTimer > 0 ? 155.0 : 100.0,
+      multiplier: kbMult,
+    });
 
     const normDir = _vecA.copy(direction).normalize();
     target.vel.copy(normDir).multiplyScalar(kbSpeed);
@@ -4615,9 +4656,13 @@ export class KaijuArenaEngine {
           const team0Alive = living.some((l) => l.teamId === 0);
           const team1Alive = living.some((l) => l.teamId === 1);
           if (!team0Alive || !team1Alive) {
-            this.winnerTeam = team0Alive ? 0 : 1;
-            this.winnerFighterId = team0Alive ? this.player.id : this.enemy.id;
-            this.finishMatch(team0Alive ? 'player' : 'enemy');
+            const winningTeam = (team0Alive ? 0 : 1) as 0 | 1;
+            const winningFighter = living
+              .filter((fighter) => fighter.teamId === winningTeam)
+              .sort((a, b) => b.stocks - a.stocks || a.damagePercent - b.damagePercent || b.kos - a.kos)[0];
+            this.winnerTeam = winningTeam;
+            this.winnerFighterId = winningFighter?.id ?? (winningTeam === 0 ? this.player.id : this.enemy.id);
+            this.finishMatch(winningTeam === 0 ? 'player' : 'enemy');
             return;
           }
         } else if (living.length <= 1) {
@@ -5041,8 +5086,8 @@ export class KaijuArenaEngine {
       z.damageTickTimer -= dt;
       if (z.damageTickTimer <= 0) {
         z.damageTickTimer = 0.5;
-        for (const f of [this.player, this.enemy]) {
-          if (f === z.owner || f.pos.y > 2.2) continue;
+        for (const f of this.getLivingFighters()) {
+          if (!this.isHostile(z.owner, f) || f.pos.y > 2.2) continue;
           if (Math.hypot(f.pos.x - z.pos.x, f.pos.z - z.pos.z) <= z.radius) {
             this.applyStatusEffect(f, z.kind === 'lava' ? 'burn' : 'poison', z.kind === 'lava' ? 1.8 : 2.0);
           }
@@ -5083,7 +5128,7 @@ export class KaijuArenaEngine {
           this.screenShake = Math.max(this.screenShake, 0.65);
 
           // Knock back fighters caught under the falling tower
-          for (const f of [this.player, this.enemy]) {
+          for (const f of this.getLivingFighters()) {
             const d = Math.hypot(f.pos.x - impactX, f.pos.z - impactZ);
             if (d < 4.5 && f.pos.y < 3.0) {
               const push = _vecC.set(s.fallDir.x, 0.55, s.fallDir.z).normalize();
@@ -5187,7 +5232,7 @@ export class KaijuArenaEngine {
 
       let consumed = pu.life <= 0;
       if (!consumed) {
-        for (const f of [this.player, this.enemy]) {
+        for (const f of this.getLivingFighters()) {
           if (Math.hypot(f.pos.x - pu.pos.x, f.pos.z - pu.pos.z) <= 2.3 && Math.abs(f.pos.y - pu.pos.y) <= 3.0) {
             consumed = true;
             this.sound.playPickup();
@@ -5201,7 +5246,7 @@ export class KaijuArenaEngine {
               this.spawnFloatingDamage(f.pos, '+45% FURIA', '#fbbf24');
               this.spawnShockRing(f.pos, 0xf59e0b, 4.2, 0.32);
             } else if (pu.kind === 'orbital_laser') {
-              const other = f.isPlayer ? this.enemy : this.player;
+              const other = this.findNearestEnemy(f);
               this.spawnOrbitalLaser(f, other);
               this.spawnFloatingDamage(f.pos, 'RAYO ORBITAL', '#fb7185');
             } else if (pu.kind === 'reflect_shield') {
@@ -5436,7 +5481,7 @@ export class KaijuArenaEngine {
           this.spawnBouncingDebris(p, 0x4b5563, 5);
           this.pushWaterRipple(t.x, t.z, 1.45);
           this.damageNearbyProps(p, 5.5, 72.0);
-          for (const f of [this.player, this.enemy]) {
+          for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.6 && f.pos.y < 5.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.65, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 16.0, 18.0, 1.1, dir, null, 'Bombardeo', 1.2);
@@ -5459,7 +5504,7 @@ export class KaijuArenaEngine {
           this.spawnBouncingDebris(p, 0x2b1d1b, 6);
           this.pushWaterRipple(t.x, t.z, 1.65);
           this.damageNearbyProps(p, 5.2, 65.0);
-          for (const f of [this.player, this.enemy]) {
+          for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.3 && f.pos.y < 5.2) {
               const dir = _vecC.set(f.pos.x - t.x, 0.72, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 15.0, 19.0, 1.15, dir, null, 'Erupción', 1.15);
@@ -5481,7 +5526,7 @@ export class KaijuArenaEngine {
           this.spawnGroundDecal(t.x, t.z, 'crack', 5.4);
           this.spawnBouncingDebris(p, 0x475569, 4);
           this.pushWaterRipple(t.x, t.z, 1.55);
-          for (const f of [this.player, this.enemy]) {
+          for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.4 && f.pos.y < 6.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.58, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 13.0, 17.0, 1.1, dir, null, 'Descarga', 1.35);
@@ -5496,7 +5541,7 @@ export class KaijuArenaEngine {
       if (Math.random() < dt * 4.5) {
         this.pushWaterRipple((Math.random() - 0.5) * 32, ev.waveZ, 1.55);
       }
-      for (const f of [this.player, this.enemy]) {
+      for (const f of this.getLivingFighters()) {
         if (Math.abs(f.pos.z - ev.waveZ) <= 3.0 && f.pos.y <= 3.6 && f.wallSlamCooldown <= 0) {
           f.wallSlamCooldown = 0.65;
           const dir = _vecC.set(0, 0.35, 1).normalize();
@@ -5513,7 +5558,7 @@ export class KaijuArenaEngine {
         this.spawnSmokePlume(new THREE.Vector3(0, 0.8, 0), 0xa8a29e, 10, 2.2, 7.6, 2.4, 1.9);
         this.spawnGroundDecal((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, 'crack', 7.4);
         this.spawnBouncingDebris(new THREE.Vector3(0, 1.8, 0), 0x78716c, 8);
-        for (const f of [this.player, this.enemy]) {
+        for (const f of this.getLivingFighters()) {
           if (f.isOnFloor) {
             this.applyKaijuHit(f, 14.0, 17.5, 0.9, _vecC.set(0, 1, 0), null, 'Terremoto', 1.0);
           }
@@ -5532,7 +5577,7 @@ export class KaijuArenaEngine {
       if (Math.abs(ev.tornadoPos.x) > 22) ev.tornadoDir.x *= -1;
       if (Math.abs(ev.tornadoPos.z) > 22) ev.tornadoDir.z *= -1;
       ev.mesh.position.copy(ev.tornadoPos);
-      for (const f of [this.player, this.enemy]) {
+      for (const f of this.getLivingFighters()) {
         const d = Math.hypot(f.pos.x - ev.tornadoPos.x, f.pos.z - ev.tornadoPos.z);
         if (d < 7.0) {
           f.vel.y = Math.max(f.vel.y, 10.5);
@@ -5703,7 +5748,7 @@ export class KaijuArenaEngine {
           this.spawnGroundDecal(b.x, b.z, 'scorch', 6.4);
           this.spawnBouncingDebris(p, 0x3b2f2f, 6);
           this.damageNearbyProps(p, 6.0, 95.0);
-          for (const f of [this.player, this.enemy]) {
+          for (const f of this.getLivingFighters()) {
             if (f === b.caster) continue;
             if (Math.hypot(f.pos.x - b.x, f.pos.z - b.z) <= 5.6) {
               const dir = _vecC.set(f.pos.x - b.x, 0.72, f.pos.z - b.z).normalize();
@@ -5865,31 +5910,9 @@ export class KaijuArenaEngine {
       _camTargetLook.copy(this.killCamImpactPos);
     } else {
       const living = this.getLivingFighters();
-      let sumX = 0;
-      let sumY = 0;
-      let sumZ = 0;
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (const f of living) {
-        sumX += f.pos.x;
-        sumY += f.pos.y;
-        sumZ += f.pos.z;
-        if (f.pos.x < minX) minX = f.pos.x;
-        if (f.pos.x > maxX) maxX = f.pos.x;
-        if (f.pos.z < minZ) minZ = f.pos.z;
-        if (f.pos.z > maxZ) maxZ = f.pos.z;
-      }
-      const n = Math.max(1, living.length);
-      const midX = sumX / n;
-      const midY = Math.max(1.8, (sumY / n) * 0.8 + 1.6);
-      const midZ = sumZ / n;
-      const sep = Math.max(maxX - minX, maxZ - minZ);
-      const zoomZ = THREE.MathUtils.clamp(22.0 + sep * 0.58, 22.5, 45.0);
-      const zoomY = THREE.MathUtils.clamp(12.0 + sep * 0.3, 12.5, 24.0);
-      _camTargetPos.set(midX * 0.72, midY + zoomY, midZ * 0.58 + zoomZ);
-      _camTargetLook.set(midX * 0.78, midY, midZ * 0.65);
+      const frame = calculateDynamicCameraFrame(living.map((f) => f.pos), BLAST_HALF_W);
+      _camTargetPos.set(frame.x, frame.y, frame.z);
+      _camTargetLook.set(frame.lookX, frame.lookY, frame.lookZ);
     }
 
     const smooth = this.isSoftwareGl ? 0.35 : 1 - Math.exp(-5.5 * realDelta);
@@ -6138,8 +6161,43 @@ export class KaijuArenaEngine {
           this.gameMode !== 'practice' &&
           this.matchTime >= this.matchRules.timeLimitSeconds
         ) {
-          if (this.player.stocks === this.enemy.stocks && this.gameMode !== 'challenge' && !this.isMultiFighterMode()) {
+          if (this.gameMode !== 'challenge' && !this.isMultiFighterMode() &&
+              this.player.stocks === this.enemy.stocks) {
             this.startSuddenDeath();
+          } else if (this.isMultiFighterMode()) {
+            const living = this.getLivingFighters();
+            if (this.gameMode === 'team_2v2') {
+              const scoreTeam = (teamId: 0 | 1) => {
+                const members = living.filter((fighter) => fighter.teamId === teamId);
+                return {
+                  stocks: members.reduce((sum, fighter) => sum + fighter.stocks, 0),
+                  damage: members.reduce((sum, fighter) => sum + fighter.damagePercent, 0),
+                  kos: members.reduce((sum, fighter) => sum + fighter.kos, 0),
+                  members,
+                };
+              };
+              const team0 = scoreTeam(0);
+              const team1 = scoreTeam(1);
+              const team0Wins =
+                team0.stocks > team1.stocks ||
+                (team0.stocks === team1.stocks && team0.damage < team1.damage) ||
+                (team0.stocks === team1.stocks && team0.damage === team1.damage && team0.kos > team1.kos);
+              const winningTeam = (team0Wins ? 0 : 1) as 0 | 1;
+              const winningMembers = team0Wins ? team0.members : team1.members;
+              const winnerFighter = [...winningMembers].sort(
+                (a, b) => b.stocks - a.stocks || a.damagePercent - b.damagePercent
+              )[0] ?? (winningTeam === 0 ? this.player : this.enemy);
+              this.winnerTeam = winningTeam;
+              this.winnerFighterId = winnerFighter.id;
+              this.finishMatch(winningTeam === 0 ? 'player' : 'enemy');
+            } else {
+              const winnerFighter = [...living].sort(
+                (a, b) => b.stocks - a.stocks || a.damagePercent - b.damagePercent || b.kos - a.kos
+              )[0] ?? this.player;
+              this.winnerTeam = winnerFighter.teamId;
+              this.winnerFighterId = winnerFighter.id;
+              this.finishMatch(winnerFighter.isPlayer ? 'player' : 'enemy');
+            }
           } else {
             const pWins =
               this.player.stocks > this.enemy.stocks ||
@@ -6233,6 +6291,10 @@ export class KaijuArenaEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    if (this.touchGuardTimeout !== null) {
+      window.clearTimeout(this.touchGuardTimeout);
+      this.touchGuardTimeout = null;
+    }
     window.removeEventListener('resize', this.handleResize);
     if (this.detachInput) this.detachInput();
     this.clearProjectiles();

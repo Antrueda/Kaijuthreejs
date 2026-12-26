@@ -147,6 +147,12 @@ interface ButtonEdgeState {
   prevButtons: boolean[];
 }
 
+interface GamepadFrameCache {
+  prevButtons: boolean[];
+  curButtons: boolean[];
+  pauseTriggered: boolean;
+}
+
 export interface TouchInputState {
   moveX: number;
   moveZ: number;
@@ -162,6 +168,7 @@ export class UnifiedInputManager {
   private keyJustReleased = new Set<string>();
   private mouseJustPressed = new Set<'attack' | 'special'>();
   private gamepadEdges = new Map<number, ButtonEdgeState>();
+  private gamepadFrameCache = new Map<number, GamepadFrameCache>();
   private touch: TouchInputState = {
     moveX: 0,
     moveZ: 0,
@@ -194,10 +201,22 @@ export class UnifiedInputManager {
 
   public attach(container: HTMLElement): () => void {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        target &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+      );
+      if (isEditableTarget) return;
+
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
-      if (e.code === 'Escape' || e.code === 'KeyP') {
+
+      // P remains a pause shortcut unless the player has deliberately bound it to an action.
+      const pIsBound = [this.keyBindings.p1, this.keyBindings.p2].some((bindings) =>
+        Object.values(bindings).includes(e.code)
+      );
+      if (e.code === 'Escape' || (e.code === 'KeyP' && !pIsBound)) {
         this.onPauseRequested();
         return;
       }
@@ -380,10 +399,18 @@ export class UnifiedInputManager {
     const gp = navigator.getGamepads()[padIndex];
     if (!gp || !gp.connected) return;
 
-    const btn = (i: number) => Boolean(gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45);
-    const prev = this.gamepadEdges.get(padIndex)?.prevButtons ?? [];
-    const cur: boolean[] = [];
-    for (let i = 0; i < Math.max(16, gp.buttons.length); i++) cur[i] = btn(i);
+    let cached = this.gamepadFrameCache.get(padIndex);
+    if (!cached) {
+      const btn = (i: number) => Boolean(gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45);
+      const prevButtons = this.gamepadEdges.get(padIndex)?.prevButtons ?? [];
+      const curButtons: boolean[] = [];
+      for (let i = 0; i < Math.max(16, gp.buttons.length); i++) curButtons[i] = btn(i);
+      cached = { prevButtons, curButtons, pauseTriggered: false };
+      this.gamepadFrameCache.set(padIndex, cached);
+      this.gamepadEdges.set(padIndex, { prevButtons: curButtons });
+    }
+    const prev = cached.prevButtons;
+    const cur = cached.curButtons;
 
     const just = (i: number) => Boolean(cur[i] && !prev[i]);
     const released = (i: number) => Boolean(!cur[i] && prev[i]);
@@ -426,17 +453,17 @@ export class UnifiedInputManager {
     frame.ultimateJustPressed = just(10) || just(11);
     frame.tauntJustPressed = just(8);
 
-    if (just(9)) {
+    if (just(9) && !cached.pauseTriggered) {
+      cached.pauseTriggered = true;
       this.onPauseRequested();
     }
-
-    this.gamepadEdges.set(padIndex, { prevButtons: cur });
   }
 
   public endFrame(): void {
     this.keyJustPressed.clear();
     this.keyJustReleased.clear();
     this.mouseJustPressed.clear();
+    this.gamepadFrameCache.clear();
     this.touch.queued.clear();
     this.prevTouchGuard = this.touch.guardHeld;
   }

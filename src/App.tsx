@@ -63,6 +63,7 @@ export function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<KaijuArenaEngine | null>(null);
   const [snap, setSnap] = useState<GameSnapshot | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [initialSettings] = useState(() => loadSettings());
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(initialSettings.audio);
@@ -92,15 +93,24 @@ export function App() {
 
   useEffect(() => {
     if (!mountRef.current) return;
-    const engine = new KaijuArenaEngine(
-      mountRef.current,
-      (next) => {
-        setSnap(next);
-      },
-      (nextProgress) => {
-        setProgress(nextProgress);
-      }
-    );
+    let engine: KaijuArenaEngine;
+    try {
+      engine = new KaijuArenaEngine(
+        mountRef.current,
+        (next) => {
+          setSnap(next);
+        },
+        (nextProgress) => {
+          setProgress(nextProgress);
+        }
+      );
+    } catch (error) {
+      setEngineError(
+        error instanceof Error ? error.message : 'No se pudo iniciar el motor gráfico.'
+      );
+      return;
+    }
+    setEngineError(null);
     engineRef.current = engine;
     engine.setCpuDifficulty(cpuDifficulty);
     engine.setMatchRules(matchRules);
@@ -298,6 +308,20 @@ export function App() {
 
   const getSpeciesName = (id: KaijuSpecies['speciesId']) =>
     ROSTER.find((r) => r.speciesId === id)?.monsterName ?? id;
+
+  if (engineError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0b1018] px-6 text-slate-100">
+        <div className="w-full max-w-lg rounded-xl border border-rose-400/30 bg-slate-900 p-6 text-center">
+          <h1 className="mb-2 text-2xl font-bold text-white">No se pudo iniciar Kaiju Brawler</h1>
+          <p className="text-sm text-slate-300">{engineError}</p>
+          <p className="mt-3 text-xs text-slate-400">
+            Comprueba que tu navegador tenga WebGL 2 habilitado y que los controladores gráficos estén actualizados.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0b1018]">
