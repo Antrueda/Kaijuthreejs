@@ -1,0 +1,233 @@
+import { KaijuSpecies } from './types';
+
+export interface CommandEntry {
+  name: string;
+  input: string;
+  p2Input: string;
+  category: 'Básico' | 'Direccional' | 'Aéreo' | 'Defensa' | 'Recuperación';
+  description: string;
+}
+
+export interface CharacterCommandProfile {
+  speciesId: KaijuSpecies['speciesId'];
+  specialName: string;
+  specialDesc: string;
+  heavyName: string;
+  heavyDesc: string;
+  statusName: string;
+  statusDesc: string;
+  recoveryName: string;
+  recoveryDesc: string;
+  ultimateName: string;
+  ultimateDesc: string;
+  passiveTrait: string;
+  strengths: string;
+}
+
+export const UNIVERSAL_COMMANDS: CommandEntry[] = [
+  {
+    name: 'Combo rápido (3 golpes)',
+    input: 'Clic Izq / J (×3)',
+    p2Input: 'Num 1 / I (×3)',
+    category: 'Básico',
+    description: 'Encadena Jab 1 → Cruzado 2 → Remate 3 con retroceso fuerte y onda de choque.',
+  },
+  {
+    name: 'Golpe Fuerte Único',
+    input: 'U / E',
+    p2Input: 'Num 3 / H',
+    category: 'Básico',
+    description: 'Desata el golpe característico de cada Kaiju con efecto especial y alto daño estructural.',
+  },
+  {
+    name: 'Agarre y Lanzamiento',
+    input: 'F → WASD + F/J',
+    p2Input: 'Num 4 / ; → Flechas',
+    category: 'Básico',
+    description: 'Sujeta al rival durante 1 s frente a ti y lánzalo en la dirección elegida.',
+  },
+  {
+    name: 'Uppercut',
+    input: 'W + J (en suelo)',
+    p2Input: '↑ + Num 1 / I',
+    category: 'Direccional',
+    description: 'Eleva al rival en vertical para iniciar combos aéreos.',
+  },
+  {
+    name: 'Barrido Bajo',
+    input: 'S + J (en suelo)',
+    p2Input: '↓ + Num 1 / I',
+    category: 'Direccional',
+    description: 'Golpe raso con daño extra al escudo enemigo.',
+  },
+  {
+    name: 'Embestida Lateral',
+    input: 'A/D + J (en suelo)',
+    p2Input: '←/→ + Num 1 / I',
+    category: 'Direccional',
+    description: 'Avanza hacia adelante con un puñetazo de largo alcance.',
+  },
+  {
+    name: 'Giro Aéreo',
+    input: 'J (en el aire)',
+    p2Input: 'Num 1 / I (aire)',
+    category: 'Aéreo',
+    description: 'Ataque circular de 360° ideal para controlar espacio.',
+  },
+  {
+    name: 'Meteoro en Picada',
+    input: 'S + J (en el aire)',
+    p2Input: '↓ + Num 1 / I (aire)',
+    category: 'Aéreo',
+    description: 'Descenso veloz que estrella al rival contra el suelo con onda expansiva.',
+  },
+  {
+    name: 'Proyectil Único',
+    input: 'Clic Der / K',
+    p2Input: 'Num 2 / O',
+    category: 'Básico',
+    description: 'Habilidad a distancia propia de cada monstruo. Desviable con Parada hasta 5 veces.',
+  },
+  {
+    name: 'Doble Salto',
+    input: 'Espacio (×2)',
+    p2Input: 'Enter / Num 0 (×2)',
+    category: 'Recuperación',
+    description: 'Segundo impulso en el aire para reposicionarte o volver desde el borde.',
+  },
+  {
+    name: 'Recuperación Aérea',
+    input: 'W + K / W + Clic Der',
+    p2Input: '↑ + Num 2 / O',
+    category: 'Recuperación',
+    description: 'Impulso vertical energético hacia el centro de la arena. Se recarga al tocar suelo o escombros.',
+  },
+  {
+    name: 'Parada y Escudo',
+    input: 'Shift Izq',
+    p2Input: 'Shift Der / M',
+    category: 'Defensa',
+    description: 'Los primeros 0.18 s desvían ataques y proyectiles; mantener despliega el escudo.',
+  },
+  {
+    name: 'Esquiva / Esquiva Aérea',
+    input: 'Ctrl Izq / L',
+    p2Input: 'Num 5 / Ctrl Der',
+    category: 'Defensa',
+    description: 'Desplazamiento rápido con invulnerabilidad momentánea.',
+  },
+  {
+    name: 'Definitiva de Furia (100%)',
+    input: 'Q / R',
+    p2Input: 'Num 6 / /',
+    category: 'Básico',
+    description: 'Al llenar la barra de Furia, desata una cinemática con zoom y ataque definitivo único.',
+  },
+  {
+    name: 'Recoger y Lanzar Escombros',
+    input: 'F (cerca de escombros) → F/J/U',
+    p2Input: 'Num 4 / ; → Num 1/4',
+    category: 'Básico',
+    description: 'Arranca un bloque de un edificio derrumbado y lánzalo en tu dirección de movimiento.',
+  },
+  {
+    name: 'Sujeción al Borde',
+    input: 'Automático al caer · Espacio/W/J',
+    p2Input: 'Automático · Enter/↑/Num 1',
+    category: 'Recuperación',
+    description: 'Al caer cerca del filo de la arena te sujetas al borde; pulsa Salto/Arriba para subir, Ataque para golpear o Abajo para soltarte.',
+  },
+];
+
+export const CHARACTER_PROFILES: Record<KaijuSpecies['speciesId'], CharacterCommandProfile> = {
+  pyroclast: {
+    speciesId: 'pyroclast',
+    specialName: 'Meteoro de Magma',
+    specialDesc: 'Bola de fuego pesada que deja un charco de lava temporal (3.5 s) al impactar.',
+    heavyName: 'Erupción Tectónica',
+    heavyDesc: 'Puñetazo sísmico radial 360° que quema rivales y demuele edificios con daño extra.',
+    statusName: 'Quemadura Térmica',
+    statusDesc: 'Inflige ticks continuos de daño ígneo y chispas de brasa al objetivo.',
+    recoveryName: 'Erupción Propulsora',
+    recoveryDesc: 'Salto térmico vertical con explosión al despegar.',
+    ultimateName: 'Cataclismo Volcánico',
+    ultimateDesc: 'Onda expansiva ígnea masiva que genera 3 charcos de lava, quema y derrumba estructuras cercanas.',
+    passiveTrait: 'Peso alto (125) · Gran resistencia al lanzamiento',
+    strengths: 'Control de zona con lava, derrumbe de edificios y remates explosivos.',
+  },
+  mecha_kong: {
+    speciesId: 'mecha_kong',
+    specialName: 'Arco Tesla',
+    specialDesc: 'Pulso eléctrico de alta velocidad con daño multiplicado contra escudos.',
+    heavyName: 'Sobrecarga Sísmica',
+    heavyDesc: 'Embestida frontal electrificada de largo alcance que desestabiliza el escudo.',
+    statusName: 'Sobrecarga Eléctrica',
+    statusDesc: 'Añade micro-parálisis y hitstun extra con descargas visibles.',
+    recoveryName: 'Impulso Tesla',
+    recoveryDesc: 'Propulsión diagonal potente desde las bobinas dorsales.',
+    ultimateName: 'Pulso EMP Gigante',
+    ultimateDesc: 'Domo electromagnético gigante que destroza escudos, sobrecarga al rival y lo catapulta lejos.',
+    passiveTrait: 'Equilibrado (115) · Presión cuerpo a cuerpo',
+    strengths: 'Romper escudos, castigar paradas y lanzamientos direccionales.',
+  },
+  bramble_titan: {
+    speciesId: 'bramble_titan',
+    specialName: 'Espora Bio-Tóxica',
+    specialDesc: 'Proyectil parabólico que libera una nube de esporas tóxicas (3.0 s) al caer.',
+    heavyName: 'Azote de Raíces',
+    heavyDesc: 'Golpe ancho frontal con brote de raíces que cubre gran distancia.',
+    statusName: 'Veneno de Esporas',
+    statusDesc: 'Ralentiza al rival y aplica daño gradual mientras esté contaminado.',
+    recoveryName: 'Estallido de Raíces',
+    recoveryDesc: 'Salto ascendente robusto ideal para resistir presión en el borde.',
+    ultimateName: 'Bosque Abisal',
+    ultimateDesc: 'Despliega 3 nubes tóxicas radiales, reduce 18% tu propio daño y lanza a los rivales cercanos.',
+    passiveTrait: 'Peso máximo (135) · Tanque difícil de expulsar',
+    strengths: 'Negación de espacio, ralentización y duelos de desgaste.',
+  },
+  cyber_drake: {
+    speciesId: 'cyber_drake',
+    specialName: 'Doble Orbe Hiper-Cian',
+    specialDesc: 'Ráfaga doble veloz en ángulo cerrado ideal para presionar y forzar desvíos.',
+    heavyName: 'Corte Supersónico',
+    heavyDesc: 'Tajo energético alado con impulso frontal rápido usable en suelo o aire.',
+    statusName: 'Sobremarcha Cian',
+    statusDesc: 'Rastro de plasma que favorece persecuciones rápidas y combos aéreos.',
+    recoveryName: 'Postcombustión Alada',
+    recoveryDesc: 'El impulso aéreo de mayor altura y control horizontal del plantel.',
+    ultimateName: 'Barrage Hiper-Sónico',
+    ultimateDesc: 'Dispara un abanico veloz de 5 orbes de plasma de alto impacto seguido de un impulso frontal.',
+    passiveTrait: 'Control aéreo superior (0.85) · Velocidad líder (12.0)',
+    strengths: 'Ráfagas rápidas, juego aéreo 360° y cobertura en arenas de 60×60 m.',
+  },
+  frost_yeti: {
+    speciesId: 'frost_yeti',
+    specialName: 'Lanza de Hielo',
+    specialDesc: 'Proyectil glacial veloz que aplica choque eléctrico por frío y atraviesa el viento.',
+    heavyName: 'Avalancha Polar',
+    heavyDesc: 'Impacto sísmico ártico frontal que deja grietas, empuja con fuerza y aturde.',
+    statusName: 'Escarcha Estática',
+    statusDesc: 'Congela brevemente al rival y dispara reacciones con Fuego o Veneno.',
+    recoveryName: 'Salto Ventisca',
+    recoveryDesc: 'Impulso vertical potente envuelto en cristales de hielo.',
+    ultimateName: 'Era Glacial',
+    ultimateDesc: 'Explosión radial polar masiva con cristales gigantes, choque glacial y alto retroceso.',
+    passiveTrait: 'Peso muy alto (130) · Gran poder de choque',
+    strengths: 'Intercambiar golpes fuertes, resistir lanzamientos y detonar Sobrecargas.',
+  },
+  abyss_kraken: {
+    speciesId: 'abyss_kraken',
+    specialName: 'Orbe de Tinta Abisal',
+    specialDesc: 'Esfera bioluminiscente parabólica que crea una nube tóxica al impactar.',
+    heavyName: 'Maelstrom Abisal',
+    heavyDesc: 'Barrido giratorio con tentáculos que atrae ligeramente al rival y lo envenena.',
+    statusName: 'Tinta Neurotóxica',
+    statusDesc: 'Drena con daño gradual y detona reacciones tóxicas o cortocircuitos.',
+    recoveryName: 'Propulsión Sifón',
+    recoveryDesc: 'Ascenso ágil y elusivo impulsado por chorros abisales.',
+    ultimateName: 'Furia del Abismo',
+    ultimateDesc: 'Vórtice abisal que atrae al oponente, libera esporas tóxicas, aplica choque y lo expulsa.',
+    passiveTrait: 'Control aéreo alto (0.76) · Gran alcance de barrido',
+    strengths: 'Atracción de rivales, control de zona y reacciones elementales en cadena.',
+  },
+};
