@@ -21,6 +21,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
     guard: 'ShiftLeft',
     ultimate: 'KeyQ',
     taunt: 'KeyT',
+    run: 'KeyC',
   },
   p2: {
     attack: 'Numpad1',
@@ -32,6 +33,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
     guard: 'ShiftRight',
     ultimate: 'Numpad6',
     taunt: 'Numpad7',
+    run: 'Numpad8',
   },
 };
 
@@ -135,6 +137,8 @@ export function formatKeyCode(code: string): string {
   if (code === 'Space') return 'Espacio';
   if (code === 'ShiftLeft') return 'Shift Izq';
   if (code === 'ShiftRight') return 'Shift Der';
+  if (code === 'AltLeft') return 'Alt Izq';
+  if (code === 'AltRight') return 'Alt Der';
   if (code === 'ControlLeft') return 'Ctrl Izq';
   if (code === 'ControlRight') return 'Ctrl Der';
   if (code === 'Enter') return 'Enter';

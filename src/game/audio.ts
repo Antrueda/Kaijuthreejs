@@ -25,6 +25,8 @@ export class SoundEngine {
   private musicArena: ArenaId = 'city';
   private musicFuryMode = false;
   private musicPlaying = false;
+  private activeHitVoices = 0;
+  private readonly maxHitVoices = 8;
   public muted = false;
   public mix: AudioSettings = { ...DEFAULT_AUDIO_SETTINGS };
 
@@ -204,7 +206,8 @@ export class SoundEngine {
 
   public playHit(intensity = 1, comboPitchBoost = 0): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || this.activeHitVoices >= this.maxHitVoices) return;
+    this.activeHitVoices += 1;
     const now = ctx.currentTime;
     const vol = this.gainFor('combat', Math.min(0.45, 0.2 + intensity * 0.1));
     const pitch = 1 + comboPitchBoost * 0.16;
@@ -217,6 +220,9 @@ export class SoundEngine {
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
     osc.connect(gain).connect(ctx.destination);
+    osc.onended = () => {
+      this.activeHitVoices = Math.max(0, this.activeHitVoices - 1);
+    };
     osc.start(now);
     osc.stop(now + 0.21);
 

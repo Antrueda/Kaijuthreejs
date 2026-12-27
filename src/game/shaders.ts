@@ -14,6 +14,7 @@ export interface FlakeMaterialOptions {
   map?: THREE.Texture;
   normalMap?: THREE.Texture;
   roughnessMap?: THREE.Texture;
+  emissiveMap?: THREE.Texture;
   envMap?: THREE.Texture | null;
   envMapIntensity?: number;
 }
@@ -30,6 +31,7 @@ export function createClearcoatFlakeMaterial(opts: FlakeMaterialOptions): THREE.
     map: opts.map ?? null,
     normalMap: opts.normalMap ?? null,
     roughnessMap: opts.roughnessMap ?? null,
+    emissiveMap: opts.emissiveMap ?? null,
     envMap: opts.envMap ?? null,
     envMapIntensity: opts.envMapIntensity ?? 1.25,
   });

@@ -6,6 +6,7 @@ interface TouchControlsOverlayProps {
   tauntReady?: boolean;
   onMove: (x: number, z: number) => void;
   onGuard: (held: boolean) => void;
+  onRun: (held: boolean) => void;
   onAction: (
     action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ) => void;
@@ -19,12 +20,14 @@ export function TouchControlsOverlay({
   tauntReady = true,
   onMove,
   onGuard,
+  onRun,
   onAction,
 }: TouchControlsOverlayProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const pointerIdRef = useRef<number | null>(null);
   const [thumb, setThumb] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [guardActive, setGuardActive] = useState(false);
+  const [runActive, setRunActive] = useState(false);
 
   const updateFromClientPoint = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -73,6 +76,21 @@ export function TouchControlsOverlay({
     onAction(action);
   };
 
+  const handleRunDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setRunActive(true);
+    onRun(true);
+  };
+
+  const handleRunEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setRunActive(false);
+    onRun(false);
+  };
+
   const handleGuardDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -94,23 +112,39 @@ export function TouchControlsOverlay({
       aria-label="Controles táctiles"
     >
       {/* Left Virtual Joystick */}
-      <div
-        ref={padRef}
-        onPointerDown={handlePadDown}
-        onPointerMove={handlePadMove}
-        onPointerUp={handlePadEnd}
-        onPointerCancel={handlePadEnd}
-        className="pointer-events-auto relative w-28 h-28 rounded-full bg-[#0d141f]/80 border border-white/20 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
-        role="application"
-        aria-label="Joystick de movimiento"
-      >
-        <div className="absolute w-14 h-14 rounded-full border border-white/10 pointer-events-none" />
-        <div className="absolute inset-x-3 top-1/2 h-px bg-white/10 pointer-events-none" />
-        <div className="absolute inset-y-3 left-1/2 w-px bg-white/10 pointer-events-none" />
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
         <div
-          className="w-11 h-11 rounded-full bg-amber-500/90 border border-amber-200/80 shadow-md pointer-events-none"
-          style={{ transform: `translate(${thumb.x}px, ${thumb.y}px)` }}
-        />
+          ref={padRef}
+          onPointerDown={handlePadDown}
+          onPointerMove={handlePadMove}
+          onPointerUp={handlePadEnd}
+          onPointerCancel={handlePadEnd}
+          className="relative w-28 h-28 rounded-full bg-[#0d141f]/80 border border-white/20 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+          role="application"
+          aria-label="Joystick de movimiento"
+        >
+          <div className="absolute w-14 h-14 rounded-full border border-white/10 pointer-events-none" />
+          <div className="absolute inset-x-3 top-1/2 h-px bg-white/10 pointer-events-none" />
+          <div className="absolute inset-y-3 left-1/2 w-px bg-white/10 pointer-events-none" />
+          <div
+            className="w-11 h-11 rounded-full bg-amber-500/90 border border-amber-200/80 shadow-md pointer-events-none"
+            style={{ transform: `translate(${thumb.x}px, ${thumb.y}px)` }}
+          />
+        </div>
+        <button
+          type="button"
+          onPointerDown={handleRunDown}
+          onPointerUp={handleRunEnd}
+          onPointerCancel={handleRunEnd}
+          onLostPointerCapture={handleRunEnd}
+          className={`min-w-[112px] min-h-[42px] px-4 rounded-lg border text-xs font-bold tracking-wide touch-none cursor-pointer transition-colors ${
+            runActive
+              ? 'bg-amber-400 border-amber-100 text-slate-950'
+              : 'bg-[#0d141f]/85 border-amber-400/40 text-amber-200 active:bg-amber-400 active:text-slate-950'
+          }`}
+        >
+          {runActive ? 'CORRIENDO' : 'MANTENER: CORRER'}
+        </button>
       </div>
 
       {/* Right Action Cluster (all >= 44px touch targets) */}

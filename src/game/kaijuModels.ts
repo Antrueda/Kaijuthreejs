@@ -1,10 +1,72 @@
 import * as THREE from 'three';
 import { createClearcoatFlakeMaterial } from './shaders';
 import { KaijuSpecies } from './types';
+import { buildPyroclastProductionModel } from './models/pyroclastProduction';
+
+
+interface PyroclastSurfaceTextureSet {
+  obsidianColor: THREE.Texture;
+  obsidianNormal: THREE.Texture;
+  obsidianRoughness: THREE.Texture;
+  obsidianEmissive: THREE.Texture;
+  basaltColor: THREE.Texture;
+  basaltNormal: THREE.Texture;
+  basaltRoughness: THREE.Texture;
+}
+
+// Shared, image-backed maps are loaded once and intentionally outlive individual
+// fighter rigs; each rig owns its materials, while these GPU textures are shared.
+let pyroclastSurfaceTextureSet: PyroclastSurfaceTextureSet | null = null;
+function getPyroclastSurfaceTextures(): PyroclastSurfaceTextureSet {
+  if (pyroclastSurfaceTextureSet) return pyroclastSurfaceTextureSet;
+  const loader = new THREE.TextureLoader();
+  const load = (file: string, color = false): THREE.Texture => {
+    const texture = loader.load(`/assets/kaiju/pyroclast/textures/${file}`);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = 8;
+    if (color) texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  };
+  pyroclastSurfaceTextureSet = {
+    obsidianColor: load('obsidian_basecolor.png', true),
+    obsidianNormal: load('obsidian_normal.png'),
+    obsidianRoughness: load('obsidian_roughness.png'),
+    obsidianEmissive: load('obsidian_emissive.png', true),
+    basaltColor: load('basalt_basecolor.png', true),
+    basaltNormal: load('basalt_normal.png'),
+    basaltRoughness: load('basalt_roughness.png'),
+  };
+  return pyroclastSurfaceTextureSet;
+}
+
+export interface SecondaryRigMotion {
+  group: THREE.Group;
+  axis: 'x' | 'y' | 'z';
+  amplitude: number;
+  frequency: number;
+  phase: number;
+  baseRotation: number;
+  kind?: 'appendage' | 'fur' | 'scale' | 'vine' | 'tentacle' | 'crystal';
+}
+
+export interface FacialBrowRig {
+  group: THREE.Group;
+  side: number;
+  baseY: number;
+}
 
 export interface KaijuRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  headGroup: THREE.Group;
+  jawGroup: THREE.Group | null;
+  expressionEyes: THREE.Mesh[];
+  expressionEyeMaterials: THREE.MeshStandardMaterial[];
+  expressionBrows: FacialBrowRig[];
+  expressionAccentColor: number;
+  secondaryMotion: SecondaryRigMotion[];
+  tentacleJoints: THREE.Group[][];
   leftArm: THREE.Group;
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
@@ -20,7 +82,214 @@ export interface KaijuRig {
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   reflectiveMaterials: THREE.MeshPhysicalMaterial[];
   baseEmissiveColors: number[];
+  baseReflectiveEnvIntensities: number[];
   disposables: Array<{ dispose: () => void }>;
+}
+
+function addFurTufts(
+  parent: THREE.Group,
+  material: THREE.Material,
+  disposables: Array<{ dispose: () => void }>,
+  center: THREE.Vector3,
+  count: number,
+  spread: THREE.Vector3,
+  seed = 1,
+  secondaryMotion?: SecondaryRigMotion[],
+  motionStride = 4,
+): void {
+  // Lightweight, individually visible fur clumps. Their varied lean and length
+  // break up the old smooth primitive silhouette without requiring a particle system.
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.399963 + seed * 0.71;
+    const v = ((i * 37 + seed * 13) % 101) / 100;
+    const tuft = trackMesh(
+      new THREE.ConeGeometry(0.045 + v * 0.035, 0.22 + v * 0.2, 5),
+      material,
+      disposables,
+      true,
+      true
+    );
+    const tuftPosition = new THREE.Vector3(
+      center.x + Math.cos(a) * spread.x * (0.35 + v * 0.65),
+      center.y + Math.sin(a * 1.7) * spread.y * (0.35 + v * 0.65),
+      center.z + Math.sin(a) * spread.z * (0.35 + v * 0.65)
+    );
+    const tuftRotation = new THREE.Euler(0.25 + Math.sin(a) * 0.5, a, Math.cos(a) * 0.55);
+    if (secondaryMotion && i % Math.max(1, motionStride) === 0) {
+      // Only a bounded subset of clumps receives its own pivot. This gives the
+      // Yeti visible fur lag without creating a per-strand simulation.
+      const pivot = new THREE.Group();
+      pivot.position.copy(tuftPosition);
+      pivot.rotation.copy(tuftRotation);
+      tuft.position.set(0, 0, 0);
+      pivot.add(tuft);
+      parent.add(pivot);
+      secondaryMotion.push({
+        group: pivot, axis: 'z', amplitude: 0.025 + v * 0.018,
+        frequency: 3.4 + v * 2.2, phase: a + seed, baseRotation: 0, kind: 'fur',
+      });
+    } else {
+      tuft.position.copy(tuftPosition);
+      tuft.rotation.copy(tuftRotation);
+      parent.add(tuft);
+    }
+  }
+}
+
+function addScalePlates(
+  parent: THREE.Group,
+  material: THREE.Material,
+  disposables: Array<{ dispose: () => void }>,
+  rows: number,
+  columns: number,
+  width: number,
+  height: number,
+  z: number,
+  yStart: number,
+  seed = 0,
+  secondaryMotion?: SecondaryRigMotion[],
+  motionStride = 5,
+): void {
+  // Overlapping flattened plates create a readable reptilian scale pattern.
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) {
+      const offset = row % 2 ? width * 0.48 : 0;
+      const plate = trackMesh(
+        new THREE.SphereGeometry(1, 7, 5),
+        material,
+        disposables,
+        true,
+        true
+      );
+      plate.scale.set(width * (0.28 + ((row + col + seed) % 3) * 0.035), height, 0.045);
+      const platePosition = new THREE.Vector3(
+        -width * (columns - 1) * 0.5 + col * width + offset,
+        yStart - row * height * 1.55,
+        z,
+      );
+      const plateRotation = ((col + row + seed) % 2 ? 1 : -1) * 0.12;
+      if (secondaryMotion && (row * columns + col) % Math.max(1, motionStride) === 0) {
+        const pivot = new THREE.Group();
+        pivot.position.copy(platePosition);
+        plate.position.set(0, 0, 0);
+        plate.rotation.z = plateRotation;
+        pivot.add(plate);
+        parent.add(pivot);
+        secondaryMotion.push({
+          group: pivot, axis: 'z', amplitude: 0.012 + ((row + col + seed) % 3) * 0.004,
+          frequency: 5.2 + (row % 2) * 0.8, phase: (row * columns + col) * 0.71 + seed,
+          baseRotation: 0, kind: 'scale',
+        });
+      } else {
+        plate.position.copy(platePosition);
+        plate.rotation.z = plateRotation;
+        parent.add(plate);
+      }
+    }
+  }
+}
+
+function addCurvedTentacle(
+  parent: THREE.Group,
+  material: THREE.Material,
+  disposables: Array<{ dispose: () => void }>,
+  position: THREE.Vector3,
+  side: number,
+  phase: number
+): THREE.Group[] {
+  // Three nested pivots create a genuinely articulated tentacle rather than
+  // rotating one rigid curved tube. Each link carries its own suckers.
+  const root = new THREE.Group();
+  root.position.copy(position);
+  root.rotation.y = phase * 0.08;
+  parent.add(root);
+  const joints: THREE.Group[] = [root];
+  const lengths = [0.38, 0.34, 0.3];
+  let cursor = root;
+  const suckerGeo = new THREE.SphereGeometry(0.064, 8, 6);
+
+  lengths.forEach((length, index) => {
+    const segment = trackMesh(
+      new THREE.CylinderGeometry(0.075 - index * 0.012, 0.09 - index * 0.012, length, 8),
+      material,
+      disposables,
+      false,
+      true
+    );
+    segment.position.set(0, -length * 0.5, 0);
+    cursor.add(segment);
+
+    for (let row = 0; row < 2; row++) {
+      const sucker = trackMesh(suckerGeo.clone(), material, disposables, false, false);
+      sucker.scale.set(1.1, 0.28, 1.25);
+      sucker.position.set(side * (0.074 - index * 0.01), -length * (0.34 + row * 0.34), 0.035);
+      cursor.add(sucker);
+    }
+
+    if (index < lengths.length - 1) {
+      const next = new THREE.Group();
+      next.position.set(side * (0.045 + index * 0.025), -length, 0.015);
+      cursor.add(next);
+      joints.push(next);
+      cursor = next;
+    }
+  });
+  return joints;
+}
+
+function createArticulatedJaw(
+  parent: THREE.Group,
+  material: THREE.Material,
+  disposables: Array<{ dispose: () => void }>,
+  position: THREE.Vector3,
+  size: THREE.Vector3,
+  fangMaterial?: THREE.Material
+): THREE.Group {
+  const jaw = new THREE.Group();
+  jaw.position.copy(position);
+  const plate = trackMesh(new THREE.BoxGeometry(size.x, size.y, size.z), material, disposables, true, true);
+  plate.position.set(0, -size.y * 0.22, size.z * 0.42);
+  jaw.add(plate);
+  if (fangMaterial) {
+    const fangGeometry = new THREE.ConeGeometry(0.045, 0.16, 5);
+    for (const side of [-1, 1]) {
+      const fang = trackMesh(fangGeometry.clone(), fangMaterial, disposables, false, false);
+      fang.position.set(side * size.x * 0.28, size.y * 0.05, size.z * 0.78);
+      fang.rotation.x = Math.PI;
+      jaw.add(fang);
+    }
+  }
+  parent.add(jaw);
+  return jaw;
+}
+
+function addVineWrap(
+  parent: THREE.Group,
+  material: THREE.Material,
+  disposables: Array<{ dispose: () => void }>,
+  side: number,
+  secondaryMotion?: SecondaryRigMotion[],
+): void {
+  const vineGroup = new THREE.Group();
+  parent.add(vineGroup);
+  if (secondaryMotion) secondaryMotion.push({ group: vineGroup, axis: 'z', amplitude: 0.018, frequency: 2.2, phase: side * 0.7, baseRotation: 0, kind: 'vine' });
+  const points: THREE.Vector3[] = [];
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const angle = t * Math.PI * 3.2 + side * 0.5;
+    points.push(new THREE.Vector3(Math.cos(angle) * 0.22, -0.12 - t * 1.02, 0.12 + Math.sin(angle) * 0.18));
+  }
+  const curve = new THREE.CatmullRomCurve3(points);
+  const vine = trackMesh(new THREE.TubeGeometry(curve, 32, 0.045, 5, false), material, disposables, true, true);
+  vineGroup.add(vine);
+
+  const thornGeo = new THREE.ConeGeometry(0.07, 0.2, 5);
+  [0.22, 0.54, 0.82].forEach((t, index) => {
+    const thorn = trackMesh(thornGeo.clone(), material, disposables);
+    thorn.position.copy(curve.getPointAt(t));
+    thorn.rotation.set(0.25, index * 1.7, side > 0 ? -0.55 : 0.55);
+    vineGroup.add(thorn);
+  });
 }
 
 function trackMesh(
@@ -41,6 +310,27 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 2.4, 0);
+  bodyGroup.add(headGroup);
+  let jawGroup: THREE.Group | null = null;
+  const secondaryMotion: SecondaryRigMotion[] = [];
+  const tentacleJoints: THREE.Group[][] = [];
+  const expressionEyes: THREE.Mesh[] = [];
+  const expressionEyeMaterials: THREE.MeshStandardMaterial[] = [];
+  const expressionBrows: FacialBrowRig[] = [];
+
+  // Per-species facial lighting follows each concept-art palette. The actual eye
+  // shapes remain species-authored; these small lenses add readable expression.
+  const faceConfig: Record<KaijuSpecies['speciesId'], { x: number; y: number; z: number; accent: number }> = {
+    pyroclast: { x: 0.22, y: 0.08, z: 0.675, accent: 0xff5a24 },
+    mecha_kong: { x: 0.18, y: 0.02, z: 0.675, accent: 0x59eaff },
+    bramble_titan: { x: 0.20, y: 0.06, z: 0.585, accent: 0x9bfa55 },
+    cyber_drake: { x: 0.13, y: 0.14, z: 0.465, accent: 0x49eeff },
+    frost_yeti: { x: 0.22, y: 0.10, z: 0.625, accent: 0xa7edff },
+    abyss_kraken: { x: 0.22, y: -0.02, z: 0.545, accent: 0x50f0e7 },
+  };
+  const expressionAccentColor = faceConfig[species.speciesId].accent;
 
   const leftArm = new THREE.Group();
   const rightArm = new THREE.Group();
@@ -62,124 +352,68 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
   };
 
   if (species.speciesId === 'pyroclast') {
+    const surfaceTextures = getPyroclastSurfaceTextures();
     const obsidianMat = registerMat(
       createClearcoatFlakeMaterial({
-        color: 0x2a2524,
-        roughness: 0.56,
-        metalness: 0.28,
-        clearcoat: 0.65,
-        clearcoatRoughness: 0.22,
-        flakeScale: 24,
-        flakeIntensity: 0.42,
-        flakeColor: 0xff8c42,
+        // The generated albedo already carries the charcoal/obsidian palette.
+        color: 0xffffff,
+        roughness: 0.78,
+        metalness: 0.34,
+        clearcoat: 0.82,
+        clearcoatRoughness: 0.2,
+        flakeScale: 30,
+        flakeIntensity: 0.34,
+        flakeColor: 0xff8744,
+        map: surfaceTextures.obsidianColor,
+        normalMap: surfaceTextures.obsidianNormal,
+        roughnessMap: surfaceTextures.obsidianRoughness,
+        emissiveMap: surfaceTextures.obsidianEmissive,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.25,
         envMap,
-        envMapIntensity: 0.9,
+        envMapIntensity: 1.05,
       })
     );
     const plateMat = registerMat(
       createClearcoatFlakeMaterial({
-        color: 0x3b2f2c,
-        roughness: 0.45,
+        color: 0xffffff,
+        roughness: 0.68,
         metalness: 0.42,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.14,
-        flakeScale: 30,
-        flakeIntensity: 0.5,
-        flakeColor: 0xffaa44,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.15,
+        flakeScale: 34,
+        flakeIntensity: 0.42,
+        flakeColor: 0xffa24a,
+        map: surfaceTextures.basaltColor,
+        normalMap: surfaceTextures.basaltNormal,
+        roughnessMap: surfaceTextures.basaltRoughness,
         envMap,
-        envMapIntensity: 1.1,
+        envMapIntensity: 1.2,
       })
     );
     const magmaMat = registerMat(
       new THREE.MeshStandardMaterial({
-        color: 0xff590d,
-        emissive: 0xff4500,
-        emissiveIntensity: 1.6,
-        roughness: 0.35,
-        metalness: 0.05,
+        color: 0xff6418,
+        emissive: 0xff3b08,
+        emissiveIntensity: 2.0,
+        roughness: 0.28,
+        metalness: 0.08,
       })
     );
 
-    const legGeo = new THREE.CylinderGeometry(0.32, 0.42, 0.95, 8);
-    const lLeg = trackMesh(legGeo, obsidianMat, disposables);
-    lLeg.position.set(0, 0.475, 0);
-    leftLeg.position.set(-0.46, 0, 0);
-    leftLeg.add(lLeg);
-    bodyGroup.add(leftLeg);
-
-    const rLeg = trackMesh(legGeo.clone(), obsidianMat, disposables);
-    rLeg.position.set(0, 0.475, 0);
-    rightLeg.position.set(0.46, 0, 0);
-    rightLeg.add(rLeg);
-    bodyGroup.add(rightLeg);
-
-    const torso = trackMesh(new THREE.BoxGeometry(1.38, 1.32, 1.04), obsidianMat, disposables);
-    torso.position.set(0, 1.48, 0);
-    bodyGroup.add(torso);
-
-    const core = trackMesh(new THREE.BoxGeometry(0.86, 0.62, 0.18), magmaMat, disposables, false);
-    core.position.set(0, 1.56, 0.52);
-    bodyGroup.add(core);
-
-    const pauldronGeo = new THREE.ConeGeometry(0.48, 0.68, 5);
-    const lPauld = trackMesh(pauldronGeo, plateMat, disposables);
-    lPauld.position.set(-0.82, 2.08, 0);
-    lPauld.rotation.z = 0.45;
-    bodyGroup.add(lPauld);
-
-    const rPauld = trackMesh(pauldronGeo.clone(), plateMat, disposables);
-    rPauld.position.set(0.82, 2.08, 0);
-    rPauld.rotation.z = -0.45;
-    bodyGroup.add(rPauld);
-
-    const head = trackMesh(new THREE.BoxGeometry(0.82, 0.72, 0.88), obsidianMat, disposables);
-    head.position.set(0, 2.42, 0.18);
-    bodyGroup.add(head);
-
-    const jaw = trackMesh(new THREE.BoxGeometry(0.7, 0.24, 0.72), magmaMat, disposables, false);
-    jaw.position.set(0, 2.12, 0.34);
-    bodyGroup.add(jaw);
-
-    const eyeGeo = new THREE.BoxGeometry(0.18, 0.1, 0.1);
-    const eyeL = trackMesh(eyeGeo, magmaMat, disposables, false);
-    eyeL.position.set(-0.22, 2.48, 0.61);
-    const eyeR = trackMesh(eyeGeo.clone(), magmaMat, disposables, false);
-    eyeR.position.set(0.22, 2.48, 0.61);
-    bodyGroup.add(eyeL, eyeR);
-
-    const spineGeo = new THREE.ConeGeometry(0.18, 0.78, 4);
-    [2.32, 1.85, 1.4].forEach((y, i) => {
-      const spine = trackMesh(spineGeo.clone(), i % 2 === 0 ? magmaMat : plateMat, disposables);
-      spine.position.set(0, y, -0.58 - i * 0.08);
-      spine.rotation.x = -0.85;
-      spine.scale.setScalar(1.05 - i * 0.12);
-      bodyGroup.add(spine);
+    const productionModel = buildPyroclastProductionModel({
+      bodyGroup,
+      headGroup,
+      leftArm,
+      rightArm,
+      leftLeg,
+      rightLeg,
+      materials: { obsidian: obsidianMat, plate: plateMat, magma: magmaMat },
+      secondaryMotion,
+      disposables,
     });
-
-    const armGeo = new THREE.BoxGeometry(0.42, 0.98, 0.44);
-    const lArm = trackMesh(armGeo, obsidianMat, disposables);
-    lArm.position.set(0, -0.35, 0.1);
-    const lFist = trackMesh(new THREE.BoxGeometry(0.54, 0.42, 0.56), magmaMat, disposables);
-    lFist.position.set(0, -0.82, 0.18);
-    leftArm.position.set(-0.92, 1.9, 0.05);
-    leftArm.add(lArm, lFist);
-    bodyGroup.add(leftArm);
-
-    const rArm = trackMesh(armGeo.clone(), obsidianMat, disposables);
-    rArm.position.set(0, -0.35, 0.1);
-    const rFist = trackMesh(new THREE.BoxGeometry(0.54, 0.42, 0.56), magmaMat, disposables);
-    rFist.position.set(0, -0.82, 0.18);
-    rightArm.position.set(0.92, 1.9, 0.05);
-    rightArm.add(rArm, rFist);
-    bodyGroup.add(rightArm);
-
-    tail = new THREE.Group();
-    tail.position.set(0, 1.0, -0.45);
-    const tailSeg = trackMesh(new THREE.ConeGeometry(0.32, 1.45, 6), obsidianMat, disposables);
-    tailSeg.rotation.x = -Math.PI * 0.48;
-    tailSeg.position.set(0, -0.05, -0.68);
-    tail.add(tailSeg);
-    bodyGroup.add(tail);
+    jawGroup = productionModel.jawGroup;
+    tail = productionModel.tail;
   } else if (species.speciesId === 'mecha_kong') {
     const steelMat = registerMat(
       createClearcoatFlakeMaterial({
@@ -237,6 +471,14 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     reactor.rotation.x = Math.PI / 2;
     reactor.position.set(0, 1.56, 0.62);
     bodyGroup.add(reactor);
+    const chestRivetGeo = new THREE.SphereGeometry(0.055, 8, 6);
+    for (const side of [-1, 1]) {
+      for (const y of [1.12, 1.78]) {
+        const rivet = trackMesh(chestRivetGeo.clone(), energyMat, disposables, false);
+        rivet.position.set(side * 0.58, y, 0.61);
+        bodyGroup.add(rivet);
+      }
+    }
 
     const pylonGeo = new THREE.CylinderGeometry(0.14, 0.22, 0.72, 8);
     const lPylon = trackMesh(pylonGeo, steelMat, disposables);
@@ -254,12 +496,13 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     bodyGroup.add(rPylon, rCoil);
 
     const head = trackMesh(new THREE.BoxGeometry(0.76, 0.72, 0.78), steelMat, disposables);
-    head.position.set(0, 2.34, 0.22);
-    bodyGroup.add(head);
+    head.position.set(0, -0.06, 0.22);
+    headGroup.add(head);
 
     const visor = trackMesh(new THREE.BoxGeometry(0.62, 0.16, 0.1), energyMat, disposables, false);
-    visor.position.set(0, 2.42, 0.6);
-    bodyGroup.add(visor);
+    visor.position.set(0, 0.02, 0.6);
+    headGroup.add(visor);
+    jawGroup = createArticulatedJaw(headGroup, darkFrameMat, disposables, new THREE.Vector3(0, -0.3, 0.52), new THREE.Vector3(0.58, 0.2, 0.34), energyMat);
 
     const foreGeo = new THREE.BoxGeometry(0.56, 0.85, 0.56);
     const lUpper = trackMesh(new THREE.BoxGeometry(0.4, 0.64, 0.42), darkFrameMat, disposables);
@@ -281,6 +524,22 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     rightArm.position.set(1.06, 1.88, 0.08);
     rightArm.add(rUpper, rFore, rKnuckle);
     bodyGroup.add(rightArm);
+
+    // Separate knuckle and finger blocks make the gorilla fists read as articulated machinery.
+    const fingerGeo = new THREE.BoxGeometry(0.13, 0.28, 0.16);
+    for (const arm of [leftArm, rightArm]) {
+      const handed = arm === leftArm ? -1 : 1;
+      for (let finger = 0; finger < 3; finger++) {
+        const digit = trackMesh(fingerGeo.clone(), steelMat, disposables);
+        digit.position.set((finger - 1) * 0.17, -1.12, 0.38);
+        digit.rotation.x = -0.22;
+        arm.add(digit);
+      }
+      const thumb = trackMesh(new THREE.BoxGeometry(0.16, 0.3, 0.16), steelMat, disposables);
+      thumb.position.set(handed * 0.34, -0.96, 0.28);
+      thumb.rotation.z = handed * 0.5;
+      arm.add(thumb);
+    }
   } else if (species.speciesId === 'bramble_titan') {
     const barkMat = registerMat(
       new THREE.MeshStandardMaterial({
@@ -333,6 +592,13 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     const chestBark = trackMesh(new THREE.BoxGeometry(1.18, 0.88, 0.34), barkMat, disposables);
     chestBark.position.set(0, 1.52, 0.48);
     bodyGroup.add(chestBark);
+    const barkRidgeGeo = new THREE.CylinderGeometry(0.045, 0.09, 0.72, 5);
+    for (let i = 0; i < 9; i++) {
+      const ridge = trackMesh(barkRidgeGeo.clone(), barkMat, disposables);
+      ridge.position.set(-0.52 + i * 0.13, 1.52 + Math.sin(i * 0.8) * 0.12, 0.68);
+      ridge.rotation.z = Math.sin(i * 0.7) * 0.28;
+      bodyGroup.add(ridge);
+    }
 
     const sporeGeo = new THREE.SphereGeometry(0.24, 10, 8);
     [-0.78, 0.78].forEach((side) => {
@@ -351,24 +617,25 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     });
 
     const head = trackMesh(new THREE.BoxGeometry(0.76, 0.76, 0.74), barkMat, disposables);
-    head.position.set(0, 2.42, 0.16);
-    bodyGroup.add(head);
+    head.position.set(0, 0.02, 0.16);
+    headGroup.add(head);
 
     const eyeGeo = new THREE.SphereGeometry(0.08, 8, 8);
     const eyeL = trackMesh(eyeGeo, sporeMat, disposables, false);
-    eyeL.position.set(-0.2, 2.46, 0.53);
+    eyeL.position.set(-0.2, 0.06, 0.53);
     const eyeR = trackMesh(eyeGeo.clone(), sporeMat, disposables, false);
-    eyeR.position.set(0.2, 2.46, 0.53);
-    bodyGroup.add(eyeL, eyeR);
+    eyeR.position.set(0.2, 0.06, 0.53);
+    headGroup.add(eyeL, eyeR);
+    jawGroup = createArticulatedJaw(headGroup, barkMat, disposables, new THREE.Vector3(0, -0.28, 0.4), new THREE.Vector3(0.62, 0.22, 0.36), mossMat);
 
     const hornGeo = new THREE.ConeGeometry(0.14, 0.92, 5);
     const hL = trackMesh(hornGeo, barkMat, disposables);
-    hL.position.set(-0.46, 2.94, 0.02);
+    hL.position.set(-0.46, 0.54, 0.02);
     hL.rotation.z = 0.72;
     const hR = trackMesh(hornGeo.clone(), barkMat, disposables);
-    hR.position.set(0.46, 2.94, 0.02);
+    hR.position.set(0.46, 0.54, 0.02);
     hR.rotation.z = -0.72;
-    bodyGroup.add(hL, hR);
+    headGroup.add(hL, hR);
 
     const clubGeo = new THREE.CylinderGeometry(0.26, 0.44, 1.15, 7);
     const lArm = trackMesh(clubGeo, barkMat, disposables);
@@ -382,6 +649,8 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     rightArm.position.set(1.08, 1.9, 0.05);
     rightArm.add(rArm);
     bodyGroup.add(rightArm);
+    addVineWrap(leftArm, mossMat, disposables, -1, secondaryMotion);
+    addVineWrap(rightArm, mossMat, disposables, 1, secondaryMotion);
   } else if (species.speciesId === 'frost_yeti') {
     // Yeti Glacial: massive snowy fur torso + jagged glowing cyan ice crystal spikes
     const furMat = registerMat(
@@ -391,6 +660,8 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
         metalness: 0.04,
       })
     );
+    const furHighlightMat = registerMat(new THREE.MeshStandardMaterial({ color: 0xf1f7ff, roughness: 0.92, metalness: 0.02 }));
+    const furShadowMat = registerMat(new THREE.MeshStandardMaterial({ color: 0xb9cce0, roughness: 0.96, metalness: 0.01 }));
     const hideMat = registerMat(
       new THREE.MeshStandardMaterial({
         color: 0x334155,
@@ -431,6 +702,7 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     torso.scale.set(1.16, 0.96, 0.86);
     torso.position.set(0, 1.56, 0);
     bodyGroup.add(torso);
+    addFurTufts(bodyGroup, furMat, disposables, new THREE.Vector3(0, 1.58, 0), 58, new THREE.Vector3(0.98, 0.76, 0.72), 11, secondaryMotion, 4);
 
     const chest = trackMesh(new THREE.BoxGeometry(1.12, 0.84, 0.34), hideMat, disposables);
     chest.position.set(0, 1.52, 0.52);
@@ -442,6 +714,7 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
       const sh = trackMesh(new THREE.SphereGeometry(0.56, 10, 8), furMat, disposables);
       sh.position.set(side, 2.08, 0.02);
       bodyGroup.add(sh);
+      addFurTufts(bodyGroup, furMat, disposables, new THREE.Vector3(side, 2.08, 0.04), 16, new THREE.Vector3(0.42, 0.38, 0.42), side > 0 ? 17 : 19, secondaryMotion, 4);
 
       const sp1 = trackMesh(spikeGeo.clone(), iceMat, disposables, false);
       sp1.position.set(side * 1.18, 2.66, -0.06);
@@ -456,19 +729,20 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     });
 
     const head = trackMesh(new THREE.BoxGeometry(0.82, 0.78, 0.76), furMat, disposables);
-    head.position.set(0, 2.48, 0.16);
-    bodyGroup.add(head);
+    head.position.set(0, 0.08, 0.16);
+    headGroup.add(head);
 
     const brow = trackMesh(new THREE.BoxGeometry(0.86, 0.22, 0.42), hideMat, disposables);
-    brow.position.set(0, 2.64, 0.38);
-    bodyGroup.add(brow);
+    brow.position.set(0, 0.24, 0.38);
+    headGroup.add(brow);
 
     const eyeGeo = new THREE.SphereGeometry(0.085, 8, 8);
     const eyeL = trackMesh(eyeGeo, iceMat, disposables, false);
-    eyeL.position.set(-0.22, 2.5, 0.56);
+    eyeL.position.set(-0.22, 0.1, 0.56);
     const eyeR = trackMesh(eyeGeo.clone(), iceMat, disposables, false);
-    eyeR.position.set(0.22, 2.5, 0.56);
-    bodyGroup.add(eyeL, eyeR);
+    eyeR.position.set(0.22, 0.1, 0.56);
+    headGroup.add(eyeL, eyeR);
+    jawGroup = createArticulatedJaw(headGroup, hideMat, disposables, new THREE.Vector3(0, -0.31, 0.42), new THREE.Vector3(0.68, 0.24, 0.38), iceMat);
 
     const armGeo = new THREE.BoxGeometry(0.54, 1.24, 0.58);
     const fistIceGeo = new THREE.ConeGeometry(0.28, 0.55, 5);
@@ -489,6 +763,10 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     rightArm.position.set(1.14, 1.92, 0.08);
     rightArm.add(rArm, rFist);
     bodyGroup.add(rightArm);
+    addFurTufts(leftArm, furHighlightMat, disposables, new THREE.Vector3(0, -0.58, 0.08), 28, new THREE.Vector3(0.34, 0.58, 0.32), 31, secondaryMotion, 4);
+    addFurTufts(rightArm, furShadowMat, disposables, new THREE.Vector3(0, -0.58, 0.08), 28, new THREE.Vector3(0.34, 0.58, 0.32), 37, secondaryMotion, 4);
+    addFurTufts(leftLeg, furShadowMat, disposables, new THREE.Vector3(0, 0.48, 0), 18, new THREE.Vector3(0.3, 0.45, 0.3), 41, secondaryMotion, 4);
+    addFurTufts(rightLeg, furHighlightMat, disposables, new THREE.Vector3(0, 0.48, 0), 18, new THREE.Vector3(0.3, 0.45, 0.3), 43, secondaryMotion, 4);
   } else if (species.speciesId === 'abyss_kraken') {
     // Kraken Abisal: dark indigo chitinous armor + bioluminescent cyan-violet tentacle crests
     const chitinMat = registerMat(
@@ -545,15 +823,16 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     bodyGroup.add(core);
 
     const head = trackMesh(new THREE.ConeGeometry(0.62, 1.24, 7), chitinMat, disposables);
-    head.position.set(0, 2.72, 0.08);
-    bodyGroup.add(head);
+    head.position.set(0, 0.32, 0.08);
+    headGroup.add(head);
 
     const eyeGeo = new THREE.SphereGeometry(0.085, 8, 8);
     const eyeL = trackMesh(eyeGeo, bioVioletMat, disposables, false);
-    eyeL.position.set(-0.22, 2.38, 0.48);
+    eyeL.position.set(-0.22, -0.02, 0.48);
     const eyeR = trackMesh(eyeGeo.clone(), bioVioletMat, disposables, false);
-    eyeR.position.set(0.22, 2.38, 0.48);
-    bodyGroup.add(eyeL, eyeR);
+    eyeR.position.set(0.22, -0.02, 0.48);
+    headGroup.add(eyeL, eyeR);
+    jawGroup = createArticulatedJaw(headGroup, chitinMat, disposables, new THREE.Vector3(0, -0.3, 0.43), new THREE.Vector3(0.62, 0.22, 0.38), bioCyanMat);
 
     // Tentacle crest tendrils curving behind shoulders and jaw
     const tendrilGeo = new THREE.ConeGeometry(0.14, 1.28, 6);
@@ -563,6 +842,23 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
       t.position.set(tx, 2.28, -0.32 - (idx === 1 || idx === 2 ? 0.14 : 0));
       t.rotation.set(-0.68, 0, tx * 0.62);
       bodyGroup.add(t);
+    });
+
+    // Four independent face-to-chest tentacles provide the defining Kraken silhouette.
+    [-0.3, -0.1, 0.1, 0.3].forEach((x, index) => {
+      const side = x < 0 ? -1 : 1;
+      const material = index % 2 === 0 ? bioVioletMat : bioCyanMat;
+      const joints = addCurvedTentacle(
+        bodyGroup, material, disposables, new THREE.Vector3(x, 2.18, 0.58),
+        side * (index < 2 ? 1 : 0.78), index * 0.9
+      );
+      tentacleJoints.push(joints);
+      joints.forEach((joint, jointIndex) => {
+        secondaryMotion.push({
+          group: joint, axis: 'z', amplitude: 0.12 + jointIndex * 0.045 + (index % 2) * 0.025,
+          frequency: 2.15 + index * 0.16 + jointIndex * 0.38, phase: index * 1.1 + jointIndex * 0.75, baseRotation: 0, kind: 'tentacle',
+        });
+      });
     });
 
     const armGeo = new THREE.CylinderGeometry(0.22, 0.34, 1.24, 7);
@@ -575,6 +871,13 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     leftArm.position.set(-0.98, 1.94, 0.08);
     leftArm.add(lArm, lWhip);
     bodyGroup.add(leftArm);
+    const suckerGeo = new THREE.TorusGeometry(0.075, 0.025, 5, 9);
+    for (let i = 0; i < 5; i++) {
+      const sucker = trackMesh(suckerGeo.clone(), bioVioletMat, disposables, false);
+      sucker.position.set(0.08, -0.82 - i * 0.105, 0.48);
+      sucker.rotation.x = Math.PI / 2;
+      leftArm.add(sucker);
+    }
 
     const rArm = trackMesh(armGeo.clone(), chitinMat, disposables);
     rArm.position.set(0, -0.5, 0.12);
@@ -584,6 +887,12 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     rightArm.position.set(0.98, 1.94, 0.08);
     rightArm.add(rArm, rWhip);
     bodyGroup.add(rightArm);
+    for (let i = 0; i < 5; i++) {
+      const sucker = trackMesh(suckerGeo.clone(), bioCyanMat, disposables, false);
+      sucker.position.set(-0.08, -0.82 - i * 0.105, 0.48);
+      sucker.rotation.x = Math.PI / 2;
+      rightArm.add(sucker);
+    }
 
     tail = new THREE.Group();
     tail.position.set(0, 1.1, -0.45);
@@ -595,6 +904,7 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     tail2.position.set(0.26, 0.12, -0.7);
     tail.add(tail1, tail2);
     bodyGroup.add(tail);
+    secondaryMotion.push({ group: tail, axis: 'x', amplitude: 0.14, frequency: 2.7, phase: 1.2, baseRotation: 0, kind: 'appendage' });
   } else {
     // Cyber-Drake: sleek clearcoat pearl-titanium mecha-wyvern
     const titaniumMat = registerMat(
@@ -654,21 +964,22 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
 
     const head = trackMesh(new THREE.ConeGeometry(0.38, 1.04, 4), titaniumMat, disposables);
     head.rotation.x = Math.PI / 2;
-    head.position.set(0, 2.48, 0.34);
-    bodyGroup.add(head);
+    head.position.set(0, 0.08, 0.34);
+    headGroup.add(head);
 
     const visor = trackMesh(new THREE.BoxGeometry(0.42, 0.12, 0.24), plasmaMat, disposables, false);
-    visor.position.set(0, 2.54, 0.32);
-    bodyGroup.add(visor);
+    visor.position.set(0, 0.14, 0.32);
+    headGroup.add(visor);
+    jawGroup = createArticulatedJaw(headGroup, frameMat, disposables, new THREE.Vector3(0, -0.24, 0.52), new THREE.Vector3(0.38, 0.14, 0.28), plasmaMat);
 
     const finGeo = new THREE.BoxGeometry(0.1, 0.65, 0.2);
     const fL = trackMesh(finGeo, frameMat, disposables);
-    fL.position.set(-0.24, 2.78, -0.05);
+    fL.position.set(-0.24, 0.38, -0.05);
     fL.rotation.set(-0.55, 0, 0.25);
     const fR = trackMesh(finGeo.clone(), frameMat, disposables);
-    fR.position.set(0.24, 2.78, -0.05);
+    fR.position.set(0.24, 0.38, -0.05);
     fR.rotation.set(-0.55, 0, -0.25);
-    bodyGroup.add(fL, fR);
+    headGroup.add(fL, fR);
 
     const armGeo = new THREE.BoxGeometry(0.22, 0.82, 0.24);
     const lArm = trackMesh(armGeo, frameMat, disposables);
@@ -712,7 +1023,46 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     tailSeg.position.set(0, 0.0, -0.78);
     tail.add(tailSeg);
     bodyGroup.add(tail);
+    secondaryMotion.push({ group: tail, axis: 'x', amplitude: 0.1, frequency: 3.8, phase: 0.7, baseRotation: 0, kind: 'appendage' });
+    addScalePlates(bodyGroup, titaniumMat, disposables, 4, 6, 0.16, 0.09, 0.47, 1.98, 21, secondaryMotion, 6);
+    addScalePlates(leftArm, titaniumMat, disposables, 3, 2, 0.13, 0.08, 0.18, -0.08, 22, secondaryMotion, 3);
+    addScalePlates(rightArm, titaniumMat, disposables, 3, 2, 0.13, 0.08, 0.18, -0.08, 23, secondaryMotion, 3);
   }
+
+  // Cinematic face pass: independent glowing eye lenses and movable brow plates.
+  // This is deliberately low-poly and bounded to six rigs, so it remains cheap in FFA.
+  const face = faceConfig[species.speciesId];
+  const browMat = new THREE.MeshStandardMaterial({
+    color: species.speciesId === 'frost_yeti' ? 0xd8e5e9 : species.speciesId === 'bramble_titan' ? 0x302d20 : 0x171b20,
+    roughness: 0.78,
+    metalness: species.speciesId === 'mecha_kong' || species.speciesId === 'cyber_drake' ? 0.72 : 0.12,
+  });
+  for (const side of [-1, 1]) {
+    const eyeMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(face.accent).multiplyScalar(0.72),
+      emissive: face.accent,
+      emissiveIntensity: 0.95,
+      roughness: 0.22,
+      metalness: 0.12,
+    });
+    const eye = trackMesh(new THREE.SphereGeometry(0.064, 10, 8), eyeMat, disposables, false, false);
+    eye.scale.set(1.15, 0.78, 0.42);
+    eye.position.set(side * face.x, face.y, face.z);
+    headGroup.add(eye);
+    expressionEyes.push(eye);
+    expressionEyeMaterials.push(eyeMat);
+
+    const browGroup = new THREE.Group();
+    browGroup.position.set(side * face.x, face.y + 0.145, face.z - 0.015);
+    browGroup.rotation.z = side * 0.12;
+    const brow = trackMesh(new THREE.BoxGeometry(0.27, 0.075, 0.105), browMat.clone(), disposables, true, true);
+    brow.position.x = side * -0.018;
+    brow.rotation.z = side * 0.035;
+    browGroup.add(brow);
+    headGroup.add(browGroup);
+    expressionBrows.push({ group: browGroup, side, baseY: browGroup.position.y });
+  }
+  disposables.push(browMat);
 
   const shieldGeo = new THREE.SphereGeometry(1.0, 20, 16);
   const shieldMat = new THREE.MeshStandardMaterial({
@@ -814,10 +1164,19 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
   root.add(grabArrow);
 
   const baseEmissiveColors = hitFlashMaterials.map((m) => m.emissive.getHex());
+  const baseReflectiveEnvIntensities = reflectiveMaterials.map((m) => m.envMapIntensity);
 
   return {
     root,
     bodyGroup,
+    headGroup,
+    jawGroup,
+    expressionEyes,
+    expressionEyeMaterials,
+    expressionBrows,
+    expressionAccentColor,
+    secondaryMotion,
+    tentacleJoints,
     leftArm,
     rightArm,
     leftLeg,
@@ -833,6 +1192,7 @@ export function buildKaijuRig(species: KaijuSpecies, envMap: THREE.Texture | nul
     hitFlashMaterials,
     reflectiveMaterials,
     baseEmissiveColors,
+    baseReflectiveEnvIntensities,
     disposables,
   };
 }

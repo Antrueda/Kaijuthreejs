@@ -4,7 +4,17 @@ import { buildArenaBiome, BuiltBiome, BuiltStructure } from './arenaBuilder';
 import { ARENAS, getArenaById } from './arenas';
 import { SoundEngine } from './audio';
 import { calculateKnockbackSpeed } from './combat/knockback';
+import { resolveImpactReactionCue, type ImpactZone } from './combat/impactReaction';
+import { applyImpactMeshDeformation, collectImpactDeformTargets, type ImpactDeformTarget } from './combat/impactDeformation';
+import { sampleSecondaryMotion } from './combat/secondaryMotion';
+import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
+import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
+import { getAdaptiveVisualSettings } from './render/visualQuality';
+import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
+import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
 import { canPerformAirRecovery } from './combat/recovery';
+import { JoltPrototypeBridge, type JoltBodyPose } from './physics/joltPrototype';
+import { getObjectGripProfile, isObjectWithinGrabReach, resolveHandGrip, resolveHeldObjectPose } from './combat/objectGrabbing';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
@@ -90,6 +100,12 @@ const _camTargetLook = new THREE.Vector3();
 const _camCurrentLook = new THREE.Vector3();
 const _reflLook = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
+const _joltWorldPosition = new THREE.Vector3();
+const _joltLocalPosition = new THREE.Vector3();
+const _joltWorldQuaternion = new THREE.Quaternion();
+const _joltLocalQuaternion = new THREE.Quaternion();
+const _joltRotation = new THREE.Quaternion();
+const _joltEuler = new THREE.Euler();
 const _biasMatrix = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
   0.0, 0.5, 0.0, 0.5,
@@ -110,6 +126,66 @@ function detectSoftwareWebGL(): boolean {
     return true;
   }
 }
+
+interface SpeciesAnimationProfile {
+  gaitRate: number;
+  stride: number;
+  armSwing: number;
+  armRest: number;
+  stepBounce: number;
+  idleBreath: number;
+  breathRate: number;
+  torsoSway: number;
+  torsoYawSway: number;
+  forwardLean: number;
+  legSplay: number;
+  tailSwing: number;
+  appendageMotion: number;
+  wingGround: number;
+  wingAir: number;
+  attackDrive: number;
+  contactDrive: number;
+}
+
+// Species-authored motion language: shared controls, different silhouettes and weight.
+const SPECIES_ANIMATION_PROFILES: Record<KaijuSpecies['speciesId'], SpeciesAnimationProfile> = {
+  pyroclast: {
+    gaitRate: 0.78, stride: 0.78, armSwing: 0.72, armRest: 0.04,
+    stepBounce: 0.105, idleBreath: 0.024, breathRate: 2.1, torsoSway: 0.055,
+    torsoYawSway: 0.045, forwardLean: 0.025, legSplay: 0.025, tailSwing: 0.27,
+    appendageMotion: 1.12, wingGround: 0, wingAir: 0, attackDrive: 1.16, contactDrive: 1.2,
+  },
+  mecha_kong: {
+    gaitRate: 0.94, stride: 0.62, armSwing: 1.08, armRest: -0.2,
+    stepBounce: 0.15, idleBreath: 0.018, breathRate: 1.55, torsoSway: 0.075,
+    torsoYawSway: 0.035, forwardLean: 0.09, legSplay: 0.045, tailSwing: 0.12,
+    appendageMotion: 1.0, wingGround: 0, wingAir: 0, attackDrive: 1.1, contactDrive: 1.16,
+  },
+  bramble_titan: {
+    gaitRate: 0.72, stride: 0.56, armSwing: 0.58, armRest: 0.1,
+    stepBounce: 0.08, idleBreath: 0.02, breathRate: 1.2, torsoSway: 0.04,
+    torsoYawSway: 0.025, forwardLean: 0.02, legSplay: 0.095, tailSwing: 0.14,
+    appendageMotion: 0.9, wingGround: 0, wingAir: 0, attackDrive: 1.24, contactDrive: 1.3,
+  },
+  cyber_drake: {
+    gaitRate: 1.12, stride: 0.86, armSwing: 0.54, armRest: -0.16,
+    stepBounce: 0.105, idleBreath: 0.028, breathRate: 2.8, torsoSway: 0.045,
+    torsoYawSway: 0.07, forwardLean: 0.16, legSplay: 0.025, tailSwing: 0.32,
+    appendageMotion: 1.18, wingGround: 0.055, wingAir: 0.42, attackDrive: 0.96, contactDrive: 1.05,
+  },
+  frost_yeti: {
+    gaitRate: 0.82, stride: 0.74, armSwing: 0.82, armRest: 0.02,
+    stepBounce: 0.17, idleBreath: 0.026, breathRate: 1.8, torsoSway: 0.065,
+    torsoYawSway: 0.03, forwardLean: 0.045, legSplay: 0.08, tailSwing: 0.1,
+    appendageMotion: 0.86, wingGround: 0, wingAir: 0, attackDrive: 1.18, contactDrive: 1.25,
+  },
+  abyss_kraken: {
+    gaitRate: 1.0, stride: 0.67, armSwing: 0.68, armRest: -0.05,
+    stepBounce: 0.075, idleBreath: 0.03, breathRate: 1.65, torsoSway: 0.105,
+    torsoYawSway: 0.085, forwardLean: 0.005, legSplay: 0.035, tailSwing: 0.35,
+    appendageMotion: 1.42, wingGround: 0, wingAir: 0, attackDrive: 1.02, contactDrive: 1.12,
+  },
+};
 
 type AttackPose =
   | 'jab'
@@ -133,6 +209,12 @@ interface FighterEntity {
   eliminated: boolean;
   species: KaijuSpecies;
   rig: KaijuRig;
+  pyroclastRuntime?: PyroclastRuntimeController;
+  disposed: boolean;
+  isSprinting: boolean;
+  dodgeSide: -1 | 1;
+  dodgeDirection: 'left' | 'right' | 'forward' | 'backward';
+  jumpSequence: number;
   shadowDisc: THREE.Mesh;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -176,6 +258,9 @@ interface FighterEntity {
   meteorActive: boolean;
   attackAnimTimer: number;
   attackAnimDuration: number;
+  // Short-lived pulse set at the exact frame a hit connects.
+  contactAccentTimer: number;
+  contactAccentStrength: number;
   attackPose: AttackPose;
   currentMoveLabel: string;
   attackCooldown: number;
@@ -189,6 +274,25 @@ interface FighterEntity {
   recoilZ: number;
   recoilVelX: number;
   recoilVelZ: number;
+  impactZone: ImpactZone;
+  impactPart: ImpactAnatomicalPart;
+  impactPartIndex: number;
+  impactSide: -1 | 1;
+  impactReactTimer: number;
+  impactReactDuration: number;
+  impactReactStrength: number;
+  // Reversible mesh-level surface deformation; does not affect rig hurt-volume pivots.
+  impactDeformTargets: ImpactDeformTarget[];
+  impactDeformTimer: number;
+  impactDeformDuration: number;
+  impactDeformStrength: number;
+  landingRecoveryTimer: number;
+  impactDebugRig: ImpactDebugRig;
+  impactDebugTimer: number;
+  impactDebugPoint: THREE.Vector3;
+  impactDebugNormal: THREE.Vector3;
+  impactDebugZone: ImpactZone;
+  impactDebugPart: ImpactAnatomicalPart;
   squashX: number;
   squashY: number;
   squashZ: number;
@@ -432,6 +536,8 @@ export class KaijuArenaEngine {
   private sound = new SoundEngine();
   private inputManager: UnifiedInputManager;
   private detachInput: (() => void) | null = null;
+  private readonly joltPrototype = new JoltPrototypeBridge();
+  private joltInitStarted = false;
 
   private isSoftwareGl = false;
   private renderer!: THREE.WebGLRenderer;
@@ -509,6 +615,15 @@ export class KaijuArenaEngine {
   private killCamActive = false;
   private killCamElapsedReal = 0;
   private killCamImpactPos = new THREE.Vector3();
+  private killCamVariant: 'impact' | 'final' = 'impact';
+  private killCamCooldown = 0;
+  private adaptiveQualityLevel: 0 | 1 | 2 = 2;
+  private secondaryMotionQualityScale = 1;
+  private frameTimeAverage = 16.7;
+  private slowFrameDuration = 0;
+  private stableFrameDuration = 0;
+  private adaptiveQualityLabelTimer = 0;
+  private visualBudgetTimer = 0;
   private ultimateActive = false;
   private ultimateTimer = 0;
   private ultimateTriggered = false;
@@ -577,6 +692,9 @@ export class KaijuArenaEngine {
   private bannerSeq = 0;
   private snapshotTimer = 0;
   private webglError: string | null = null;
+  private impactDebugEnabled = false;
+  private impactDebugHud: HTMLDivElement | null = null;
+  private impactDebugLastLabel = 'Sin impactos registrados';
 
   constructor(
     container: HTMLElement,
@@ -619,6 +737,125 @@ export class KaijuArenaEngine {
 
     this.lastTimestamp = performance.now();
     this.tick(this.lastTimestamp);
+  }
+
+  private isJoltPrototypeExplicitlyEnabled(): boolean {
+    // The interactive Jolt solver is disabled for normal play and production
+    // builds until real-browser profiling confirms stable grip/throw behavior.
+    // The old ?joltPhysics=1 flag is intentionally no longer accepted, so a
+    // saved test URL cannot accidentally re-enable the freezing prototype.
+    return import.meta.env.DEV && import.meta.env.VITE_ENABLE_JOLT_LAB === 'true' &&
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('joltPhysics') === 'lab';
+  }
+
+  private refreshJoltPrototypeForSelection(): void {
+    const selectedPair = new Set([this.selectedPlayerId, this.selectedEnemyId]);
+    const pairMatches = this.isJoltPrototypeExplicitlyEnabled() && !this.isMultiFighterMode() &&
+      selectedPair.has('pyroclast') && selectedPair.has('mecha_kong');
+    this.joltPrototype.setTestPairEnabled(pairMatches);
+    if (!pairMatches || this.joltInitStarted) return;
+    this.joltInitStarted = true;
+    void this.joltPrototype.initialize().then(() => {
+      if (!this.disposed) this.joltPrototype.setTestPairEnabled(
+        this.isJoltPrototypeExplicitlyEnabled() &&
+        !this.isMultiFighterMode() &&
+        new Set([this.selectedPlayerId, this.selectedEnemyId]).has('pyroclast') &&
+        new Set([this.selectedPlayerId, this.selectedEnemyId]).has('mecha_kong')
+      );
+    }).catch((error: unknown) => {
+      // Jolt is an optional prototype layer. Existing combat keeps working if
+      // the WASM bundle is unavailable or fails to initialize.
+      console.warn('[Kaiju Brawler] Jolt no está disponible; se mantiene el agarre clásico.', error);
+    });
+  }
+
+  private syncJoltPoseToFighter(fighter: FighterEntity, pose: JoltBodyPose): void {
+    fighter.pos.set(pose.position.x, pose.position.y - 1.42, pose.position.z);
+    fighter.vel.copy(pose.velocity);
+    _joltEuler.setFromQuaternion(pose.quaternion, 'YXZ');
+    fighter.yaw = _joltEuler.y;
+    fighter.rig.root.position.copy(fighter.pos);
+    fighter.rig.root.rotation.y = fighter.yaw;
+    fighter.rig.bodyGroup.rotation.x = THREE.MathUtils.clamp(_joltEuler.x, -0.85, 0.85);
+    fighter.rig.bodyGroup.rotation.z = THREE.MathUtils.clamp(_joltEuler.z, -0.85, 0.85);
+    fighter.tumbleAngle += pose.angularVelocity.z * 0.012;
+  }
+
+  private getJoltHandAnchor(fighter: FighterEntity, out: THREE.Vector3): THREE.Vector3 {
+    fighter.rig.root.updateMatrixWorld(true);
+    // Both initial production rigs place the right palm/claw near this local
+    // point. Keeping the attachment on the hand avoids a floating torso tether.
+    return resolveHandGrip(fighter.rig.rightArm, fighter.species.speciesId, out);
+  }
+
+  private updateClassicRubbleCarryVisual(fighter: FighterEntity): void {
+    if (!fighter.carryingRubble || this.joltPrototype.hasHeldObject(fighter.id)) return;
+    this.getJoltHandAnchor(fighter, _joltWorldPosition);
+    const gripProfile = getObjectGripProfile(fighter.species.speciesId);
+    resolveHeldObjectPose(
+      fighter.rig.rightArm, _joltWorldPosition, gripProfile.halfExtents.z + 0.16,
+      _joltWorldPosition, _joltRotation,
+    );
+    fighter.rig.root.updateMatrixWorld(true);
+    fighter.rig.bodyGroup.updateWorldMatrix(true, false);
+    _joltLocalPosition.copy(_joltWorldPosition);
+    fighter.rig.bodyGroup.worldToLocal(_joltLocalPosition);
+    fighter.rubbleMesh.position.copy(_joltLocalPosition);
+    fighter.rig.bodyGroup.getWorldQuaternion(_joltWorldQuaternion);
+    _joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation);
+    fighter.rubbleMesh.quaternion.copy(_joltLocalQuaternion);
+  }
+
+  private stepJoltInteractions(deltaTime: number): void {
+    if (deltaTime <= 0) return;
+    const living = this.getLivingFighters();
+
+    // If the experimental solver is disabled, fails, or rejects an anchor, keep
+    // rubble attached to the animated hand using the reliable legacy transform.
+    for (const fighter of living) this.updateClassicRubbleCarryVisual(fighter);
+
+    if (!this.joltPrototype.isReady || !this.joltPrototype.hasActiveInteractions) return;
+
+    // Kinematic anchors follow the right palm/claw after the current animation
+    // pose has been applied. Jolt simulates the held body's weight between steps.
+    for (const fighter of living) {
+      if (fighter.grabTarget && this.joltPrototype.hasCharacterGrab(fighter.id)) {
+        this.getJoltHandAnchor(fighter, _joltWorldPosition);
+        this.joltPrototype.updateCharacterGrabAnchor(fighter.id, _joltWorldPosition, fighter.yaw, deltaTime);
+      }
+      if (!fighter.carryingRubble || !this.joltPrototype.hasHeldObject(fighter.id)) continue;
+      this.getJoltHandAnchor(fighter, _joltWorldPosition);
+      fighter.rig.rightArm.getWorldQuaternion(_joltWorldQuaternion);
+      this.joltPrototype.updateHeldObjectAnchor(
+        fighter.id, _joltWorldPosition, fighter.yaw, deltaTime, _joltWorldQuaternion,
+      );
+    }
+
+    this.joltPrototype.step(deltaTime);
+
+    for (const fighter of living) {
+      const grabbedPose = this.joltPrototype.readGrabbedCharacterPose(fighter.id);
+      if (grabbedPose) this.syncJoltPoseToFighter(fighter, grabbedPose);
+
+      const heldPose = fighter.carryingRubble
+        ? this.joltPrototype.readHeldObjectPose(fighter.id)
+        : null;
+      if (!heldPose) {
+        // A runtime error can disable Jolt during the previous read. Restore the
+        // classic carry pose immediately rather than leaving the object stranded.
+        this.updateClassicRubbleCarryVisual(fighter);
+        continue;
+      }
+      fighter.rig.root.updateMatrixWorld(true);
+      fighter.rig.bodyGroup.updateWorldMatrix(true, false);
+      _joltLocalPosition.copy(heldPose.position);
+      fighter.rig.bodyGroup.worldToLocal(_joltLocalPosition);
+      fighter.rubbleMesh.position.copy(_joltLocalPosition);
+      fighter.rig.bodyGroup.getWorldQuaternion(_joltWorldQuaternion);
+      _joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(heldPose.quaternion);
+      fighter.rubbleMesh.quaternion.copy(_joltLocalQuaternion);
+    }
   }
 
   private autoAssignDisconnectedPads(): void {
@@ -714,6 +951,7 @@ export class KaijuArenaEngine {
     this.rimLight = new THREE.DirectionalLight(0x70b8ff, 0.95);
     this.rimLight.position.set(-28, 18, -32);
     this.scene.add(this.rimLight);
+    this.applyAdaptiveRendererSettings();
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.hazardTex = createHazardTexture(maxAniso);
@@ -927,6 +1165,9 @@ export class KaijuArenaEngine {
     rig.root.rotation.y = yaw;
     this.scene.add(rig.root);
 
+    const impactDebugRig = createImpactDebugRig(rig.root, this.scene, rig.bodyGroup, species.speciesId);
+    setImpactDebugVisible(impactDebugRig, this.impactDebugEnabled);
+
     const shadowMat = new THREE.MeshBasicMaterial({
       map: this.contactShadowTex,
       transparent: true,
@@ -959,6 +1200,12 @@ export class KaijuArenaEngine {
     rubbleMesh.visible = false;
     rubbleMesh.castShadow = true;
     rig.bodyGroup.add(rubbleMesh);
+    // Keep combat overlays and carried objects visible when the 11E skinned Pyroclast replaces procedural body meshes.
+    for (const persistentObject of [rubbleMesh, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
+      persistentObject.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) child.userData.keepVisibleWithPyroclast = true;
+      });
+    }
 
     const isBoss =
       id === 'enemy' &&
@@ -968,11 +1215,16 @@ export class KaijuArenaEngine {
     const chosenSkinId = id === 'player' ? this.selectedPlayerSkinId : this.selectedEnemySkinId;
     const skin = getSkinById(chosenSkinId, species.speciesId);
     applySkinToRig(rig, skin);
+    const materialQuality = getAdaptiveVisualSettings(this.adaptiveQualityLevel, this.isSoftwareGl, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    rig.reflectiveMaterials.forEach((material, index) => {
+      material.envMapIntensity = (rig.baseReflectiveEnvIntensities[index] ?? material.envMapIntensity) * materialQuality.reflectionScale;
+    });
+    const impactDeformTargets = collectImpactDeformTargets(rig);
     if (isBoss) {
       rig.root.scale.setScalar(1.18);
     }
 
-    return {
+    const fighter: FighterEntity = {
       id,
       isPlayer: id === 'player',
       species,
@@ -1017,6 +1269,8 @@ export class KaijuArenaEngine {
       meteorActive: false,
       attackAnimTimer: 0,
       attackAnimDuration: 0.24,
+      contactAccentTimer: 0,
+      contactAccentStrength: 0,
       attackPose: 'none',
       currentMoveLabel: '',
       attackCooldown: 0,
@@ -1029,6 +1283,24 @@ export class KaijuArenaEngine {
       recoilZ: 0,
       recoilVelX: 0,
       recoilVelZ: 0,
+      impactZone: 'torso',
+      impactPart: 'torso',
+      impactPartIndex: 0,
+      impactSide: 1,
+      impactReactTimer: 0,
+      impactReactDuration: 0.28,
+      impactReactStrength: 0,
+      impactDeformTargets,
+      impactDeformTimer: 0,
+      impactDeformDuration: 0.56,
+      impactDeformStrength: 0,
+      landingRecoveryTimer: 0,
+      impactDebugRig,
+      impactDebugTimer: 0,
+      impactDebugPoint: new THREE.Vector3(),
+      impactDebugNormal: new THREE.Vector3(0, 0, 1),
+      impactDebugZone: 'torso',
+      impactDebugPart: 'torso',
       squashX: 1,
       squashY: 1,
       squashZ: 1,
@@ -1074,12 +1346,37 @@ export class KaijuArenaEngine {
       inkBlindTimer: 0,
       teamId,
       eliminated: false,
+      disposed: false,
+      isSprinting: false,
+      dodgeSide: 1,
+      dodgeDirection: 'backward',
+      jumpSequence: 0,
     };
+
+    if (species.speciesId === 'pyroclast') {
+      void createPyroclastRuntime(rig, skin).then((runtime) => {
+        if (fighter.disposed) {
+          runtime.dispose();
+          return;
+        }
+        fighter.pyroclastRuntime = runtime;
+      }).catch((error: unknown) => {
+        // The procedural fallback remains visible and playable if the production GLB cannot load.
+        console.warn('[Kaiju Brawler] Pyroclast 11E GLB no pudo cargarse; se mantiene el modelo procedural.', error);
+      });
+    }
+    return fighter;
   }
 
   private disposeFighter(fighter: FighterEntity | undefined): void {
     if (!fighter) return;
+    fighter.disposed = true;
+    this.joltPrototype.releaseCharacterGrab(fighter.id);
+    this.joltPrototype.releaseHeldObject(fighter.id);
+    fighter.pyroclastRuntime?.dispose();
+    fighter.pyroclastRuntime = undefined;
     this.scene.remove(fighter.rig.root, fighter.shadowDisc);
+    disposeImpactDebugRig(fighter.impactDebugRig);
     fighter.rig.disposables.forEach((d) => d.dispose());
     fighter.shadowDisc.geometry.dispose();
     (fighter.shadowDisc.material as THREE.Material).dispose();
@@ -1114,6 +1411,7 @@ export class KaijuArenaEngine {
       this.player = this.createFighter('player', getSpeciesById(this.selectedPlayerId), -7.5, Math.PI * 0.5, 4.0, 0);
       this.enemy = this.createFighter('enemy', getSpeciesById(this.selectedEnemyId), 7.5, -Math.PI * 0.5, 4.0, 1);
     }
+    this.refreshJoltPrototypeForSelection();
   }
 
   private clearProjectiles(): void {
@@ -1532,6 +1830,8 @@ export class KaijuArenaEngine {
     this.buildingsDemolishedThisMatch = 0;
     this.bestComboThisMatch = 0;
     this.killCamActive = false;
+    this.killCamVariant = 'impact';
+    this.killCamCooldown = 0;
     this.ultimateActive = false;
     this.ultimateTimer = 0;
     this.ultimateTriggered = false;
@@ -1612,6 +1912,8 @@ export class KaijuArenaEngine {
     this.clearDebrisChunks();
     this.floatingDamages = [];
     this.killCamActive = false;
+    this.killCamVariant = 'impact';
+    this.killCamCooldown = 0;
     this.ultimateActive = false;
     this.ultimateCaster = null;
     this.koSlowMoActive = false;
@@ -1661,6 +1963,10 @@ export class KaijuArenaEngine {
     this.inputManager.setTouchGuard(held);
   }
 
+  public setTouchRun(held: boolean): void {
+    this.inputManager.setTouchRun(held);
+  }
+
   private postBanner(text: string, color: string): void {
     this.bannerSeq += 1;
     this.eventBanner = { text, color, seq: this.bannerSeq };
@@ -1685,8 +1991,130 @@ export class KaijuArenaEngine {
     }
   }
 
+  private handleRuntimeError = (event: ErrorEvent): void => {
+    console.error('[Kaiju Brawler] Error de ejecución no controlado.', {
+      message: event.message,
+      filename: event.filename,
+      line: event.lineno,
+      column: event.colno,
+      phase: this.phase,
+      mode: this.gameMode,
+      frameTimeMs: this.frameTimeAverage,
+      particles: this.particles.length,
+      projectiles: this.projectiles.length,
+      smoke: this.smokeSprites.length,
+      debris: this.debrisChunks.length,
+    });
+  };
+
+  private handleUnhandledRejection = (event: PromiseRejectionEvent): void => {
+    console.error('[Kaiju Brawler] Promesa rechazada sin manejar.', {
+      reason: event.reason,
+      phase: this.phase,
+      mode: this.gameMode,
+      frameTimeMs: this.frameTimeAverage,
+    });
+  };
+
+  private handleWebGLContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.webglError = 'Se perdió el contexto gráfico WebGL durante la partida. Guarda la información de diagnóstico y recarga el juego.';
+    console.error('[Kaiju Brawler] WebGL context lost.', {
+      phase: this.phase,
+      mode: this.gameMode,
+      fighters: this.getLivingFighters().length,
+      projectiles: this.projectiles.length,
+      particles: this.particles.length,
+      smoke: this.smokeSprites.length,
+      debris: this.debrisChunks.length,
+      frameTimeMs: this.frameTimeAverage,
+    });
+    window.dispatchEvent(new CustomEvent('kaiju-webgl-error', { detail: this.webglError }));
+  };
+
+  private handleWebGLContextRestored = (): void => {
+    console.warn('[Kaiju Brawler] WebGL context restored. Reload the page to rebuild GPU resources safely.');
+    window.dispatchEvent(new CustomEvent('kaiju-webgl-restored'));
+  };
+
+  private createImpactDebugHud(): void {
+    if (this.impactDebugHud) return;
+    const hud = document.createElement('div');
+    hud.setAttribute('aria-live', 'polite');
+    hud.style.position = 'absolute';
+    hud.style.left = '12px';
+    hud.style.top = '12px';
+    hud.style.zIndex = '30';
+    hud.style.maxWidth = 'min(360px, calc(100% - 24px))';
+    hud.style.padding = '9px 12px';
+    hud.style.border = '1px solid rgba(125, 211, 252, 0.55)';
+    hud.style.borderRadius = '8px';
+    hud.style.background = 'rgba(3, 10, 20, 0.88)';
+    hud.style.color = '#e5f3ff';
+    hud.style.font = '600 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace';
+    hud.style.whiteSpace = 'pre-line';
+    hud.style.pointerEvents = 'none';
+    hud.style.display = 'none';
+    this.container.appendChild(hud);
+    this.impactDebugHud = hud;
+  }
+
+  private handleImpactDebugHotkey = (event: KeyboardEvent): void => {
+    if (event.code !== 'F3' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    this.impactDebugEnabled = !this.impactDebugEnabled;
+    for (const fighter of this.getAllFighters()) {
+      setImpactDebugVisible(fighter.impactDebugRig, this.impactDebugEnabled);
+      if (this.impactDebugEnabled && fighter.impactDebugTimer > 0) {
+        setImpactDebugContact(
+          fighter.impactDebugRig,
+          fighter.impactDebugPoint,
+          fighter.impactDebugNormal,
+          fighter.impactDebugZone,
+        );
+      }
+    }
+    if (this.impactDebugHud) {
+      this.impactDebugHud.style.display = this.impactDebugEnabled ? 'block' : 'none';
+      this.updateImpactDebugHud();
+    }
+    this.postBanner(
+      this.impactDebugEnabled ? 'DEPURACIÓN DE COLISIONES ACTIVADA · F3' : 'DEPURACIÓN DE COLISIONES DESACTIVADA',
+      this.impactDebugEnabled ? '#7dd3fc' : '#a7f3d0',
+    );
+  };
+
+  private updateImpactDebugHud(): void {
+    if (!this.impactDebugHud || !this.impactDebugEnabled) return;
+    this.impactDebugHud.textContent = [
+      'DEPURACIÓN DE COLISIONES · F3 para ocultar',
+      'CABEZA: verde   TORSO: ámbar   INFERIOR: azul',
+      'Esferas = hurt volumes · punto = contacto · flecha = normal',
+      'EXTREMIDADES: izquierda/derecha · alas y tentáculos incluidos',
+      `Último impacto: ${this.impactDebugLastLabel}`, 
+    ].join('\n');
+  }
+
+  private updateImpactDebugVisuals(realDelta: number): void {
+    for (const fighter of this.getAllFighters()) {
+      if (this.impactDebugEnabled) {
+        updateImpactDebugVolumes(fighter.impactDebugRig, fighter.rig.bodyGroup, fighter.species.speciesId);
+        updateImpactDebugAnatomyVolumes(fighter.impactDebugRig, this.collectFighterHurtVolumes(fighter));
+      }
+      fighter.impactDebugTimer = Math.max(0, fighter.impactDebugTimer - realDelta);
+      if (fighter.impactDebugTimer <= 0) fighter.impactDebugRig.contactGroup.visible = false;
+    }
+    this.updateImpactDebugHud();
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('error', this.handleRuntimeError);
+    window.addEventListener('unhandledrejection', this.handleUnhandledRejection);
+    this.renderer?.domElement.addEventListener('webglcontextlost', this.handleWebGLContextLost);
+    this.renderer?.domElement.addEventListener('webglcontextrestored', this.handleWebGLContextRestored);
+    window.addEventListener('keydown', this.handleImpactDebugHotkey);
+    this.createImpactDebugHud();
     this.detachInput = this.inputManager.attach(this.container);
   }
 
@@ -1701,8 +2129,27 @@ export class KaijuArenaEngine {
     this.renderer.setSize(width, height);
   };
 
+  private getCombatAccentColor(fighter: FighterEntity | null): number {
+    if (!fighter) return 0xffaa44;
+    if (this.gameMode === 'team_2v2') {
+      return fighter.teamId === 0 ? 0x38bdf8 : 0xfb923c;
+    }
+    return new THREE.Color(fighter.species.accentColor).getHex();
+  }
+
+  private getVisualQualityScale(): number {
+    return getAdaptiveVisualSettings(
+      this.adaptiveQualityLevel,
+      this.isSoftwareGl,
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    ).effectScale;
+  }
+
   private spawnBurst(pos: THREE.Vector3, colorHex: number, count: number, speed = 10, isDebris = false): void {
-    for (let i = 0; i < count; i++) {
+    const qualityCount = Math.max(2, Math.ceil(count * this.getVisualQualityScale()));
+    const available = Math.max(0, 220 - this.particles.length);
+    const spawnCount = Math.min(qualityCount, available);
+    for (let i = 0; i < spawnCount; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: colorHex,
         emissive: isDebris ? 0x000000 : colorHex,
@@ -1872,7 +2319,7 @@ export class KaijuArenaEngine {
   }
 
   private spawnBouncingDebris(pos: THREE.Vector3, colorHex: number, count = 6): void {
-    const cap = this.isSoftwareGl ? Math.min(count, 4) : count;
+    const cap = Math.min(this.isSoftwareGl ? Math.min(count, 4) : count, Math.ceil(count * this.getVisualQualityScale()), Math.max(0, 80 - this.debrisChunks.length));
     for (let i = 0; i < cap; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: colorHex,
@@ -1925,7 +2372,11 @@ export class KaijuArenaEngine {
     riseSpeed = 2.6,
     duration = 1.6
   ): void {
-    const cap = this.isSoftwareGl ? Math.min(count, 4) : count;
+    const cap = Math.min(
+      this.isSoftwareGl ? Math.min(count, 4) : count,
+      Math.ceil(count * this.getVisualQualityScale()),
+      Math.max(0, 64 - this.smokeSprites.length)
+    );
     for (let i = 0; i < cap; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.smokeTex,
@@ -1972,6 +2423,7 @@ export class KaijuArenaEngine {
     tintHex = 0xffb36b,
     intensity = 0.85
   ): void {
+    if (this.getVisualQualityScale() < 0.5 || this.heatHazeMeshes.length >= 18) return;
     const mat = createHeatHazeMaterial(tintHex);
     mat.uniforms.uIntensity.value = intensity;
     const mesh = new THREE.Mesh(this.sharedHazeGeo, mat);
@@ -2007,7 +2459,7 @@ export class KaijuArenaEngine {
               : speciesId === 'abyss_kraken'
                 ? 0xc084fc
                 : 0x22d3ee;
-    const cap = this.isSoftwareGl ? Math.min(count, 4) : count;
+    const cap = Math.min(this.isSoftwareGl ? Math.min(count, 4) : count, Math.ceil(count * this.getVisualQualityScale()), Math.max(0, 64 - this.smokeSprites.length));
     for (let i = 0; i < cap; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.glowTex,
@@ -2340,17 +2792,29 @@ export class KaijuArenaEngine {
     f.squashZ = z;
   }
 
-  private triggerKillCam(impactPos: THREE.Vector3): void {
-    if (this.killCamActive) return;
+  private triggerKillCam(impactPos: THREE.Vector3, variant: 'impact' | 'final' = 'impact'): void {
+    // A decisive final KO may upgrade an ordinary impact camera already in progress.
+    if (this.killCamActive) {
+      if (variant === 'final' && this.killCamVariant !== 'final') {
+        this.killCamVariant = 'final';
+        this.killCamElapsedReal = 0;
+        this.killCamImpactPos.copy(impactPos);
+        this.timeScale = 0.12;
+        this.postBanner('¡KO FINAL!', '#fbbf24');
+      }
+      return;
+    }
+    if (variant === 'impact' && this.killCamCooldown > 0) return;
     this.killCamActive = true;
+    this.killCamVariant = variant;
     this.killCamElapsedReal = 0;
     this.killCamImpactPos.copy(impactPos);
-    this.timeScale = KILL_CAM_SLOW_SCALE;
-    this.screenShake = 1.0;
+    this.timeScale = variant === 'final' ? 0.12 : KILL_CAM_SLOW_SCALE;
+    this.screenShake = variant === 'final' ? 1.15 : 1.0;
     this.sound.playKillCam();
-    this.triggerImpactFlash('#fef08a');
-    this.spawnShockRing(impactPos, 0xffd166, 7.2, 0.48);
-    this.postBanner('KILL CAM!', '#ff6b4a');
+    this.triggerImpactFlash(variant === 'final' ? '#fbbf24' : '#fef08a');
+    this.spawnShockRing(impactPos, variant === 'final' ? 0xffa500 : 0xffd166, variant === 'final' ? 9.2 : 7.2, 0.48);
+    this.postBanner(variant === 'final' ? '¡KO FINAL!' : 'KILL CAM!', variant === 'final' ? '#fbbf24' : '#ff6b4a');
   }
 
   private updateKillCam(realDelta: number): void {
@@ -2419,17 +2883,21 @@ export class KaijuArenaEngine {
 
     if (!this.killCamActive) return;
     this.killCamElapsedReal += realDelta;
-    const blendStart = KILL_CAM_REAL_DURATION * 0.75;
+    const duration = this.killCamVariant === 'final' ? 1.35 : KILL_CAM_REAL_DURATION;
+    const slowScale = this.killCamVariant === 'final' ? 0.12 : KILL_CAM_SLOW_SCALE;
+    const blendStart = duration * 0.72;
     if (this.killCamElapsedReal >= blendStart) {
       const t = THREE.MathUtils.clamp(
-        (this.killCamElapsedReal - blendStart) / (KILL_CAM_REAL_DURATION - blendStart),
+        (this.killCamElapsedReal - blendStart) / (duration - blendStart),
         0,
         1
       );
-      this.timeScale = THREE.MathUtils.lerp(KILL_CAM_SLOW_SCALE, 1.0, t);
+      this.timeScale = THREE.MathUtils.lerp(slowScale, 1.0, t);
     }
-    if (this.killCamElapsedReal >= KILL_CAM_REAL_DURATION) {
+    if (this.killCamElapsedReal >= duration) {
       this.killCamActive = false;
+      this.killCamCooldown = this.killCamVariant === 'final' ? 1.2 : 0.9;
+      this.killCamVariant = 'impact';
       this.timeScale = 1.0;
     }
   }
@@ -2517,7 +2985,7 @@ export class KaijuArenaEngine {
       if (f.pos.distanceTo(other.pos) <= 14.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 34.0, 24.0, 1.48 * kbBoost, dir, f, 'Cataclismo Volcánico', 1.6);
+        this.applyKaijuHit(other, 34.0, 24.0, 1.48 * kbBoost, dir, f, 'Cataclismo Volcánico', 1.6, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
         this.applyStatusEffect(other, 'burn', 4.5);
         this.registerComboHit(f);
       }
@@ -2530,7 +2998,7 @@ export class KaijuArenaEngine {
       if (f.pos.distanceTo(other.pos) <= 14.0) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.55, other.pos.z - f.pos.z).normalize();
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 30.0, 25.0, 1.52 * kbBoost, dir, f, 'Pulso EMP Gigante', 6.0);
+        this.applyKaijuHit(other, 30.0, 25.0, 1.52 * kbBoost, dir, f, 'Pulso EMP Gigante', 6.0, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
         this.applyStatusEffect(other, 'shock', 2.2);
         this.registerComboHit(f);
       }
@@ -2556,7 +3024,7 @@ export class KaijuArenaEngine {
       if (f.pos.distanceTo(other.pos) <= 13.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.62, other.pos.z - f.pos.z).normalize();
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 28.0, 22.0, 1.38 * kbBoost, dir, f, 'Bosque Abisal', 1.5);
+        this.applyKaijuHit(other, 28.0, 22.0, 1.38 * kbBoost, dir, f, 'Bosque Abisal', 1.5, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.5, f.pos.z), other));
         this.applyStatusEffect(other, 'poison', 4.5);
         this.registerComboHit(f);
       }
@@ -2571,7 +3039,7 @@ export class KaijuArenaEngine {
       if (f.pos.distanceTo(other.pos) <= 14.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 32.0, 26.0, 1.54 * kbBoost, dir, f, 'Era Glacial', 2.2);
+        this.applyKaijuHit(other, 32.0, 26.0, 1.54 * kbBoost, dir, f, 'Era Glacial', 2.2, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.65, f.pos.z), other));
         this.applyStatusEffect(other, 'shock', 2.6);
         this.registerComboHit(f);
       }
@@ -2595,7 +3063,7 @@ export class KaijuArenaEngine {
       if (f.pos.distanceTo(other.pos) <= 15.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 30.0, 23.0, 1.44 * kbBoost, dir, f, 'Furia del Abismo', 1.8);
+        this.applyKaijuHit(other, 30.0, 23.0, 1.44 * kbBoost, dir, f, 'Furia del Abismo', 1.8, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.45, f.pos.z), other));
         this.applyStatusEffect(other, 'poison', 3.8);
         this.applyStatusEffect(other, 'shock', 1.6);
         this.registerComboHit(f);
@@ -2654,9 +3122,26 @@ export class KaijuArenaEngine {
   }
 
   private pickupRubble(f: FighterEntity, s: BuiltStructure): void {
+    this.getJoltHandAnchor(f, _joltWorldPosition);
+    const gripProfile = getObjectGripProfile(f.species.speciesId);
+    const objectContact = _vecA.set(s.pos.x, s.rubbleHeight + 0.5, s.pos.z);
+    if (!isObjectWithinGrabReach(_joltWorldPosition, objectContact, f.species.speciesId)) return;
     s.rubbleChunksLeft -= 1;
     f.carryingRubble = true;
     f.rubbleMesh.visible = true;
+    // The object's front face meets the palm at the species-specific grip depth.
+    const objectWorldPosition = new THREE.Vector3();
+    resolveHeldObjectPose(
+      f.rig.rightArm, _joltWorldPosition, gripProfile.halfExtents.z + 0.16,
+      objectWorldPosition, _joltRotation,
+    );
+    _joltLocalPosition.copy(objectWorldPosition);
+    f.rig.bodyGroup.worldToLocal(_joltLocalPosition);
+    f.rubbleMesh.position.copy(_joltLocalPosition);
+    f.rig.bodyGroup.getWorldQuaternion(_joltWorldQuaternion);
+    _joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation);
+    f.rubbleMesh.quaternion.copy(_joltLocalQuaternion);
+    this.joltPrototype.beginHeldObject(f.id, _joltWorldPosition, objectWorldPosition, f.yaw, _joltRotation);
     f.currentMoveLabel = 'Escombro';
     f.attackAnimDuration = 0.22;
     f.attackAnimTimer = 0.22;
@@ -2669,6 +3154,7 @@ export class KaijuArenaEngine {
 
   private throwRubble(f: FighterEntity, moveX: number, moveZ: number, upHeld: boolean): void {
     if (!f.carryingRubble) return;
+    const physicalObjectPose = this.joltPrototype.releaseHeldObject(f.id);
     f.carryingRubble = false;
     f.rubbleMesh.visible = false;
     f.attackAnimDuration = 0.26;
@@ -2688,7 +3174,9 @@ export class KaijuArenaEngine {
     }
     f.yaw = Math.atan2(tx, tz);
 
-    const origin = new THREE.Vector3(f.pos.x + tx * 2.0, f.pos.y + 2.4, f.pos.z + tz * 2.0);
+    const origin = physicalObjectPose
+      ? physicalObjectPose.position.clone()
+      : new THREE.Vector3(f.pos.x + tx * 2.0, f.pos.y + 2.4, f.pos.z + tz * 2.0);
     const mat = new THREE.MeshStandardMaterial({
       color: 0x6b7280,
       roughness: 0.9,
@@ -2705,7 +3193,11 @@ export class KaijuArenaEngine {
     this.projectiles.push({
       mesh,
       pos: origin.clone(),
-      vel: new THREE.Vector3(tx * 24.0, upHeld ? 12.0 : 5.8, tz * 24.0),
+      vel: new THREE.Vector3(
+        tx * 24.0 + (physicalObjectPose?.velocity.x ?? 0) * 0.35,
+        (upHeld ? 12.0 : 5.8) + (physicalObjectPose?.velocity.y ?? 0) * 0.22,
+        tz * 24.0 + (physicalObjectPose?.velocity.z ?? 0) * 0.35,
+      ),
       gravityScale: 0.72,
       damage: 22.0,
       knockback: 20.5,
@@ -2724,16 +3216,30 @@ export class KaijuArenaEngine {
     this.spawnBurst(origin, 0x9aa4b2, 8, 7, true);
   }
 
-  private performDodge(f: FighterEntity): void {
+  private performDodge(f: FighterEntity, moveX = 0, moveZ = 0): void {
     if (!f.isOnFloor && !f.canAirDodge) return;
     if (!f.isOnFloor) f.canAirDodge = false;
     f.combatState = CombatState.DODGING;
     f.isInvulnerable = true;
-    f.stateTimer = 0.28;
-    const fwdX = Math.sin(f.yaw);
-    const fwdZ = Math.cos(f.yaw);
-    f.vel.x += fwdX * 15.0;
-    f.vel.z += fwdZ * 15.0;
+    f.stateTimer = 0.30;
+    const inputLength = Math.hypot(moveX, moveZ);
+    const directionX = inputLength > 0.18 ? moveX / inputLength : -Math.sin(f.yaw);
+    const directionZ = inputLength > 0.18 ? moveZ / inputLength : -Math.cos(f.yaw);
+    const rightX = Math.cos(f.yaw);
+    const rightZ = -Math.sin(f.yaw);
+    const forwardX = Math.sin(f.yaw);
+    const forwardZ = Math.cos(f.yaw);
+    const lateralIntent = directionX * rightX + directionZ * rightZ;
+    const forwardIntent = directionX * forwardX + directionZ * forwardZ;
+    if (Math.abs(lateralIntent) >= Math.abs(forwardIntent)) {
+      f.dodgeDirection = lateralIntent < 0 ? 'left' : 'right';
+    } else {
+      f.dodgeDirection = forwardIntent >= 0 ? 'forward' : 'backward';
+    }
+    f.dodgeSide = lateralIntent < -0.12 ? -1 : 1;
+    const dodgeImpulse = f.isOnFloor ? 15.6 : 13.2;
+    f.vel.x += directionX * dodgeImpulse;
+    f.vel.z += directionZ * dodgeImpulse;
     this.applySquash(f, 0.85, 1.05, 1.24);
     this.sound.playDodge();
     this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.0, f.pos.z), 0xcceeff, 6, 6, false);
@@ -2775,7 +3281,7 @@ export class KaijuArenaEngine {
       const other = f.isPlayer ? this.enemy : this.player;
       if (f.pos.distanceTo(other.pos) < 4.2) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.85, other.pos.z - f.pos.z).normalize();
-        this.applyKaijuHit(other, 8.0, 11.0, 0.75, dir, f, 'Erupción', 1.0);
+        this.applyKaijuHit(other, 8.0, 11.0, 0.75, dir, f, 'Erupción', 1.0, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 0.8, f.pos.z), other));
         this.applyStatusEffect(other, 'burn', 2.4);
       }
     }
@@ -2834,7 +3340,7 @@ export class KaijuArenaEngine {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.65, other.pos.z - f.pos.z);
         if (dir.lengthSq() < 0.01) dir.set(fwdX, 0.65, fwdZ);
         dir.normalize();
-        this.applyKaijuHit(other, 22.0, 20.5, 1.38 * kbBoost, dir, f, 'Erupción Tectónica', 1.3);
+        this.applyKaijuHit(other, 22.0, 20.5, 1.38 * kbBoost, dir, f, 'Erupción Tectónica', 1.3, this.resolveFighterContact(center, other));
         this.applyStatusEffect(other, 'burn', 3.0);
         this.registerComboHit(f);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.072);
@@ -2851,7 +3357,7 @@ export class KaijuArenaEngine {
       this.spawnGroundDecal(hitPos.x, hitPos.z, 'crack', 4.4);
       if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.1) {
         const dir = _vecC.set(fwdX * 0.9, 0.44, fwdZ * 0.9).normalize();
-        this.applyKaijuHit(other, 19.0, 19.0, 1.32 * kbBoost, dir, f, 'Sobrecarga Sísmica', 1.9);
+        this.applyKaijuHit(other, 19.0, 19.0, 1.32 * kbBoost, dir, f, 'Sobrecarga Sísmica', 1.9, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'shock', 1.1);
         other.stateTimer += 0.14; // Electric micro-paralysis hitstun bonus
         this.registerComboHit(f);
@@ -2867,7 +3373,7 @@ export class KaijuArenaEngine {
       this.spawnStatusZone(_vecB.set(hitPos.x, 0, hitPos.z), f, 'spores');
       if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.5) {
         const dir = _vecC.set(fwdX * 0.85, 0.56, fwdZ * 0.85).normalize();
-        this.applyKaijuHit(other, 18.5, 18.5, 1.3 * kbBoost, dir, f, 'Azote de Raíces', 1.35);
+        this.applyKaijuHit(other, 18.5, 18.5, 1.3 * kbBoost, dir, f, 'Azote de Raíces', 1.35, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'poison', 3.2);
         this.registerComboHit(f);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
@@ -2886,7 +3392,7 @@ export class KaijuArenaEngine {
       this.triggerImpactFlash('#bae6fd');
       if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.6) {
         const dir = _vecC.set(fwdX * 0.8, 0.62, fwdZ * 0.8).normalize();
-        this.applyKaijuHit(other, 21.0, 20.0, 1.36 * kbBoost, dir, f, 'Avalancha Polar', 1.65);
+        this.applyKaijuHit(other, 21.0, 20.0, 1.36 * kbBoost, dir, f, 'Avalancha Polar', 1.65, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'freeze', 2.4, f);
         this.registerComboHit(f, 21.0);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.072);
@@ -2902,7 +3408,7 @@ export class KaijuArenaEngine {
       this.triggerImpactFlash('#c084fc');
       if (f.pos.distanceTo(other.pos) <= 6.2) {
         const dir = _vecC.set(fwdX * 0.72, 0.56, fwdZ * 0.72).normalize();
-        this.applyKaijuHit(other, 18.0, 17.5, 1.28 * kbBoost, dir, f, 'Maelstrom Abisal', 1.45);
+        this.applyKaijuHit(other, 18.0, 17.5, 1.28 * kbBoost, dir, f, 'Maelstrom Abisal', 1.45, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'ink', 3.4, f);
         this.registerComboHit(f, 18.0);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
@@ -2919,7 +3425,7 @@ export class KaijuArenaEngine {
       this.spawnBurst(hitPos, 0x9ef6ff, 14, 15, false);
       if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.0) {
         const dir = _vecC.set(fwdX * 0.9, 0.52, fwdZ * 0.9).normalize();
-        this.applyKaijuHit(other, 17.5, 18.0, 1.28 * kbBoost, dir, f, 'Corte Supersónico', 1.25);
+        this.applyKaijuHit(other, 17.5, 18.0, 1.28 * kbBoost, dir, f, 'Corte Supersónico', 1.25, this.resolveFighterContact(hitPos, other));
         this.registerComboHit(f);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.058);
       }
@@ -3100,17 +3606,25 @@ export class KaijuArenaEngine {
       f.attackPose === 'uppercut' ? -0.45 : 0.25
     );
 
+    const attackHeight =
+      f.attackPose === 'uppercut' ? 2.28 :
+      f.attackPose === 'sweep' ? 0.62 :
+      f.attackPose === 'meteor' ? 0.86 :
+      f.attackPose === 'airspin' ? 1.35 : 1.55;
     const attackCenter =
       f.attackPose === 'airspin'
-        ? _vecA.set(f.pos.x, f.pos.y + 1.35, f.pos.z)
-        : _vecA.set(f.pos.x + fwdX * 2.4, f.pos.y + 1.3, f.pos.z + fwdZ * 2.4);
+        ? _vecA.set(f.pos.x, f.pos.y + attackHeight, f.pos.z)
+        : _vecA.set(f.pos.x + fwdX * 2.4, f.pos.y + attackHeight, f.pos.z + fwdZ * 2.4);
 
     let hitAny = false;
     for (const cand of this.getLivingFighters()) {
       if (!this.isHostile(f, cand)) continue;
-      const dist = attackCenter.distanceTo(_vecB.set(cand.pos.x, cand.pos.y + 1.3, cand.pos.z));
-      if (dist <= range) {
-        this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, launchDir, f, moveName, shieldMult);
+      const contact = this.resolveFighterContact(attackCenter, cand);
+      // The old range was measured center-to-center. Move it to the anatomical
+      // hurt-volume surface while retaining a similar effective reach envelope.
+      const contactReach = Math.max(0.1, range - 0.58);
+      if (contact.distance <= contactReach) {
+        this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, launchDir, f, moveName, shieldMult, contact);
         this.registerComboHit(f, dmg);
         hitAny = true;
       }
@@ -3175,11 +3689,20 @@ export class KaijuArenaEngine {
     f.currentMoveLabel = 'Agarrando';
     f.rig.grabArrow.visible = true;
 
+    const grabAnchor = this.getJoltHandAnchor(f, _joltWorldPosition);
+    const victimCenter = _joltLocalPosition.set(other.pos.x, other.pos.y + 1.42, other.pos.z);
+    // A rigid tether is only safe when the palm is already close enough to
+    // reach the victim. Longer grabs retain the classic eased positioning.
+    const joltGrabStarted = f.pos.distanceTo(other.pos) <= 3.05 &&
+      this.joltPrototype.beginCharacterGrab(
+        f.id, other.id, grabAnchor, victimCenter, f.yaw + Math.PI,
+      );
+
     other.combatState = CombatState.GRABBED;
     other.heavyChargeTimer = 0;
     other.rig.heavyChargeAura.visible = false;
     other.isInvulnerable = false;
-    other.vel.set(0, 0, 0);
+    if (!joltGrabStarted) other.vel.set(0, 0, 0);
     other.lastAttacker = f;
     other.lastHitLabel = 'Agarrado';
 
@@ -3193,6 +3716,8 @@ export class KaijuArenaEngine {
     const victim = f.grabTarget;
     if (!victim) return;
 
+    const physicalVictimPose = this.joltPrototype.releaseCharacterGrab(f.id);
+    if (physicalVictimPose) this.syncJoltPoseToFighter(victim, physicalVictimPose);
     f.grabTarget = null;
     f.grabHoldTimer = 0;
     f.rig.grabArrow.visible = false;
@@ -3242,8 +3767,13 @@ export class KaijuArenaEngine {
       throwDir,
       f,
       explosive ? 'Lanz. Explosivo' : 'Lanzamiento',
-      1.0
+      1.0,
+      this.resolveFighterContact(f.pos, victim)
     );
+    if (physicalVictimPose) {
+      victim.vel.addScaledVector(physicalVictimPose.velocity, 0.16).clampLength(0, 38);
+      victim.tumbleAngle += physicalVictimPose.angularVelocity.z * 0.025;
+    }
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
     this.registerComboHit(f);
     this.postBanner(explosive ? '¡LANZAMIENTO EXPLOSIVO!' : '¡LANZADO!', f.species.accentColor);
@@ -3559,9 +4089,125 @@ export class KaijuArenaEngine {
         if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
         dir.y = 0.6;
         dir.normalize();
-        this.applyKaijuHit(f, h.blastDamage, 20.0, 1.2, dir, null, 'Explosión', 1.2);
+        this.applyKaijuHit(f, h.blastDamage, 20.0, 1.2, dir, null, 'Explosión', 1.2, this.resolveFighterContact(h.pos, f));
       }
     }
+  }
+
+  private triggerAttackContact(attacker: FighterEntity | null, strength: number): void {
+    if (!attacker) return;
+    attacker.contactAccentTimer = Math.max(attacker.contactAccentTimer, 0.14);
+    attacker.contactAccentStrength = Math.max(
+      attacker.contactAccentStrength, THREE.MathUtils.clamp(strength, 0.45, 1.5)
+    );
+  }
+
+  private collectFighterHurtVolumes(target: FighterEntity): KaijuWorldHurtVolume[] {
+    const rig = target.rig;
+    rig.root.updateMatrixWorld(true);
+    const speciesId = target.species.speciesId;
+    const profile = {
+      pyroclast: { arm: [0.39, 0.62, 0.36], leg: [0.34, 0.52, 0.36], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
+      mecha_kong: { arm: [0.47, 0.68, 0.43], leg: [0.39, 0.55, 0.42], tail: [0.26, 0.23, 0.72], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
+      bramble_titan: { arm: [0.43, 0.67, 0.41], leg: [0.41, 0.56, 0.4], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
+      cyber_drake: { arm: [0.28, 0.49, 0.28], leg: [0.27, 0.5, 0.29], tail: [0.22, 0.21, 0.86], wing: [0.88, 0.24, 0.17], tentacle: [0.13, 0.2, 0.13] },
+      frost_yeti: { arm: [0.49, 0.7, 0.47], leg: [0.43, 0.57, 0.45], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
+      abyss_kraken: { arm: [0.34, 0.62, 0.33], leg: [0.31, 0.45, 0.33], tail: [0.27, 0.23, 0.78], wing: [0.8, 0.25, 0.16], tentacle: [0.145, 0.22, 0.145] },
+    }[speciesId] ?? { arm: [0.36, 0.6, 0.34], leg: [0.34, 0.5, 0.34], tail: [0.25, 0.22, 0.7], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] };
+
+    const volumes: KaijuWorldHurtVolume[] = [];
+    const localCenter = new THREE.Vector3();
+    const worldCenter = new THREE.Vector3();
+    const worldScale = new THREE.Vector3();
+    const worldQuaternion = new THREE.Quaternion();
+    const pushVolume = (
+      anchor: THREE.Object3D,
+      center: THREE.Vector3,
+      radius: readonly number[],
+      part: ImpactAnatomicalPart,
+      zone: ImpactZone,
+      side: -1 | 1,
+      partIndex = 0,
+    ): void => {
+      anchor.updateWorldMatrix(true, false);
+      localCenter.copy(center);
+      worldCenter.copy(localCenter).applyMatrix4(anchor.matrixWorld);
+      anchor.getWorldScale(worldScale);
+      anchor.getWorldQuaternion(worldQuaternion);
+      volumes.push({
+        part,
+        zone,
+        side,
+        partIndex,
+        center: { x: worldCenter.x, y: worldCenter.y, z: worldCenter.z },
+        radius: {
+          x: Math.max(0.025, radius[0] * Math.abs(worldScale.x)),
+          y: Math.max(0.025, radius[1] * Math.abs(worldScale.y)),
+          z: Math.max(0.025, radius[2] * Math.abs(worldScale.z)),
+        },
+        quaternion: { x: worldQuaternion.x, y: worldQuaternion.y, z: worldQuaternion.z, w: worldQuaternion.w },
+      });
+    };
+
+    // The head volume follows the head pivot, including expressive recoil.
+    pushVolume(rig.headGroup, new THREE.Vector3(0, 0.08, 0.2), [0.43, 0.4, 0.44], 'head', 'head', 1);
+    pushVolume(rig.leftArm, new THREE.Vector3(0, -0.55, 0.12), profile.arm, 'leftArm', 'torso', -1);
+    pushVolume(rig.rightArm, new THREE.Vector3(0, -0.55, 0.12), profile.arm, 'rightArm', 'torso', 1);
+    pushVolume(rig.leftLeg, new THREE.Vector3(0, 0.43, 0.04), profile.leg, 'leftLeg', 'lower', -1);
+    pushVolume(rig.rightLeg, new THREE.Vector3(0, 0.43, 0.04), profile.leg, 'rightLeg', 'lower', 1);
+
+    if (rig.tail) {
+      pushVolume(rig.tail, new THREE.Vector3(0, -0.02, -0.76), profile.tail, 'tail', 'lower', 1);
+    }
+    if (rig.wings) {
+      pushVolume(rig.wings, new THREE.Vector3(-0.98, 0.22, -0.18), profile.wing, 'leftWing', 'torso', -1);
+      pushVolume(rig.wings, new THREE.Vector3(0.98, 0.22, -0.18), profile.wing, 'rightWing', 'torso', 1);
+    }
+
+    // Kraken's four chains expose three separately animated pivots each.
+    if (speciesId === 'abyss_kraken' && rig.tentacleJoints.length) {
+      const segmentLengths = [0.38, 0.34, 0.3];
+      rig.tentacleJoints.forEach((chain, chainIndex) => {
+        const rootSide = chain[0]?.position.x ?? (chainIndex < 2 ? -1 : 1);
+        const side: -1 | 1 = rootSide < 0 ? -1 : 1;
+        chain.forEach((joint, jointIndex) => {
+          const length = segmentLengths[jointIndex] ?? 0.3;
+          pushVolume(
+            joint,
+            new THREE.Vector3(0, -length * 0.5, 0),
+            [profile.tentacle[0], length * 0.58, profile.tentacle[2]],
+            'tentacle',
+            'torso',
+            side,
+            chainIndex * segmentLengths.length + jointIndex,
+          );
+        });
+      });
+    }
+
+    return volumes;
+  }
+
+  private resolveFighterContact(attackOrigin: THREE.Vector3, target: FighterEntity): KaijuContactPoint {
+    const rootScale = target.rig.root.scale;
+    const bodyScale = target.rig.bodyGroup.scale;
+    const contactOrigin = {
+      x: target.pos.x,
+      y: target.pos.y + target.rig.bodyGroup.position.y * rootScale.y,
+      z: target.pos.z,
+    };
+    return resolveKaijuContactPoint(
+      attackOrigin,
+      contactOrigin,
+      target.yaw,
+      target.species.speciesId,
+      {
+        x: rootScale.x * bodyScale.x,
+        y: rootScale.y * bodyScale.y,
+        z: rootScale.z * bodyScale.z,
+      },
+      this.collectFighterHurtVolumes(target),
+    );
   }
 
   private applyKaijuHit(
@@ -3572,15 +4218,32 @@ export class KaijuArenaEngine {
     direction: THREE.Vector3,
     attacker: FighterEntity | null,
     label: string,
-    shieldMult = 1.0
+    shieldMult = 1.0,
+    contact: KaijuContactPoint | null = null
   ): void {
     if (target.isInvulnerable || target.eliminated || damage <= 0) return;
     if (attacker && !this.isHostile(attacker, target)) return;
+    const impactPoint = contact
+      ? new THREE.Vector3(contact.point.x, contact.point.y, contact.point.z)
+      : new THREE.Vector3(target.pos.x, target.pos.y + 1.35, target.pos.z);
+    target.impactDebugPoint.copy(impactPoint);
+    target.impactDebugNormal.set(
+      contact?.normal.x ?? -direction.x,
+      contact?.normal.y ?? Math.max(0.18, -direction.y),
+      contact?.normal.z ?? -direction.z,
+    ).normalize();
+    target.impactDebugZone = contact?.zone ?? 'torso';
+    target.impactDebugPart = contact?.part ?? 'torso';
+    target.impactDebugTimer = 1.25;
+    this.impactDebugLastLabel = `${target.species.monsterName} · ${target.impactDebugPart.toUpperCase()} / ${target.impactDebugZone.toUpperCase()} · (${impactPoint.x.toFixed(2)}, ${impactPoint.y.toFixed(2)}, ${impactPoint.z.toFixed(2)})`;
+    if (this.impactDebugEnabled) {
+      setImpactDebugContact(target.impactDebugRig, impactPoint, target.impactDebugNormal, target.impactDebugZone);
+    }
 
     if (target.combatState === CombatState.PARRYING) {
       this.sound.playParry();
-      this.spawnShockRing(target.pos, 0xffe066, 4.4, 0.28);
-      this.spawnFloatingDamage(target.pos, 'PARADA', '#fde047');
+      this.spawnShockRing(impactPoint, 0xffe066, 4.4, 0.28);
+      this.spawnFloatingDamage(impactPoint, 'PARADA', '#fde047');
       this.postBanner('¡PARADA!', '#ffe066');
       if (target.isPlayer) {
         this.progress.successfulParries += 1;
@@ -3600,32 +4263,67 @@ export class KaijuArenaEngine {
 
     if (target.reflectShieldTimer > 0 && attacker && target.pos.distanceTo(attacker.pos) <= 5.2 && label !== 'Reflejo') {
       this.sound.playParry();
-      this.spawnShockRing(target.pos, 0x38bdf8, 5.2, 0.3);
-      this.spawnFloatingDamage(target.pos, 'REFLEJO', '#38bdf8');
+      this.spawnShockRing(impactPoint, 0x38bdf8, 5.2, 0.3);
+      this.spawnFloatingDamage(impactPoint, 'REFLEJO', '#38bdf8');
       const pushDir = _vecC.set(attacker.pos.x - target.pos.x, 0.45, attacker.pos.z - target.pos.z).normalize();
       this.applyKaijuHit(attacker, damage * 0.45, 13.0, 0.8, pushDir, target, 'Reflejo', 1.0);
     }
 
     if (target.combatState === CombatState.SHIELDING) {
+      if (label !== 'Especial' && label !== 'Proyectil Desviado' && label !== 'Roca Lanzada' && label !== 'Rayo Orbital') {
+        this.triggerAttackContact(attacker, 0.62);
+      }
       target.shieldHealth = Math.max(0, target.shieldHealth - damage * 1.25 * shieldMult);
       this.sound.playHit(0.5);
       this.applySquash(target, 1.12, 0.9, 1.12);
-      this.spawnBurst(_vecA.set(target.pos.x, target.pos.y + 1.4, target.pos.z), 0x4db8ff, 6, 6, false);
-      this.spawnFloatingDamage(target.pos, 'BLOQUEO', '#7dd3fc');
+      this.spawnBurst(impactPoint, 0x4db8ff, 6, 6, false);
+      this.spawnFloatingDamage(impactPoint, 'BLOQUEO', '#7dd3fc');
       if (target.shieldHealth <= 0) this.triggerShieldBreak(target);
       return;
     }
 
+    let releasedJoltVictimPose: JoltBodyPose | null = null;
+    let keepJoltGrabThroughImpact = false;
+    if (target.combatState === CombatState.GRABBED) {
+      const hasPhysicalGrab = this.joltPrototype.hasCharacterGrab(target.id);
+      // A restrained Kaiju should still react to ordinary hits. Only a heavy
+      // blow breaks the tether; light/medium hits impart velocity while the
+      // grab constraint continues to hold the victim.
+      keepJoltGrabThroughImpact = hasPhysicalGrab && damage < 17 && baseKb < 22 && label !== 'Especial';
+      if (!keepJoltGrabThroughImpact) {
+        releasedJoltVictimPose = this.joltPrototype.releaseCharacterGrab(target.id);
+        if (releasedJoltVictimPose) this.syncJoltPoseToFighter(target, releasedJoltVictimPose);
+        const grabOwner = this.getAllFighters().find((fighter) => fighter.grabTarget === target);
+        if (grabOwner) {
+          grabOwner.grabTarget = null;
+          grabOwner.grabHoldTimer = 0;
+          grabOwner.rig.grabArrow.visible = false;
+        }
+        target.combatState = CombatState.NORMAL;
+      }
+    }
+
+    let keepHeldObjectThroughImpact = false;
+    if (target.carryingRubble) {
+      keepHeldObjectThroughImpact = Boolean(this.joltPrototype.readHeldObjectPose(target.id)) &&
+        damage < 9 && baseKb < 15 && label !== 'Especial';
+      if (!keepHeldObjectThroughImpact) {
+        const droppedObjectPose = this.joltPrototype.releaseHeldObject(target.id);
+        if (droppedObjectPose) {
+          this.spawnBouncingDebris(droppedObjectPose.position, 0x6b7280, 4);
+        }
+        target.carryingRubble = false;
+        target.rubbleMesh.visible = false;
+      }
+    }
+
     if (target.grabTarget) {
+      const releasedAttackerGrab = this.joltPrototype.releaseCharacterGrab(target.id);
+      if (releasedAttackerGrab) this.syncJoltPoseToFighter(target.grabTarget, releasedAttackerGrab);
       target.grabTarget.combatState = CombatState.NORMAL;
       target.grabTarget = null;
       target.grabHoldTimer = 0;
       target.rig.grabArrow.visible = false;
-    }
-
-    if (target.carryingRubble) {
-      target.carryingRubble = false;
-      target.rubbleMesh.visible = false;
     }
 
     let effectiveDamage = target.shieldBuffTimer > 0 ? damage * 0.65 : damage;
@@ -3673,8 +4371,8 @@ export class KaijuArenaEngine {
           target.isOnFloor = false;
           this.sound.playShieldBreak();
           this.triggerImpactFlash('#facc15');
-          this.spawnShockRing(target.pos, 0xfacc15, 6.4, 0.36);
-          this.spawnFloatingDamage(target.pos, '¡ATURDIDO! ¡REMÁTALO!', '#facc15');
+          this.spawnShockRing(impactPoint, 0xfacc15, 6.4, 0.36);
+          this.spawnFloatingDamage(impactPoint, '¡ATURDIDO! ¡REMÁTALO!', '#facc15');
           this.postBanner(`¡${target.species.monsterName.toUpperCase()} ATURDIDO!`, '#facc15');
         }
       }
@@ -3706,7 +4404,7 @@ export class KaijuArenaEngine {
     }
 
     this.spawnFloatingDamage(
-      target.pos,
+      impactPoint,
       isFinisherStrike
         ? `¡REMATE! +${Math.round(effectiveDamage)}%`
         : target.shieldBuffTimer > 0
@@ -3732,16 +4430,78 @@ export class KaijuArenaEngine {
       multiplier: kbMult,
     });
 
+    if (label !== 'Especial' && label !== 'Proyectil Desviado' && label !== 'Roca Lanzada' && label !== 'Rayo Orbital') {
+      this.triggerAttackContact(attacker, THREE.MathUtils.clamp(kbSpeed / 21.0, 0.55, 1.5));
+    }
+
     const normDir = _vecA.copy(direction).normalize();
-    target.vel.copy(normDir).multiplyScalar(kbSpeed);
-    target.combatState = kbSpeed >= 15.0 ? CombatState.LAUNCHED : CombatState.HITSTUN;
-    target.stateTimer = THREE.MathUtils.clamp(kbSpeed / 35.0, 0.18, 0.85);
-    target.isOnFloor = false;
+    const physicalGrabStillActive = keepJoltGrabThroughImpact && target.combatState === CombatState.GRABBED;
+    if (physicalGrabStillActive) {
+      // Convert a modest game knockback into a velocity change. The bridge
+      // scales by inverse mass so the result is independent of collider mass.
+      const heldImpactDelta = _vecB.copy(normDir).multiplyScalar(
+        THREE.MathUtils.clamp(kbSpeed * 0.16, 1.1, 4.8),
+      );
+      this.joltPrototype.applyVelocityChangeToGrabbedCharacter(target.id, heldImpactDelta);
+      target.vel.set(0, 0, 0); // Jolt pose becomes authoritative while tethered.
+      target.combatState = CombatState.GRABBED;
+      target.stateTimer = 0;
+    } else {
+      if (keepJoltGrabThroughImpact) {
+        // A stagger threshold can be reached during damage processing. In that
+        // case break the physical hold and hand control back to the combat FSM.
+        releasedJoltVictimPose = this.joltPrototype.releaseCharacterGrab(target.id);
+        if (releasedJoltVictimPose) this.syncJoltPoseToFighter(target, releasedJoltVictimPose);
+        const grabOwner = this.getAllFighters().find((fighter) => fighter.grabTarget === target);
+        if (grabOwner) {
+          grabOwner.grabTarget = null;
+          grabOwner.grabHoldTimer = 0;
+          grabOwner.rig.grabArrow.visible = false;
+        }
+      }
+      target.vel.copy(normDir).multiplyScalar(kbSpeed);
+      if (releasedJoltVictimPose) {
+        target.vel.addScaledVector(releasedJoltVictimPose.velocity, 0.12).clampLength(0, 42);
+        target.tumbleAngle += releasedJoltVictimPose.angularVelocity.z * 0.02;
+      }
+      target.combatState = kbSpeed >= 15.0 ? CombatState.LAUNCHED : CombatState.HITSTUN;
+      target.stateTimer = THREE.MathUtils.clamp(kbSpeed / 35.0, 0.18, 0.85);
+      target.isOnFloor = false;
+    }
+
+    if (keepHeldObjectThroughImpact && target.carryingRubble) {
+      const objectWobble = _vecB.copy(normDir).multiplyScalar(
+        THREE.MathUtils.clamp(kbSpeed * 0.075, 0.45, 2.2),
+      );
+      this.joltPrototype.applyVelocityChangeToHeldObject(target.id, objectWobble);
+    }
 
     const localSin = Math.sin(-target.yaw);
     const localCos = Math.cos(-target.yaw);
     const localRight = normDir.x * localCos - normDir.z * localSin;
     const localFwd = normDir.x * localSin + normDir.z * localCos;
+    const impactCue = resolveImpactReactionCue({
+      moveLabel: label,
+      attackerHeightDelta: attacker ? attacker.pos.y - target.pos.y : 0,
+      launchDirectionY: normDir.y,
+      localSide: contact?.side ?? localRight,
+      knockbackSpeed: kbSpeed,
+      contactZone: contact?.zone,
+      contactPart: contact?.part,
+      contactPartIndex: contact?.partIndex,
+    });
+    target.impactZone = impactCue.zone;
+    target.impactPart = impactCue.part;
+    target.impactPartIndex = impactCue.partIndex;
+    target.impactSide = impactCue.side;
+    target.impactReactDuration = impactCue.duration;
+    target.impactReactTimer = Math.max(target.impactReactTimer, impactCue.duration);
+    target.impactReactStrength = Math.max(target.impactReactStrength * 0.45, impactCue.intensity);
+    // Etapa 10K: a second, slightly longer visual envelope eases surface deformation
+    // back to the authored mesh pose without changing combat or collision values.
+    target.impactDeformDuration = THREE.MathUtils.clamp(0.42 + kbSpeed * 0.012, 0.48, 0.86);
+    target.impactDeformTimer = Math.max(target.impactDeformTimer, target.impactDeformDuration);
+    target.impactDeformStrength = Math.max(target.impactDeformStrength * 0.38, THREE.MathUtils.clamp(kbSpeed / 22, 0.42, 1.28));
     const impulse = THREE.MathUtils.clamp(kbSpeed * 0.34, 2.2, 8.5);
     target.recoilVelX += localFwd * impulse;
     target.recoilVelZ -= localRight * impulse;
@@ -3750,16 +4510,28 @@ export class KaijuArenaEngine {
     this.sound.playHit(THREE.MathUtils.clamp(kbSpeed / 18.0, 0.6, 2.2), attacker ? attacker.comboCount : 0);
     this.screenShake = Math.max(this.screenShake, THREE.MathUtils.clamp(kbSpeed / 30.0, 0.18, 0.78));
     this.spawnBurst(
-      _vecB.set(target.pos.x, target.pos.y + 1.4, target.pos.z),
-      attacker ? new THREE.Color(attacker.species.accentColor).getHex() : 0xffaa44,
+      impactPoint,
+      this.getCombatAccentColor(attacker),
       kbSpeed >= 20 ? 15 : 8,
       kbSpeed >= 20 ? 13 : 8,
       false
     );
 
+    if (this.gameMode === 'team_2v2' && kbSpeed >= 15.0) {
+      this.spawnShockRing(
+        _vecB.set(target.pos.x, target.pos.y + 0.35, target.pos.z),
+        this.getCombatAccentColor(attacker),
+        THREE.MathUtils.clamp(3.2 + kbSpeed * 0.08, 4.2, 6.0),
+        0.24
+      );
+    }
+
     if (kbSpeed >= 26.0) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.075);
-      this.triggerKillCam(_vecB.set(target.pos.x, target.pos.y + 1.4, target.pos.z));
+      const finalDuel = this.isMultiFighterMode() && this.getLivingFighters().length === 2;
+      if (finalDuel) {
+        this.triggerKillCam(impactPoint, 'impact');
+      }
     }
   }
 
@@ -3777,6 +4549,7 @@ export class KaijuArenaEngine {
   }
 
   private applyActionFrame(f: FighterEntity, frame: PlayerActionFrame): void {
+    f.isSprinting = false;
     const lateralHeld = frame.leftHeld || frame.rightHeld;
 
     if (f.grabTarget) {
@@ -3826,6 +4599,7 @@ export class KaijuArenaEngine {
         f.vel.set(f.ledgeNormalX * 6.0, 9.2, f.ledgeNormalZ * 6.0);
         f.isOnFloor = false;
         f.jumpsRemaining = MAX_JUMPS;
+        f.jumpSequence += 1;
         f.recoveryAvailable = true;
         this.sound.playJump();
         this.spawnShockRing(f.pos, 0x38bdf8, 3.0, 0.25);
@@ -3875,7 +4649,7 @@ export class KaijuArenaEngine {
     }
 
     if (frame.dodgeJustPressed && f.combatState === CombatState.NORMAL) {
-      this.performDodge(f);
+      this.performDodge(f, frame.moveX, frame.moveZ);
     }
     if (frame.heavyJustPressed && f.combatState === CombatState.NORMAL) {
       this.startHeavyAttack(f);
@@ -3921,12 +4695,18 @@ export class KaijuArenaEngine {
       const slowMult =
         f.activeStatus === 'freeze' ? 0.34 : f.activeStatus === 'poison' ? 0.68 : 1.0;
       const len = Math.hypot(frame.moveX, frame.moveZ);
-      if (len > 0.12 && f.heavyChargeTimer <= 0) {
+      const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0;
+      f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.combatState === CombatState.NORMAL;
+      if (hasMoveInput) {
         const ix = frame.moveX / Math.max(1, len);
         const iz = frame.moveZ / Math.max(1, len);
-        const accel = f.isOnFloor ? 0.25 : 0.28 * f.airControl;
-        f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * f.walkSpeed * slowMult, accel);
-        f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * f.walkSpeed * slowMult, accel);
+        // Pyroclast keeps a measured heavy walk, with a deliberate sprint burst for traversal and repositioning.
+        const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.52 : 1.36;
+        const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
+        const accel = f.isOnFloor ? (f.isSprinting ? 0.29 : 0.25) : 0.28 * f.airControl;
+        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult;
+        f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
+        f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * targetSpeed, accel);
         const targetYaw = Math.atan2(ix, iz);
         let diff = targetYaw - f.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -3942,6 +4722,7 @@ export class KaijuArenaEngine {
         f.jumpsRemaining -= 1;
         f.vel.y = isDoubleJump ? f.jumpVelocity * 0.94 : f.jumpVelocity;
         f.isOnFloor = false;
+        f.jumpSequence += 1;
         this.applySquash(f, 0.84, 1.22, 0.84);
         this.sound.playJump();
         if (isDoubleJump) this.spawnShockRing(f.pos, 0xe2e8f0, 2.8, 0.22);
@@ -3996,6 +4777,7 @@ export class KaijuArenaEngine {
         ai.pos.y = 0.35;
         ai.vel.set(ai.ledgeNormalX * 6.0, 9.0, ai.ledgeNormalZ * 6.0);
         ai.jumpsRemaining = MAX_JUMPS;
+        ai.jumpSequence += 1;
         ai.recoveryAvailable = true;
       }
       return;
@@ -4021,10 +4803,12 @@ export class KaijuArenaEngine {
       } else if (!ai.isOnFloor && ai.jumpsRemaining > 0 && ai.vel.y < -2.0) {
         ai.jumpsRemaining -= 1;
         ai.vel.y = ai.jumpVelocity * 0.94;
+        ai.jumpSequence += 1;
         this.spawnShockRing(ai.pos, 0xe2e8f0, 2.4, 0.2);
       } else if (ai.isOnFloor && Math.random() < 0.06) {
         ai.vel.y = ai.jumpVelocity;
         ai.isOnFloor = false;
+        ai.jumpSequence += 1;
         ai.jumpsRemaining = MAX_JUMPS - 1;
       }
     }
@@ -4079,6 +4863,7 @@ export class KaijuArenaEngine {
       } else if (dist > 4.5 && ai.isOnFloor) {
         ai.vel.y = ai.jumpVelocity;
         ai.isOnFloor = false;
+        ai.jumpSequence += 1;
         ai.jumpsRemaining = MAX_JUMPS - 1;
       }
     }
@@ -4212,6 +4997,11 @@ export class KaijuArenaEngine {
     f.tauntTimer = Math.max(0, f.tauntTimer - dt);
     f.tauntCooldown = Math.max(0, f.tauntCooldown - dt);
     f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    f.impactReactTimer = Math.max(0, f.impactReactTimer - dt);
+    if (f.impactReactTimer <= 0) f.impactReactStrength = THREE.MathUtils.lerp(f.impactReactStrength, 0, Math.min(1, dt * 10));
+    f.impactDeformTimer = Math.max(0, f.impactDeformTimer - dt);
+    if (f.impactDeformTimer <= 0) f.impactDeformStrength = 0;
+    f.landingRecoveryTimer = Math.max(0, f.landingRecoveryTimer - dt);
     f.inkBlindTimer = Math.max(0, f.inkBlindTimer - dt);
     if (f.advantageTimer > 0) {
       f.advantageTimer -= dt;
@@ -4221,6 +5011,10 @@ export class KaijuArenaEngine {
       f.staggerMeter = Math.max(0, f.staggerMeter - 5.5 * dt);
     }
     f.attackAnimTimer = Math.max(0, f.attackAnimTimer - dt);
+    f.contactAccentTimer = Math.max(0, f.contactAccentTimer - dt);
+    if (f.contactAccentTimer <= 0) {
+      f.contactAccentStrength = THREE.MathUtils.lerp(f.contactAccentStrength, 0, Math.min(1, dt * 9));
+    }
     f.recoveryAuraTimer = Math.max(0, f.recoveryAuraTimer - dt);
 
     // Ghost afterimage trails while dodging, recovering, or casting Ultimate
@@ -4288,9 +5082,12 @@ export class KaijuArenaEngine {
       f.grabHoldTimer -= dt;
       const fwdX = Math.sin(f.yaw);
       const fwdZ = Math.cos(f.yaw);
-      f.grabTarget.pos.set(f.pos.x + fwdX * 2.05, f.pos.y + 0.55, f.pos.z + fwdZ * 2.05);
-      f.grabTarget.yaw = f.yaw + Math.PI;
-      f.grabTarget.vel.set(0, 0, 0);
+      const joltControlsVictim = this.joltPrototype.hasCharacterGrab(f.id);
+      if (!joltControlsVictim) {
+        f.grabTarget.pos.set(f.pos.x + fwdX * 2.05, f.pos.y + 0.55, f.pos.z + fwdZ * 2.05);
+        f.grabTarget.yaw = f.yaw + Math.PI;
+        f.grabTarget.vel.set(0, 0, 0);
+      }
       f.vel.x *= 0.78;
       f.vel.z *= 0.78;
       f.rig.grabArrow.visible = true;
@@ -4363,6 +5160,9 @@ export class KaijuArenaEngine {
         f.meteorActive = false;
         f.tumbleAngle = 0;
         if (wasAirborne && impactVy > 6.5) this.applySquash(f, 1.22, 0.78, 1.22);
+        if (wasAirborne && impactVy > 9.5) {
+          f.landingRecoveryTimer = Math.max(f.landingRecoveryTimer, THREE.MathUtils.clamp(0.22 + impactVy * 0.012, 0.32, 0.5));
+        }
         if (wasMeteor) {
           this.sound.playWallSlam();
           this.screenShake = Math.max(this.screenShake, 0.58);
@@ -4439,12 +5239,19 @@ export class KaijuArenaEngine {
     f.rig.bodyGroup.scale.set(f.squashX, f.squashY, f.squashZ);
 
     const horizSpeed = Math.hypot(f.vel.x, f.vel.z);
-    if (f.isOnFloor && horizSpeed > 0.6 && f.combatState === CombatState.NORMAL) {
-      f.walkPhase += dt * horizSpeed * 1.15;
+    const animationProfile = SPECIES_ANIMATION_PROFILES[f.species.speciesId];
+    const gaitActive = f.isOnFloor && horizSpeed > 0.6 && f.combatState === CombatState.NORMAL;
+    if (gaitActive) {
+      f.walkPhase += dt * horizSpeed * 1.15 * animationProfile.gaitRate;
     }
-    const swing = Math.sin(f.walkPhase) * Math.min(0.7, horizSpeed * 0.065);
-    const hipBob = f.isOnFloor && horizSpeed > 0.6 ? Math.abs(Math.sin(f.walkPhase)) * 0.14 : Math.sin(this.elapsedClock * 3.0) * 0.04;
+    const gaitWeight = gaitActive ? THREE.MathUtils.clamp(horizSpeed / Math.max(1, f.walkSpeed * 0.72), 0, 1) : 0;
+    const gaitWave = Math.sin(f.walkPhase);
+    const swing = gaitWave * Math.min(0.7, horizSpeed * 0.065) * animationProfile.stride;
+    const idleBreath = Math.sin(this.elapsedClock * animationProfile.breathRate + (f.isPlayer ? 0 : 0.8)) * animationProfile.idleBreath;
+    const stepBounce = gaitActive ? Math.abs(gaitWave) * animationProfile.stepBounce : 0;
+    const hipBob = stepBounce + idleBreath;
     f.rig.bodyGroup.position.y = hipBob;
+    f.rig.bodyGroup.position.z = 0;
 
     if (f.combatState === CombatState.HANGING_ON_LEDGE) {
       f.rig.leftArm.rotation.x = -2.85;
@@ -4474,6 +5281,9 @@ export class KaijuArenaEngine {
       f.rig.rightArm.rotation.z = THREE.MathUtils.lerp(f.rig.rightArm.rotation.z, 0, 0.2);
       f.rig.leftLeg.rotation.x = swing;
       f.rig.rightLeg.rotation.x = -swing;
+      const legSplay = animationProfile.legSplay * (0.7 + gaitWeight * 0.3);
+      f.rig.leftLeg.rotation.z = THREE.MathUtils.lerp(f.rig.leftLeg.rotation.z, legSplay, Math.min(1, dt * 7));
+      f.rig.rightLeg.rotation.z = THREE.MathUtils.lerp(f.rig.rightLeg.rotation.z, -legSplay, Math.min(1, dt * 7));
 
       if (f.attackAnimTimer > 0) {
         const p = 1.0 - f.attackAnimTimer / Math.max(0.05, f.attackAnimDuration);
@@ -4530,9 +5340,31 @@ export class KaijuArenaEngine {
         }
         f.rig.attackFlash.visible = f.attackAnimTimer > 0.05 && f.attackPose !== 'recovery' && f.attackPose !== 'grab';
       } else {
-        f.rig.rightArm.rotation.x = -swing * 0.68;
-        f.rig.leftArm.rotation.x = swing * 0.68;
-        f.rig.bodyGroup.rotation.y = THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.y, 0, 0.22);
+        // Each creature keeps a recognizable idle and locomotion stance.
+        const armCounterSwing = swing * animationProfile.armSwing;
+        const idleArmSway = Math.sin(this.elapsedClock * 1.7 + (f.isPlayer ? 0 : 1.3)) * 0.025;
+        const pyroclastWalkPose = f.species.speciesId === 'pyroclast';
+        const rightArmTarget = animationProfile.armRest - armCounterSwing + idleArmSway;
+        const leftArmTarget = animationProfile.armRest + armCounterSwing - idleArmSway;
+        f.rig.rightArm.rotation.x = pyroclastWalkPose
+          ? rightArmTarget
+          : THREE.MathUtils.lerp(f.rig.rightArm.rotation.x, rightArmTarget, Math.min(1, dt * 9));
+        f.rig.leftArm.rotation.x = pyroclastWalkPose
+          ? leftArmTarget
+          : THREE.MathUtils.lerp(f.rig.leftArm.rotation.x, leftArmTarget, Math.min(1, dt * 9));
+        const torsoYaw = Math.sin(f.walkPhase * 0.5) * animationProfile.torsoYawSway * gaitWeight;
+        const torsoRoll = Math.sin(f.walkPhase) * animationProfile.torsoSway * gaitWeight;
+        const forwardLean = animationProfile.forwardLean * (0.35 + gaitWeight * 0.65);
+        f.rig.bodyGroup.rotation.y = pyroclastWalkPose ? torsoYaw : THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.y, torsoYaw, Math.min(1, dt * 7));
+        f.rig.bodyGroup.rotation.z = pyroclastWalkPose ? torsoRoll : THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.z, torsoRoll, Math.min(1, dt * 7));
+        f.rig.bodyGroup.rotation.x = pyroclastWalkPose ? forwardLean : THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.x, forwardLean, Math.min(1, dt * 6));
+        if (f.species.speciesId === 'abyss_kraken') {
+          f.rig.leftArm.rotation.z = Math.sin(this.elapsedClock * 2.4) * 0.08;
+          f.rig.rightArm.rotation.z = -Math.sin(this.elapsedClock * 2.4 + 0.7) * 0.08;
+        } else if (f.species.speciesId === 'mecha_kong') {
+          f.rig.leftArm.rotation.z = THREE.MathUtils.lerp(f.rig.leftArm.rotation.z, -0.045, Math.min(1, dt * 6));
+          f.rig.rightArm.rotation.z = THREE.MathUtils.lerp(f.rig.rightArm.rotation.z, 0.045, Math.min(1, dt * 6));
+        }
         f.rig.attackFlash.visible = false;
       }
 
@@ -4544,16 +5376,334 @@ export class KaijuArenaEngine {
         f.rig.bodyGroup.rotation.z = Math.sin(this.elapsedClock * 15) * 0.22;
         f.rig.bodyGroup.rotation.x = 0.25;
       } else if (f.attackAnimTimer <= 0) {
-        f.rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.x, f.recoilX, 0.38);
-        f.rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(f.rig.bodyGroup.rotation.z, f.recoilZ, 0.38);
+        const speciesLean = animationProfile.forwardLean * (0.35 + gaitWeight * 0.65);
+        const speciesRoll = Math.sin(f.walkPhase) * animationProfile.torsoSway * gaitWeight;
+        if (f.species.speciesId === 'pyroclast') {
+          f.rig.bodyGroup.rotation.x = speciesLean + f.recoilX;
+          f.rig.bodyGroup.rotation.z = speciesRoll + f.recoilZ;
+        } else {
+          f.rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(
+            f.rig.bodyGroup.rotation.x, speciesLean + f.recoilX, Math.min(1, dt * 10)
+          );
+          f.rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(
+            f.rig.bodyGroup.rotation.z, speciesRoll + f.recoilZ, Math.min(1, dt * 10)
+          );
+        }
       } else {
         f.rig.bodyGroup.rotation.x += f.recoilX * 0.35;
         f.rig.bodyGroup.rotation.z += f.recoilZ * 0.35;
       }
     }
 
-    if (f.rig.wings) f.rig.wings.rotation.x = Math.sin(this.elapsedClock * (f.isOnFloor ? 5 : 13)) * (f.isOnFloor ? 0.1 : 0.36);
-    if (f.rig.tail) f.rig.tail.rotation.y = Math.sin(this.elapsedClock * 4.5 + (f.isPlayer ? 0 : 1.5)) * (f.attackAnimTimer > 0 ? 0.48 : 0.22);
+    // Stage 11D: Pyroclast gets an authored performance layer with asymmetric
+    // foot plants, hip/chest counter-rotation and per-move anticipation/follow-through.
+    const pyroclastActive = f.species.speciesId === 'pyroclast';
+    const pyroclastAttackProgress = f.attackAnimTimer > 0
+      ? THREE.MathUtils.clamp(1 - f.attackAnimTimer / Math.max(0.05, f.attackAnimDuration), 0, 1)
+      : 0;
+    const pyroclastAttackSide = f.comboStep % 2 === 0 ? 1 : -1;
+    if (pyroclastActive) {
+      applyPyroclastCinematicBody(
+        f.rig, f.walkPhase, gaitWeight, horizSpeed / Math.max(1, f.walkSpeed),
+        f.attackPose, pyroclastAttackProgress, f.attackAnimTimer > 0, pyroclastAttackSide,
+      );
+    }
+
+    // Etapa 10F: regional impact response. This overlays the authored pose without
+    // changing combat state, damage, launch velocity, or input permissions.
+    const impactProgress = f.impactReactDuration > 0
+      ? THREE.MathUtils.clamp(1 - f.impactReactTimer / f.impactReactDuration, 0, 1)
+      : 1;
+    const impactEnvelope = f.impactReactTimer > 0
+      ? Math.exp(-impactProgress * 3.2) * f.impactReactStrength
+      : 0;
+    if (impactEnvelope > 0.015) {
+      const side = f.impactSide;
+      const hitSideArm = side > 0 ? f.rig.leftArm : f.rig.rightArm;
+      const braceArm = side > 0 ? f.rig.rightArm : f.rig.leftArm;
+      if (f.impactZone === 'head') {
+        hitSideArm.rotation.x -= impactEnvelope * 0.16;
+        f.rig.bodyGroup.rotation.z += side * impactEnvelope * 0.055;
+      } else if (f.impactZone === 'lower') {
+        const struckLeg = side > 0 ? f.rig.leftLeg : f.rig.rightLeg;
+        struckLeg.rotation.x -= impactEnvelope * 0.42;
+        struckLeg.rotation.z += side * impactEnvelope * 0.08;
+        braceArm.rotation.x = THREE.MathUtils.lerp(braceArm.rotation.x, -0.62, impactEnvelope * 0.32);
+        f.rig.bodyGroup.rotation.x += impactEnvelope * 0.075;
+      } else {
+        hitSideArm.rotation.x -= impactEnvelope * 0.28;
+        braceArm.rotation.x += impactEnvelope * 0.12;
+        f.rig.bodyGroup.rotation.z += side * impactEnvelope * 0.105;
+        f.rig.bodyGroup.rotation.x += impactEnvelope * 0.055;
+      }
+    }
+
+    // Hard landings briefly brace the knees and arms, then rise back to the
+    // species' neutral stance. This is visual-only and leaves control/balance intact.
+    if (f.isOnFloor && f.landingRecoveryTimer > 0 && f.attackAnimTimer <= 0 && !f.grabTarget && !f.carryingRubble) {
+      const recoveryWeight = THREE.MathUtils.smoothstep(f.landingRecoveryTimer, 0, 0.5);
+      f.rig.bodyGroup.rotation.x += 0.16 * recoveryWeight;
+      f.rig.bodyGroup.position.y -= 0.07 * recoveryWeight;
+      f.rig.leftLeg.rotation.x = THREE.MathUtils.lerp(f.rig.leftLeg.rotation.x, 0.34, recoveryWeight * 0.58);
+      f.rig.rightLeg.rotation.x = THREE.MathUtils.lerp(f.rig.rightLeg.rotation.x, 0.34, recoveryWeight * 0.58);
+      f.rig.leftArm.rotation.x = THREE.MathUtils.lerp(f.rig.leftArm.rotation.x, -0.48, recoveryWeight * 0.34);
+      f.rig.rightArm.rotation.x = THREE.MathUtils.lerp(f.rig.rightArm.rotation.x, -0.48, recoveryWeight * 0.34);
+    }
+
+    // Cinematic attack timing: a readable load-up, a sharp contact accent, then a controlled settle.
+    if (f.attackAnimTimer > 0 && f.attackPose !== 'grab' && f.attackPose !== 'recovery' && f.attackPose !== 'taunt') {
+      const attackProgress = THREE.MathUtils.clamp(1 - f.attackAnimTimer / Math.max(0.05, f.attackAnimDuration), 0, 1);
+      const anticipation = 1 - THREE.MathUtils.smoothstep(attackProgress, 0.02, 0.3);
+      const authoredFollowThrough = 1 - THREE.MathUtils.smoothstep(Math.abs(attackProgress - 0.56), 0, 0.3);
+      const contactPulse = THREE.MathUtils.clamp(f.contactAccentTimer / 0.14, 0, 1) *
+        THREE.MathUtils.clamp(f.contactAccentStrength / 1.1, 0, 1.25);
+      const impactPulse = Math.max(contactPulse, authoredFollowThrough * 0.22);
+      const heavyFactor = f.attackPose === 'heavy' || f.attackPose === 'finisher' || f.attackPose === 'meteor' ? 1.35 : 0.82;
+      f.rig.bodyGroup.position.z = -0.075 * anticipation + 0.13 * contactPulse * heavyFactor * animationProfile.contactDrive + 0.035 * authoredFollowThrough;
+      f.rig.bodyGroup.rotation.x += -0.095 * anticipation * heavyFactor * animationProfile.attackDrive + 0.085 * impactPulse * heavyFactor * animationProfile.contactDrive;
+      f.rig.bodyGroup.rotation.z += Math.sin(f.yaw * 0.5) * impactPulse * 0.035 * heavyFactor * animationProfile.contactDrive;
+      if (contactPulse > 0.08) {
+        const armAccent = Math.min(1, dt * (14 + contactPulse * 10) * animationProfile.contactDrive);
+        if (f.attackPose === 'cross' || f.attackPose === 'finisher' || f.attackPose === 'heavy') {
+          f.rig.leftArm.rotation.x = THREE.MathUtils.lerp(f.rig.leftArm.rotation.x, -2.25, armAccent);
+          f.rig.rightArm.rotation.x = THREE.MathUtils.lerp(f.rig.rightArm.rotation.x, -2.05, armAccent);
+        } else {
+          f.rig.rightArm.rotation.x = THREE.MathUtils.lerp(f.rig.rightArm.rotation.x, -2.1, armAccent);
+        }
+      }
+    } else {
+      f.rig.bodyGroup.position.z = THREE.MathUtils.lerp(f.rig.bodyGroup.position.z, 0, Math.min(1, dt * 10));
+    }
+
+    // Head counter-motion makes impacts and heavy attacks read through the face, not only the torso.
+    const headAttackLean = f.attackAnimTimer > 0 && (f.attackPose === 'heavy' || f.attackPose === 'finisher') ? -0.12 * animationProfile.attackDrive : 0;
+    const launchedHeadWobble = f.combatState === CombatState.LAUNCHED ? Math.sin(this.elapsedClock * 19) * 0.045 : 0;
+    const regionalHeadSnap = f.impactZone === 'head' ? -0.19 * impactEnvelope : f.impactZone === 'lower' ? 0.055 * impactEnvelope : -0.065 * impactEnvelope;
+    const headPitchTarget = headAttackLean - f.recoilX * 0.42 + launchedHeadWobble + regionalHeadSnap;
+    const headRollTarget = -f.recoilZ * 0.48 + f.impactSide * impactEnvelope * (f.impactZone === 'head' ? 0.11 : 0.045) + Math.sin(this.elapsedClock * 2.2 + (f.isPlayer ? 0 : 1.4)) * 0.012;
+    const headTurnTarget = Math.sin(this.elapsedClock * 1.65 + (f.isPlayer ? 0 : 1.1)) * 0.018 - f.recoilZ * 0.12;
+    const pyroHeadPitch = pyroclastActive ? pyroclastHeadPitchAccent(f.walkPhase, gaitWeight, f.attackPose, pyroclastAttackProgress, f.attackAnimTimer > 0) : 0;
+    const pyroHeadRoll = pyroclastActive ? pyroclastHeadRollAccent(f.walkPhase, gaitWeight, f.attackPose, pyroclastAttackProgress, f.attackAnimTimer > 0, pyroclastAttackSide) : 0;
+    const headBlend = Math.min(1, dt * 11);
+    f.rig.headGroup.rotation.x = THREE.MathUtils.lerp(f.rig.headGroup.rotation.x, headPitchTarget + pyroHeadPitch, headBlend);
+    f.rig.headGroup.rotation.z = THREE.MathUtils.lerp(f.rig.headGroup.rotation.z, headRollTarget + pyroHeadRoll, headBlend);
+    f.rig.headGroup.rotation.y = THREE.MathUtils.lerp(f.rig.headGroup.rotation.y, headTurnTarget, headBlend);
+
+    // Etapa 10J: local appendage reactions follow the exact anatomical part
+    // selected by the 10I hurt-volume query. This is visual-only: physics,
+    // damage, launch velocity and recovery permissions remain untouched.
+    if (impactEnvelope > 0.015) {
+      const localPulse = impactEnvelope;
+      switch (f.impactPart) {
+        case 'leftArm':
+          f.rig.leftArm.rotation.x += 0.28 * localPulse;
+          f.rig.leftArm.rotation.z -= 0.16 * localPulse;
+          break;
+        case 'rightArm':
+          f.rig.rightArm.rotation.x += 0.28 * localPulse;
+          f.rig.rightArm.rotation.z += 0.16 * localPulse;
+          break;
+        case 'leftLeg':
+          f.rig.leftLeg.rotation.x -= 0.3 * localPulse;
+          f.rig.leftLeg.rotation.z -= 0.12 * localPulse;
+          break;
+        case 'rightLeg':
+          f.rig.rightLeg.rotation.x -= 0.3 * localPulse;
+          f.rig.rightLeg.rotation.z += 0.12 * localPulse;
+          break;
+        case 'tail':
+          if (f.rig.tail) {
+            f.rig.tail.rotation.x += 0.18 * localPulse;
+            f.rig.tail.rotation.z += f.impactSide * 0.24 * localPulse;
+          }
+          break;
+        case 'leftWing':
+        case 'rightWing': {
+          if (f.rig.wings) {
+            const leftWingHit = f.impactPart === 'leftWing';
+            const firstWingPart = leftWingHit ? 0 : 2;
+            for (let childIndex = firstWingPart; childIndex < firstWingPart + 2; childIndex++) {
+              const wingPart = f.rig.wings.children[childIndex];
+              if (wingPart) {
+                wingPart.rotation.x += 0.2 * localPulse;
+                wingPart.rotation.z += (leftWingHit ? -1 : 1) * 0.16 * localPulse;
+              }
+            }
+          }
+          break;
+        }
+        case 'tentacle': {
+          const tentacleSlot = Math.max(0, f.impactPartIndex);
+          const chainIndex = Math.floor(tentacleSlot / 3);
+          const jointIndex = tentacleSlot % 3;
+          const chain = f.rig.tentacleJoints[chainIndex];
+          const joint = chain?.[jointIndex];
+          if (joint) {
+            joint.rotation.z += f.impactSide * (0.2 + jointIndex * 0.045) * localPulse;
+            joint.rotation.x -= (0.1 + jointIndex * 0.025) * localPulse;
+          } else {
+            // Legacy or environmental tentacle contacts without a segment index
+            // still react on the outermost chain on the contacted side.
+            const fallbackChain = f.rig.tentacleJoints.find((candidate) =>
+              Math.sign(candidate[0]?.position.x ?? 0) === f.impactSide
+            );
+            const fallbackJoint = fallbackChain?.[fallbackChain.length - 1];
+            if (fallbackJoint) fallbackJoint.rotation.z += f.impactSide * 0.2 * localPulse;
+          }
+          break;
+        }
+        case 'head':
+          f.rig.headGroup.rotation.x -= 0.035 * localPulse;
+          break;
+        case 'pelvis':
+          f.rig.bodyGroup.rotation.x += 0.045 * localPulse;
+          break;
+        case 'torso':
+          f.rig.bodyGroup.rotation.z += f.impactSide * 0.035 * localPulse;
+          break;
+      }
+    }
+
+    // Etapa 10K: localized surface compression, torsion and micro-vibration.
+    // Only child meshes are transformed; the rig pivots used by 10I/10G hurtboxes
+    // retain their authored scale and pose, so collision dimensions are unchanged.
+    const deformProgress = f.impactDeformDuration > 0
+      ? THREE.MathUtils.clamp(1 - f.impactDeformTimer / f.impactDeformDuration, 0, 1)
+      : 1;
+    const deformPulse = f.impactDeformTimer > 0
+      ? Math.exp(-deformProgress * 4.35) * f.impactDeformStrength
+      : 0;
+    applyImpactMeshDeformation(
+      f.impactDeformTargets,
+      f.impactPart,
+      f.impactPartIndex,
+      f.impactSide,
+      deformPulse,
+      this.elapsedClock,
+    );
+
+    // Species-tinted facial acting: brows, eye glow and blinks communicate intent
+    // without changing combat values or allocating objects during the frame loop.
+    const isVictoryExpression = this.phase === 'match_over' && this.winnerFighterId === f.id;
+    const isPainExpression =
+      f.combatState === CombatState.HITSTUN ||
+      f.combatState === CombatState.STAGGERED ||
+      f.combatState === CombatState.LAUNCHED ||
+      f.combatState === CombatState.SHIELD_BROKEN;
+    const isTauntExpression = f.attackAnimTimer > 0 && f.attackPose === 'taunt';
+    const isAggressiveExpression = f.attackAnimTimer > 0 &&
+      (f.attackPose === 'heavy' || f.attackPose === 'finisher' || f.attackPose === 'uppercut' || f.attackPose === 'meteor' || f.attackPose === 'cross');
+    const blinkWave = Math.pow(Math.max(0, Math.sin(this.elapsedClock * 1.65 + (f.isPlayer ? 0.25 : 1.65))), 22);
+    const impactBlink = f.hitFlashTimer > 0 ? THREE.MathUtils.clamp(f.hitFlashTimer / 0.12, 0, 1) * 0.82 : 0;
+    const painSquint = f.combatState === CombatState.STAGGERED || f.combatState === CombatState.SHIELD_BROKEN ? 0.48 : 0;
+    const eyeOpen = isVictoryExpression ? 1.08 : f.combatState === CombatState.LAUNCHED ? 1.12 : 1 - Math.max(blinkWave, impactBlink, painSquint);
+    const eyeBlend = Math.min(1, dt * 18);
+    const eyeIntensity = isVictoryExpression ? 2.05 + Math.sin(this.elapsedClock * 5.2) * 0.32
+      : isTauntExpression ? 1.95 + Math.sin(this.elapsedClock * 8.5) * 0.3
+      : isPainExpression ? 0.62
+      : isAggressiveExpression ? 1.65
+      : f.combatState === CombatState.SHIELDING || f.combatState === CombatState.PARRYING ? 1.35
+      : 0.95 + Math.sin(this.elapsedClock * 2.4 + (f.isPlayer ? 0 : 0.8)) * 0.08;
+    const eyeColor = isPainExpression ? 0xff5147
+      : f.combatState === CombatState.SHIELDING || f.combatState === CombatState.PARRYING ? 0x9beaff
+      : f.rig.expressionAccentColor;
+    for (let eyeIndex = 0; eyeIndex < f.rig.expressionEyes.length; eyeIndex++) {
+      const eye = f.rig.expressionEyes[eyeIndex];
+      eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 0.78 * eyeOpen, eyeBlend);
+      const material = f.rig.expressionEyeMaterials[eyeIndex];
+      material.emissive.setHex(eyeColor);
+      material.emissiveIntensity = THREE.MathUtils.lerp(material.emissiveIntensity, eyeIntensity, eyeBlend);
+    }
+    for (const brow of f.rig.expressionBrows) {
+      const browTilt = isVictoryExpression ? -brow.side * 0.23
+        : isTauntExpression ? -brow.side * 0.2
+        : isPainExpression ? -brow.side * 0.08
+        : isAggressiveExpression ? brow.side * 0.34
+        : f.combatState === CombatState.SHIELDING ? brow.side * 0.2
+        : brow.side * 0.12;
+      const browLift = isVictoryExpression || isTauntExpression ? 0.025 : isPainExpression ? -0.018 : 0;
+      brow.group.rotation.z = THREE.MathUtils.lerp(brow.group.rotation.z, browTilt, Math.min(1, dt * 12));
+      brow.group.position.y = THREE.MathUtils.lerp(brow.group.position.y, brow.baseY + browLift, Math.min(1, dt * 10));
+    }
+
+    // Articulated jaws add visible effort, roars and hit reactions to every species.
+    if (f.rig.jawGroup) {
+      let jawOpen = 0.018;
+      if (f.attackAnimTimer > 0) {
+        const progress = THREE.MathUtils.clamp(1 - f.attackAnimTimer / Math.max(0.05, f.attackAnimDuration), 0, 1);
+        if (f.attackPose === 'taunt') {
+          jawOpen = Math.sin(progress * Math.PI) * 0.48;
+        } else if (f.attackPose === 'heavy' || f.attackPose === 'finisher' || f.attackPose === 'uppercut' || f.attackPose === 'meteor') {
+          const contact = 1 - THREE.MathUtils.smoothstep(Math.abs(progress - 0.48), 0, 0.18);
+          jawOpen = 0.09 + contact * 0.24;
+        } else if (f.attackPose === 'cross' || f.attackPose === 'lunge' || f.attackPose === 'sweep') {
+          jawOpen = 0.055 + Math.sin(progress * Math.PI) * 0.12;
+        }
+      }
+      const contactJawAccent = THREE.MathUtils.clamp(f.contactAccentTimer / 0.14, 0, 1) *
+        THREE.MathUtils.clamp(f.contactAccentStrength / 1.2, 0, 1);
+      jawOpen = Math.max(jawOpen, contactJawAccent * 0.16);
+      if (this.phase === 'match_over' && this.winnerFighterId === f.id) {
+        jawOpen = Math.max(jawOpen, 0.13 + Math.max(0, Math.sin(this.elapsedClock * 3.2)) * 0.1);
+      }
+      if (f.combatState === CombatState.HITSTUN || f.combatState === CombatState.STAGGERED) {
+        jawOpen = Math.max(jawOpen, 0.13 + THREE.MathUtils.clamp(Math.hypot(f.recoilX, f.recoilZ), 0, 0.55) * 0.25);
+      } else if (f.combatState === CombatState.LAUNCHED) {
+        jawOpen = 0.28 + Math.sin(this.elapsedClock * 16) * 0.055;
+      } else if (f.combatState === CombatState.SHIELD_BROKEN) {
+        jawOpen = 0.18 + Math.sin(this.elapsedClock * 13) * 0.035;
+      }
+      if (pyroclastActive) {
+        jawOpen += pyroclastJawAccent(f.attackPose, pyroclastAttackProgress, f.attackAnimTimer > 0);
+      }
+      f.rig.jawGroup.rotation.x = THREE.MathUtils.lerp(
+        f.rig.jawGroup.rotation.x, THREE.MathUtils.clamp(jawOpen, 0, 0.62), Math.min(1, dt * 13)
+      );
+    }
+
+    // Brief defensive flinch: arms open and shoulders recoil when a hit interrupts the fighter.
+    if (f.combatState === CombatState.HITSTUN || f.combatState === CombatState.LAUNCHED) {
+      const flinch = THREE.MathUtils.clamp(Math.hypot(f.recoilX, f.recoilZ) * 1.15, 0.12, 0.85);
+      const airborne = f.combatState === CombatState.LAUNCHED ? 1 : 0.55;
+      f.rig.leftArm.rotation.x = THREE.MathUtils.lerp(f.rig.leftArm.rotation.x, -0.42 - flinch * 0.5, Math.min(1, dt * 9));
+      f.rig.rightArm.rotation.x = THREE.MathUtils.lerp(f.rig.rightArm.rotation.x, -0.42 - flinch * 0.5, Math.min(1, dt * 9));
+      f.rig.leftArm.rotation.z = THREE.MathUtils.lerp(f.rig.leftArm.rotation.z, 0.22 + airborne * 0.24, Math.min(1, dt * 8));
+      f.rig.rightArm.rotation.z = THREE.MathUtils.lerp(f.rig.rightArm.rotation.z, -0.22 - airborne * 0.24, Math.min(1, dt * 8));
+    }
+
+    if (f.rig.wings) {
+      const wingAmplitude = f.isOnFloor ? animationProfile.wingGround : animationProfile.wingAir;
+      const wingRate = f.isOnFloor ? 4.8 : 12.5;
+      f.rig.wings.rotation.x = Math.sin(this.elapsedClock * wingRate) * wingAmplitude;
+      f.rig.wings.rotation.z = THREE.MathUtils.lerp(f.rig.wings.rotation.z, f.attackAnimTimer > 0 ? 0.12 : 0, Math.min(1, dt * 5));
+    }
+    if (f.rig.tail) f.rig.tail.rotation.y = Math.sin(this.elapsedClock * 4.5 + (f.isPlayer ? 0 : 1.5)) * animationProfile.tailSwing * (f.attackAnimTimer > 0 ? 1.45 : 0.82);
+    if (pyroclastActive && f.rig.tail) {
+      f.rig.tail.rotation.y += pyroclastTailAccent(f.walkPhase, gaitWeight, f.attackPose, pyroclastAttackProgress, f.attackAnimTimer > 0, pyroclastAttackSide);
+      f.rig.tail.rotation.x = -0.08 + (f.attackAnimTimer > 0 ? 0.09 * Math.sin(pyroclastAttackProgress * Math.PI) : Math.sin(f.walkPhase - 0.6) * 0.035 * gaitWeight);
+    }
+    // Etapa 10L: material and appendage lag reacts to gait, attack and hit impulse.
+    // The helper is deterministic and bounded; only pre-built pivots are updated.
+    const secondaryAttackWeight = f.attackAnimTimer > 0 ? 1 : 0;
+    const secondaryImpactWeight = Math.max(
+      THREE.MathUtils.clamp(f.contactAccentTimer / 0.14, 0, 1) * f.contactAccentStrength,
+      f.impactDeformTimer > 0 ? f.impactDeformStrength * 0.72 : 0,
+    );
+    for (const part of f.rig.secondaryMotion) {
+      const targetRotation = part.baseRotation + sampleSecondaryMotion({
+        kind: part.kind ?? 'appendage',
+        amplitude: part.amplitude,
+        frequency: part.frequency,
+        phase: part.phase,
+        timeSeconds: this.elapsedClock,
+        gaitWeight: gaitWeight * animationProfile.appendageMotion,
+        attackWeight: secondaryAttackWeight * animationProfile.attackDrive,
+        impactWeight: secondaryImpactWeight,
+        qualityScale: this.secondaryMotionQualityScale,
+      });
+      const blend = part.kind === 'fur' || part.kind === 'scale' ? 6 : 8;
+      part.group.rotation[part.axis] = THREE.MathUtils.lerp(part.group.rotation[part.axis], targetRotation, Math.min(1, dt * blend));
+    }
 
     f.rig.recoveryAura.visible = f.recoveryAuraTimer > 0;
     if (f.rig.recoveryAura.visible) {
@@ -4596,6 +5746,41 @@ export class KaijuArenaEngine {
     f.shadowDisc.visible = onPlateau || roofSupportY > -10;
     f.shadowDisc.position.set(f.pos.x, groundShadowY, f.pos.z);
     f.shadowDisc.scale.setScalar(THREE.MathUtils.clamp(1.0 - (f.pos.y - groundShadowY) * 0.045, 0.35, 1.0));
+
+    // Stage 11E: the skinned production GLB owns Pyroclast's visible pose. The old
+    // procedural rig remains as the combat/hurt-volume reference and fallback.
+    f.pyroclastRuntime?.update({
+      dt,
+      combatState: f.combatState,
+      grounded: f.isOnFloor,
+      horizontalSpeed: horizSpeed,
+      walkSpeed: f.walkSpeed,
+      sprinting: f.isSprinting,
+      verticalSpeed: f.vel.y,
+      dodgeSide: f.dodgeSide,
+      dodgeDirection: f.dodgeDirection,
+      jumpSequence: f.jumpSequence,
+      attackPose: f.attackPose,
+      attackProgress: pyroclastAttackProgress,
+      attackDuration: f.attackAnimDuration,
+      attackActive: f.attackAnimTimer > 0,
+      taunting: f.tauntTimer > 0,
+      squashX: f.squashX,
+      squashY: f.squashY,
+      squashZ: f.squashZ,
+      timeSeconds: this.elapsedClock,
+      gaitPhase: f.walkPhase,
+      localVelocityX: f.vel.x * Math.cos(f.yaw) - f.vel.z * Math.sin(f.yaw),
+      localVelocityZ: f.vel.x * Math.sin(f.yaw) + f.vel.z * Math.cos(f.yaw),
+      attackSide: pyroclastAttackSide,
+      specialActive: f.attackAnimTimer > 0 && (f.currentMoveLabel === 'Meteoro de Magma' || f.currentMoveLabel === 'Erupción Tectónica'),
+      moveLabel: f.currentMoveLabel,
+      isGrabbing: Boolean(f.grabTarget),
+      isGrabbed: f.combatState === CombatState.GRABBED,
+      grabProgress: f.grabTarget ? THREE.MathUtils.clamp(1 - f.grabHoldTimer / GRAB_HOLD_DURATION, 0, 1) : 0,
+      carryingRubble: f.carryingRubble,
+      landingRecovery: f.landingRecoveryTimer,
+    });
   }
 
   private handleRingOut(f: FighterEntity): void {
@@ -4603,6 +5788,20 @@ export class KaijuArenaEngine {
     this.sound.playRingOut();
     this.screenShake = 1.0;
 
+    const releasedGrabPose = this.joltPrototype.releaseCharacterGrab(f.id);
+    if (releasedGrabPose && f.combatState === CombatState.GRABBED) {
+      this.syncJoltPoseToFighter(f, releasedGrabPose);
+    } else if (releasedGrabPose && f.grabTarget) {
+      this.syncJoltPoseToFighter(f.grabTarget, releasedGrabPose);
+    }
+    const grabOwner = this.getAllFighters().find((fighter) => fighter.grabTarget === f);
+    if (grabOwner) {
+      grabOwner.grabTarget = null;
+      grabOwner.grabHoldTimer = 0;
+      grabOwner.rig.grabArrow.visible = false;
+    }
+    const droppedObjectPose = this.joltPrototype.releaseHeldObject(f.id);
+    if (droppedObjectPose) this.spawnBouncingDebris(droppedObjectPose.position, 0x6b7280, 4);
     if (f.grabTarget) {
       f.grabTarget.combatState = CombatState.NORMAL;
       f.grabTarget = null;
@@ -4656,6 +5855,7 @@ export class KaijuArenaEngine {
           const team0Alive = living.some((l) => l.teamId === 0);
           const team1Alive = living.some((l) => l.teamId === 1);
           if (!team0Alive || !team1Alive) {
+            this.triggerKillCam(f.pos, 'final');
             const winningTeam = (team0Alive ? 0 : 1) as 0 | 1;
             const winningFighter = living
               .filter((fighter) => fighter.teamId === winningTeam)
@@ -4666,6 +5866,7 @@ export class KaijuArenaEngine {
             return;
           }
         } else if (living.length <= 1) {
+          this.triggerKillCam(f.pos, 'final');
           const champ = living[0] ?? this.player;
           this.winnerFighterId = champ.id;
           this.winnerTeam = champ.teamId;
@@ -4674,6 +5875,7 @@ export class KaijuArenaEngine {
         }
         this.postBanner(`¡${f.species.monsterName.toUpperCase()} ELIMINADO!`, '#ff5c5c');
       } else {
+        this.triggerKillCam(f.pos, 'final');
         this.finishMatch(f.isPlayer ? 'enemy' : 'player');
       }
     } else if (this.gameMode === 'practice') {
@@ -4960,7 +6162,10 @@ export class KaijuArenaEngine {
 
       for (const f of this.getLivingFighters()) {
         if (remove || !this.isHostile(p.shooter, f)) continue;
-        if (p.pos.distanceTo(_vecA.set(f.pos.x, f.pos.y + 1.35, f.pos.z)) <= 1.2 + p.radius) {
+        const coarseDistance = p.pos.distanceTo(_vecA.set(f.pos.x, f.pos.y + 1.35, f.pos.z));
+        if (coarseDistance > 1.9 + p.radius) continue;
+        const projectileContact = this.resolveFighterContact(p.pos, f);
+        if (projectileContact.distance <= 0.62 + p.radius) {
           if ((f.combatState === CombatState.PARRYING || f.reflectShieldTimer > 0) && p.deflectCount < 5) {
             p.deflectCount += 1;
             p.shooter = f;
@@ -4991,7 +6196,8 @@ export class KaijuArenaEngine {
             hitDir,
             p.shooter,
             p.isRubble ? 'Roca Lanzada' : p.deflectCount > 0 ? 'Proyectil Desviado' : 'Especial',
-            p.shieldMult
+            p.shieldMult,
+            projectileContact
           );
 
           if (p.isRubble) {
@@ -5593,11 +6799,131 @@ export class KaijuArenaEngine {
     }
   }
 
+  private applyAdaptiveRendererSettings(): void {
+    if (!this.renderer) return;
+    const deviceRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const settings = getAdaptiveVisualSettings(this.adaptiveQualityLevel, this.isSoftwareGl, deviceRatio);
+    this.renderer.setPixelRatio(settings.pixelRatio);
+    this.renderer.shadowMap.enabled = settings.shadowsEnabled;
+    this.renderer.shadowMap.type = settings.shadowMapType === 'pcf-soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.secondaryMotionQualityScale = settings.secondaryMotionScale;
+    if (this.sunLight) {
+      this.sunLight.castShadow = settings.shadowsEnabled;
+      if (settings.shadowMapSize > 0) {
+        this.sunLight.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+        this.sunLight.shadow.needsUpdate = true;
+      }
+    }
+    if (this.rimLight) this.rimLight.intensity = 0.95 * settings.rimLightScale;
+    const fighters = [this.player, this.enemy, ...this.extraFighters].filter((fighter): fighter is FighterEntity => Boolean(fighter));
+    for (const fighter of fighters) {
+      fighter.rig.reflectiveMaterials.forEach((material, index) => {
+        material.envMapIntensity = (fighter.rig.baseReflectiveEnvIntensities[index] ?? material.envMapIntensity) * settings.reflectionScale;
+      });
+    }
+  }
+
+  private updateAdaptiveQuality(realDelta: number): void {
+    const frameMs = realDelta * 1000;
+    this.frameTimeAverage = THREE.MathUtils.lerp(this.frameTimeAverage, frameMs, 0.08);
+    this.adaptiveQualityLabelTimer = Math.max(0, this.adaptiveQualityLabelTimer - realDelta);
+
+    if (this.frameTimeAverage > 33) {
+      this.slowFrameDuration += realDelta;
+      this.stableFrameDuration = 0;
+    } else if (this.frameTimeAverage < 19) {
+      this.stableFrameDuration += realDelta;
+      this.slowFrameDuration = Math.max(0, this.slowFrameDuration - realDelta * 0.5);
+    } else {
+      this.slowFrameDuration = Math.max(0, this.slowFrameDuration - realDelta * 0.25);
+      this.stableFrameDuration = 0;
+    }
+
+    // Hysteresis prevents quality from oscillating during short bursts.
+    if (this.slowFrameDuration >= 2.5 && this.adaptiveQualityLevel > 0) {
+      this.adaptiveQualityLevel = (this.adaptiveQualityLevel - 1) as 0 | 1 | 2;
+      this.slowFrameDuration = 0;
+      this.stableFrameDuration = 0;
+      this.adaptiveQualityLabelTimer = 3;
+      this.applyAdaptiveRendererSettings();
+      console.warn(`[Kaiju Brawler] Calidad adaptativa reducida a nivel ${this.adaptiveQualityLevel}. Frame medio: ${this.frameTimeAverage.toFixed(1)} ms. Efectos: partículas=${this.particles.length}, humo=${this.smokeSprites.length}, proyectiles=${this.projectiles.length}, escombros=${this.debrisChunks.length}.`);
+      this.pruneVisualEffectsToBudget();
+    } else if (this.stableFrameDuration >= 8 && this.adaptiveQualityLevel < 2) {
+      this.adaptiveQualityLevel = (this.adaptiveQualityLevel + 1) as 0 | 1 | 2;
+      this.stableFrameDuration = 0;
+      this.adaptiveQualityLabelTimer = 3;
+      this.applyAdaptiveRendererSettings();
+      console.info(`[Kaiju Brawler] Calidad adaptativa restaurada a nivel ${this.adaptiveQualityLevel}.`);
+    }
+  }
+
+  private trimOldest<T>(items: T[], maxCount: number, cleanup: (item: T) => void): void {
+    while (items.length > maxCount) {
+      const oldest = items.shift();
+      if (oldest !== undefined) cleanup(oldest);
+    }
+  }
+
+  private pruneVisualEffectsToBudget(): void {
+    const scale = this.adaptiveQualityLevel === 0 ? 0.45 : this.adaptiveQualityLevel === 1 ? 0.7 : 1;
+    const trim = <T,>(items: T[], base: number, cleanup: (item: T) => void) =>
+      this.trimOldest(items, Math.max(4, Math.floor(base * scale)), cleanup);
+
+    trim(this.particles, 220, (p) => {
+      this.scene.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+    });
+    trim(this.shockRings, 32, (r) => {
+      this.scene.remove(r.mesh);
+      (r.mesh.material as THREE.Material).dispose();
+    });
+    trim(this.smokeSprites, 64, (smoke) => {
+      this.scene.remove(smoke.sprite);
+      smoke.sprite.material.dispose();
+    });
+    trim(this.heatHazeMeshes, 24, (haze) => {
+      this.scene.remove(haze.mesh);
+      haze.mat.dispose();
+    });
+    trim(this.afterimages, 24, (ghost) => {
+      this.scene.remove(ghost.mesh);
+      (ghost.mesh.material as THREE.Material).dispose();
+    });
+    trim(this.debrisChunks, 80, (chunk) => {
+      this.scene.remove(chunk.mesh);
+      (chunk.mesh.material as THREE.Material).dispose();
+    });
+    trim(this.trailArcs, 36, (arc) => {
+      this.scene.remove(arc.mesh);
+      arc.mesh.geometry.dispose();
+      (arc.mesh.material as THREE.Material).dispose();
+    });
+    trim(this.projectiles, 72, (projectile) => {
+      this.scene.remove(projectile.mesh);
+      projectile.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const material = child.material;
+          if (Array.isArray(material)) material.forEach((item) => item.dispose());
+          else material.dispose();
+        }
+      });
+    });
+    trim(this.statusZones, 36, (zone) => {
+      this.scene.remove(zone.mesh);
+      (zone.mesh.material as THREE.Material).dispose();
+    });
+  }
+
   private updateEffects(dt: number, realDelta: number): void {
     this.updateStructuresCollapse(dt, realDelta);
     this.updateStatusZones(dt);
     this.updatePowerUps(dt);
     this.updateArenaEvents(dt);
+    this.visualBudgetTimer -= realDelta;
+    if (this.visualBudgetTimer <= 0) {
+      this.visualBudgetTimer = 0.35;
+      this.pruneVisualEffectsToBudget();
+    }
 
     for (let i = this.floatingDamages.length - 1; i >= 0; i--) {
       const fd = this.floatingDamages[i];
@@ -5874,7 +7200,7 @@ export class KaijuArenaEngine {
         _camTargetPos.set(Math.sin(this.orbitAngle) * r, 14.5, Math.cos(this.orbitAngle) * r);
         _camTargetLook.set(0, 2.5, -2.0);
       }
-    } else if (this.phase === 'match_over') {
+    } else if (this.phase === 'match_over' && !this.killCamActive && !this.koSlowMoActive) {
       const champ =
         this.getAllFighters().find((f) => f.id === this.winnerFighterId) ??
         (this.winner === 'enemy' ? this.enemy : this.player);
@@ -5906,8 +7232,15 @@ export class KaijuArenaEngine {
       _camTargetPos.set(this.koSlowMoPos.x * 0.72, Math.max(5.5, this.koSlowMoPos.y + 7.5), this.koSlowMoPos.z * 0.72 + 16.0);
       _camTargetLook.copy(this.koSlowMoPos);
     } else if (this.killCamActive) {
-      _camTargetPos.set(this.killCamImpactPos.x + 2.5, this.killCamImpactPos.y + 4.8, this.killCamImpactPos.z + 11.5);
-      _camTargetLook.copy(this.killCamImpactPos);
+      if (this.killCamVariant === 'final') {
+        const remaining = this.getLivingFighters();
+        const frame = calculateDynamicCameraFrame(remaining.map((fighter) => fighter.pos), BLAST_HALF_W);
+        _camTargetPos.set(frame.x + 1.8, frame.y + 1.2, frame.z + 4.0);
+        _camTargetLook.set(frame.lookX, frame.lookY, frame.lookZ);
+      } else {
+        _camTargetPos.set(this.killCamImpactPos.x + 2.5, this.killCamImpactPos.y + 4.8, this.killCamImpactPos.z + 11.5);
+        _camTargetLook.copy(this.killCamImpactPos);
+      }
     } else {
       const living = this.getLivingFighters();
       const frame = calculateDynamicCameraFrame(living.map((f) => f.pos), BLAST_HALF_W);
@@ -6081,6 +7414,8 @@ export class KaijuArenaEngine {
     const realDelta = Math.min(0.05, Math.max(0.001, (now - this.lastTimestamp) / 1000));
     this.lastTimestamp = now;
     this.elapsedClock += realDelta;
+    this.killCamCooldown = Math.max(0, this.killCamCooldown - realDelta);
+    this.updateAdaptiveQuality(realDelta);
 
     this.inputManager.pollGamepadsMeta();
     this.updateKillCam(realDelta);
@@ -6238,6 +7573,7 @@ export class KaijuArenaEngine {
         for (const f of this.getLivingFighters()) {
           this.updateFighterPhysics(f, dt);
         }
+        this.stepJoltInteractions(dt);
         this.updateProjectiles(dt);
       }
 
@@ -6269,6 +7605,7 @@ export class KaijuArenaEngine {
     }
 
     this.updateEffects(dt, realDelta);
+    this.updateImpactDebugVisuals(realDelta);
     this.updateCamera(realDelta);
     this.renderWaterPlanarReflection();
 
@@ -6296,6 +7633,13 @@ export class KaijuArenaEngine {
       this.touchGuardTimeout = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('error', this.handleRuntimeError);
+    window.removeEventListener('unhandledrejection', this.handleUnhandledRejection);
+    window.removeEventListener('keydown', this.handleImpactDebugHotkey);
+    this.impactDebugHud?.remove();
+    this.impactDebugHud = null;
+    this.renderer?.domElement.removeEventListener('webglcontextlost', this.handleWebGLContextLost);
+    this.renderer?.domElement.removeEventListener('webglcontextrestored', this.handleWebGLContextRestored);
     if (this.detachInput) this.detachInput();
     this.clearProjectiles();
     this.clearStatusZones();
@@ -6308,6 +7652,7 @@ export class KaijuArenaEngine {
     this.clearDebrisChunks();
     this.clearOrbitalBeams();
     this.sound.stopMusic();
+    this.joltPrototype.dispose();
     this.disposeFighter(this.player);
     this.disposeFighter(this.enemy);
     for (const ef of this.extraFighters) this.disposeFighter(ef);

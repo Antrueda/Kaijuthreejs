@@ -277,6 +277,7 @@ export function CommandListModal({ initialSpeciesId, onClose }: CommandListModal
               <div className="divide-y divide-white/8 border border-white/10 rounded-lg overflow-hidden bg-slate-900/65">
                 {[
                   { action: 'Mover / Apuntar lanzamiento', keyLabel: 'Stick Izq / Cruceta' },
+                  { action: 'Correr (mantener)', keyLabel: gpLabels.run },
                   { action: 'Saltar / Doble salto', keyLabel: gpLabels.jump },
                   { action: 'Combo rápido (3 golpes) / Direccional', keyLabel: gpLabels.attack },
                   { action: 'Proyectil único (↑ + botón = Recuperación)', keyLabel: gpLabels.special },
@@ -284,7 +285,7 @@ export function CommandListModal({ initialSpeciesId, onClose }: CommandListModal
                   { action: 'Agarre (1 s) y lanzamiento', keyLabel: gpLabels.grab },
                   { action: 'Esquiva / Esquiva aérea', keyLabel: gpLabels.dodge },
                   { action: 'Parada (0.18 s) / Escudo', keyLabel: gpLabels.guard },
-                  { action: 'Definitiva de Furia (100%)', keyLabel: 'L3 / R3' },
+                  { action: 'Definitiva de Furia (100%)', keyLabel: gpLabels.ultimate },
                   { action: 'Rugido / Provocación (+18% Furia)', keyLabel: selectedVendor === 'playstation' ? 'Share' : selectedVendor === 'nintendo' ? '-' : 'View' },
                   { action: 'Pausa', keyLabel: 'Start / Options / +' },
                 ].map((row) => (

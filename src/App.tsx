@@ -735,6 +735,7 @@ export function App() {
               tauntReady={snap.player.tauntCooldown <= 0}
               onMove={(x, z) => engineRef.current?.setTouchJoystick(x, z)}
               onGuard={(held) => engineRef.current?.setTouchGuard(held)}
+              onRun={(held) => engineRef.current?.setTouchRun(held)}
               onAction={(action) => engineRef.current?.triggerActionButton(action)}
             />
           )}

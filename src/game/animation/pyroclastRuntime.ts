@@ -1,0 +1,493 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { KaijuRig } from '../kaijuModels';
+import type { CombatState } from '../types';
+import { applyPyroclastPerformance, type PyroclastPerformanceFrame } from './pyroclastPerformance';
+
+type AttackPose = 'jab' | 'cross' | 'finisher' | 'uppercut' | 'sweep' | 'lunge' | 'airspin' | 'meteor' | 'heavy' | 'recovery' | 'grab' | 'taunt' | 'none';
+
+export interface PyroclastRuntimeFrame {
+  dt: number;
+  combatState: CombatState;
+  grounded: boolean;
+  horizontalSpeed: number;
+  walkSpeed: number;
+  sprinting: boolean;
+  verticalSpeed: number;
+  dodgeSide: -1 | 1;
+  dodgeDirection: 'left' | 'right' | 'forward' | 'backward';
+  jumpSequence: number;
+  attackPose: AttackPose;
+  attackProgress: number;
+  attackDuration: number;
+  attackActive: boolean;
+  taunting: boolean;
+  squashX: number;
+  squashY: number;
+  squashZ: number;
+  timeSeconds: number;
+  gaitPhase: number;
+  localVelocityX: number;
+  localVelocityZ: number;
+  attackSide: number;
+  specialActive: boolean;
+  moveLabel: string;
+  isGrabbing: boolean;
+  isGrabbed: boolean;
+  grabProgress: number;
+  carryingRubble: boolean;
+  landingRecovery: number;
+}
+
+let sharedGltfPromise: Promise<GLTF> | null = null;
+const ASSET_URL = '/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb';
+const clampProgress = (value: number): number => THREE.MathUtils.clamp(value, 0, 1);
+
+function loadSharedGltf(): Promise<GLTF> {
+  if (!sharedGltfPromise) {
+    sharedGltfPromise = new GLTFLoader().loadAsync(ASSET_URL).catch((error: unknown) => {
+      sharedGltfPromise = null;
+      throw error;
+    });
+  }
+  return sharedGltfPromise!;
+}
+
+function clipNameForAttack(pose: AttackPose): string {
+  switch (pose) {
+    case 'jab': return 'Pyroclast_Attack_Jab';
+    case 'cross': return 'Pyroclast_Attack_Claw_Cross';
+    case 'finisher': return 'Pyroclast_Attack_Finisher';
+    case 'uppercut': return 'Pyroclast_Attack_Uppercut';
+    case 'sweep': return 'Pyroclast_Attack_Tail_Sweep';
+    case 'lunge': return 'Pyroclast_Attack_Lunge';
+    case 'airspin': return 'Pyroclast_Attack_Airspin';
+    case 'meteor': return 'Pyroclast_Special_Magma_Meteor';
+    case 'heavy': return 'Pyroclast_Attack_Heavy_Slam';
+    case 'recovery': return 'Pyroclast_Air_Recovery';
+    case 'grab': return 'Pyroclast_Grab_Reach';
+    case 'taunt': return 'Pyroclast_Roar_Threat';
+    default: return 'Pyroclast_Attack_Claw_Cross';
+  }
+}
+function hideProceduralMeshes(bodyGroup: THREE.Group): void {
+  bodyGroup.traverse((object) => {
+    const candidate = object as THREE.Mesh;
+    if (!candidate.isMesh || candidate.userData.keepVisibleWithPyroclast) return;
+    candidate.visible = false;
+  });
+}
+
+export class PyroclastRuntimeController {
+  public readonly visualRoot: THREE.Group;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions = new Map<string, THREE.AnimationAction>();
+  private readonly clips = new Map<string, THREE.AnimationClip>();
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly rig: KaijuRig;
+  private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
+  private currentKey = '';
+  private currentAction: THREE.AnimationAction | null = null;
+  private oneShotActive = false;
+  private oneShotFinished = false;
+  private previousGrounded = true;
+  private jumpTakeoffActive = false;
+  private attackProgressPrevious = 0;
+  private readonly syncPosition = new THREE.Vector3();
+  private readonly syncQuaternion = new THREE.Quaternion();
+  private readonly parentQuaternion = new THREE.Quaternion();
+  private lastJumpSequence = 0;
+  private hasReceivedFirstFrame = false;
+  private overlayStrength = 0;
+
+  constructor(rig: KaijuRig, source: GLTF, skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string }) {
+    this.rig = rig;
+    this.visualRoot = new THREE.Group();
+    this.visualRoot.name = 'Pyroclast_11F_RuntimeVisual';
+    const clonedScene = cloneSkeleton(source.scene);
+    clonedScene.name = 'Pyroclast_11F_SkinnedModel';
+    clonedScene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((material) => this.cloneMaterial(material, skin));
+      } else if (mesh.material) {
+        mesh.material = this.cloneMaterial(mesh.material, skin);
+      }
+    });
+    this.visualRoot.add(clonedScene);
+    rig.root.add(this.visualRoot);
+    this.mixer = new THREE.AnimationMixer(clonedScene);
+    this.mixer.addEventListener('finished', (event) => {
+      if (event.action === this.currentAction) this.oneShotFinished = true;
+    });
+    for (const clip of source.animations) {
+      this.clips.set(clip.name, clip);
+      this.actions.set(clip.name, this.mixer.clipAction(clip));
+    }
+    const jointNames = [
+      'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head', 'Jaw',
+      'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Finger1.L', 'Finger2.L', 'Finger3.L',
+      'Hip.L', 'Knee.L', 'Ankle.L', 'Toe1.L', 'Toe2.L', 'Toe3.L',
+      'Shoulder.R', 'UpperArm.R', 'Forearm.R', 'Hand.R', 'Finger1.R', 'Finger2.R', 'Finger3.R',
+      'Hip.R', 'Knee.R', 'Ankle.R', 'Toe1.R', 'Toe2.R', 'Toe3.R',
+      'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
+    ];
+    for (const name of jointNames) {
+      const bone = clonedScene.getObjectByName(name);
+      if (bone) {
+        this.bones.set(name, bone);
+        this.preOverlayPose.set(name, {
+          position: bone.position.clone(),
+          quaternion: bone.quaternion.clone(),
+          scale: bone.scale.clone(),
+        });
+      }
+    }
+    hideProceduralMeshes(rig.bodyGroup);
+    this.play('Pyroclast_Idle_Threat', true, 1, true);
+    this.visualRoot.scale.set(1, 1, 1);
+    this.syncCollisionPivots();
+  }
+
+  private cloneMaterial(material: THREE.Material, skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string }): THREE.Material {
+    const cloned = material.clone();
+    this.ownedMaterials.push(cloned);
+    if (skin) {
+      const standard = cloned as THREE.MeshStandardMaterial;
+      if (standard.color && skin.bodyTint) standard.color.multiply(new THREE.Color(skin.bodyTint));
+      if (standard.emissive && skin.emissiveHex && standard.emissiveIntensity > 0.25) {
+        standard.emissive.set(skin.emissiveHex);
+      }
+    }
+    return cloned;
+  }
+
+  private play(name: string, loop: boolean, timeScale = 1, forceRestart = false): void {
+    if (!forceRestart && this.currentKey === name) {
+      // Gait calls arrive every frame. Update the active loop rate in place so
+      // its foot cadence follows real movement speed instead of freezing at
+      // the speed captured when the clip first started.
+      this.currentAction?.setEffectiveTimeScale(THREE.MathUtils.clamp(timeScale, 0.78, 1.72));
+      return;
+    }
+    const next = this.actions.get(name);
+    if (!next) return;
+    const previous = this.currentAction;
+    const previousClip = previous?.getClip();
+    const preserveGaitPhase = Boolean(
+      previous && loop && (name.includes('Gait_') && this.currentKey.includes('Gait_')) && previousClip,
+    );
+    const normalizedPhase = preserveGaitPhase && previousClip
+      ? ((previous!.time % previousClip.duration) + previousClip.duration) % previousClip.duration / previousClip.duration
+      : 0;
+    next.reset();
+    if (preserveGaitPhase) next.time = normalizedPhase * next.getClip().duration;
+    next.enabled = true;
+    next.paused = false;
+    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    next.clampWhenFinished = !loop;
+    next.setEffectiveTimeScale(THREE.MathUtils.clamp(timeScale, 0.78, 1.72));
+    next.setEffectiveWeight(1);
+    next.play();
+    if (previous && previous !== next) {
+      const isLocomotionTransition = name.includes('Gait_') || this.currentKey.includes('Gait_');
+      const effectiveClipDuration = next.getClip().duration / Math.max(0.78, THREE.MathUtils.clamp(timeScale, 0.78, 1.72));
+      const blendSeconds = isLocomotionTransition
+        ? 0.22
+        : THREE.MathUtils.clamp(effectiveClipDuration * (loop ? 0.22 : 0.18), 0.09, 0.18);
+      next.crossFadeFrom(previous, blendSeconds, false);
+    }
+    this.currentAction = next;
+    this.currentKey = name;
+    this.oneShotActive = !loop;
+    this.oneShotFinished = false;
+  }
+
+  private playOneShotForDuration(name: string, duration: number): void {
+    const clip = this.clips.get(name);
+    const nominalDuration = clip?.duration ?? duration;
+    const rate = nominalDuration / Math.max(0.24, duration * 1.08);
+    this.play(name, false, THREE.MathUtils.clamp(rate, 0.78, 1.72), true);
+  }
+
+  private chooseAction(frame: PyroclastRuntimeFrame): void {
+    const justLeftGround = this.previousGrounded && !frame.grounded;
+    const justLanded = !this.previousGrounded && frame.grounded;
+    const jumpTriggered = frame.jumpSequence !== this.lastJumpSequence;
+    this.lastJumpSequence = frame.jumpSequence;
+
+    if (frame.combatState === 'DODGING') {
+      this.jumpTakeoffActive = false;
+      const dodgeNames = {
+        left: 'Pyroclast_Dodge_Left', right: 'Pyroclast_Dodge_Right',
+        forward: 'Pyroclast_Dodge_Forward', backward: 'Pyroclast_Dodge_Backward',
+      };
+      const dodgeName = dodgeNames[frame.dodgeDirection];
+      if (this.currentKey !== dodgeName) this.play(dodgeName, false, 1.0, true);
+      return;
+    }
+
+    // Victim state has priority over a stale attack timer: never let an interrupted
+    // move continue playing while the fighter is being held by another Kaiju.
+    if (frame.isGrabbed) {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Grabbed_Struggle') {
+        this.play('Pyroclast_Grabbed_Struggle', true, 1.0);
+      }
+      return;
+    }
+
+    // Start the reach/pickup action before the sustained grab/carry loop takes over.
+    if (frame.attackActive && frame.attackPose === 'grab') {
+      const pickup = frame.carryingRubble;
+      const name = pickup ? 'Pyroclast_Pickup_Rubble' : 'Pyroclast_Grab_Reach';
+      if (this.currentKey !== name) this.playOneShotForDuration(name, frame.attackDuration);
+      return;
+    }
+
+    // Do not cut off the reach/pickup animation as soon as the state flips to
+    // held/carrying. Let the authored one-shot complete, then transition into
+    // the sustained hold/carry loop. This preserves contact and hand closure.
+    const grabOneShotStillPlaying = this.oneShotActive && !this.oneShotFinished &&
+      (this.currentKey === 'Pyroclast_Grab_Reach' || this.currentKey === 'Pyroclast_Pickup_Rubble');
+    if (grabOneShotStillPlaying && (frame.isGrabbing || frame.carryingRubble)) return;
+
+    if (frame.isGrabbing) {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Grab_Hold') this.play('Pyroclast_Grab_Hold', true, 1.0);
+      return;
+    }
+
+    if (frame.carryingRubble) {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Carry_Rubble') this.play('Pyroclast_Carry_Rubble', true, 1.0);
+      return;
+    }
+
+    const normalizedMoveLabel = frame.moveLabel.toLowerCase();
+    if (frame.attackActive && (normalizedMoveLabel.includes('lanzamiento') || normalizedMoveLabel.includes('roca lanzada'))) {
+      const throwName = normalizedMoveLabel.includes('roca')
+        ? 'Pyroclast_Rubble_Throw'
+        : 'Pyroclast_Grab_Throw';
+      const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
+      if (this.currentKey !== throwName || restarted) this.playOneShotForDuration(throwName, frame.attackDuration);
+      this.attackProgressPrevious = frame.attackProgress;
+      return;
+    }
+
+    if (frame.attackActive && frame.attackPose === 'recovery') {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Air_Recovery') {
+        this.playOneShotForDuration('Pyroclast_Air_Recovery', frame.attackDuration);
+      }
+      return;
+    }
+
+    if (!frame.grounded && (frame.combatState === 'LAUNCHED' || frame.combatState === 'HITSTUN' || frame.combatState === 'SHIELD_BROKEN')) {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Hit_Launched') this.play('Pyroclast_Hit_Launched', true, 1.0);
+      return;
+    }
+
+    if (frame.combatState === 'HITSTUN' || frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Hit_Recoil') this.play('Pyroclast_Hit_Recoil', false, 1.0, true);
+      return;
+    }
+
+    if (frame.taunting || frame.attackPose === 'taunt') {
+      if (this.currentKey !== 'Pyroclast_Roar_Threat') this.play('Pyroclast_Roar_Threat', false, 1.0, true);
+      return;
+    }
+
+    if (frame.attackActive) {
+      this.jumpTakeoffActive = false;
+      let attackName: string;
+      if (frame.specialActive) {
+        attackName = frame.moveLabel.toLowerCase().includes('erupción')
+          ? 'Pyroclast_Special_Tectonic_Eruption'
+          : 'Pyroclast_Special_Magma_Meteor';
+      } else {
+        attackName = clipNameForAttack(frame.attackPose);
+      }
+      const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
+      if (this.currentKey !== attackName || restarted) {
+        const clip = this.clips.get(attackName);
+        const nominal = clip?.duration ?? 0.72;
+        const desiredDuration = THREE.MathUtils.clamp(frame.attackDuration * 1.08, 0.28, nominal);
+        const rate = nominal / Math.max(0.24, desiredDuration);
+        this.play(attackName, false, rate, true);
+      }
+      this.attackProgressPrevious = frame.attackProgress;
+      return;
+    }
+    this.attackProgressPrevious = 0;
+
+    if (this.oneShotActive && !this.oneShotFinished && !justLeftGround && !justLanded) return;
+    if (this.oneShotActive && this.oneShotFinished) this.oneShotActive = false;
+
+    if (justLanded) {
+      this.jumpTakeoffActive = false;
+      this.play('Pyroclast_Jump_Land', false, 1.0, true);
+      return;
+    }
+    if (!frame.grounded) {
+      if (jumpTriggered || justLeftGround) {
+        this.jumpTakeoffActive = true;
+        this.play('Pyroclast_Jump_Takeoff', false, 1.0, true);
+        return;
+      }
+      if (this.jumpTakeoffActive && !this.oneShotFinished) return;
+      this.jumpTakeoffActive = false;
+      this.play('Pyroclast_Jump_Air', true, 1.0);
+      return;
+    }
+    this.jumpTakeoffActive = false;
+
+    const moving = frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09);
+    if (moving && frame.sprinting) {
+      const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed * 1.52), 0.94, 1.28);
+      this.play('Pyroclast_Gait_Sprint', true, rate);
+    } else if (moving) {
+      const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0.86, 1.18);
+      this.play('Pyroclast_Gait_Heavy_Walk', true, rate);
+    } else {
+      this.play('Pyroclast_Idle_Threat', true, 1);
+    }
+  }
+
+  private restorePreOverlayPose(): void {
+    for (const [name, saved] of this.preOverlayPose) {
+      const bone = this.bones.get(name);
+      if (!bone) continue;
+      bone.position.copy(saved.position);
+      bone.quaternion.copy(saved.quaternion);
+      bone.scale.copy(saved.scale);
+    }
+  }
+
+  private capturePreOverlayPose(): void {
+    for (const [name, saved] of this.preOverlayPose) {
+      const bone = this.bones.get(name);
+      if (!bone) continue;
+      saved.position.copy(bone.position);
+      saved.quaternion.copy(bone.quaternion);
+      saved.scale.copy(bone.scale);
+    }
+  }
+
+
+  private syncCollisionPivots(): void {
+    this.rig.bodyGroup.position.set(0, 0, 0);
+    this.rig.bodyGroup.rotation.set(0, 0, 0);
+    this.rig.bodyGroup.scale.set(1, 1, 1);
+    this.rig.root.updateMatrixWorld(true);
+    this.rig.bodyGroup.getWorldQuaternion(this.parentQuaternion).invert();
+
+    const copyBoneTransform = (boneName: string, target: THREE.Group | null | undefined): void => {
+      if (!target) return;
+      const bone = this.bones.get(boneName);
+      if (!bone) return;
+      bone.getWorldPosition(this.syncPosition);
+      this.rig.bodyGroup.worldToLocal(this.syncPosition);
+      bone.getWorldQuaternion(this.syncQuaternion);
+      target.position.copy(this.syncPosition);
+      target.quaternion.copy(this.parentQuaternion).multiply(this.syncQuaternion);
+    };
+    copyBoneTransform('Head', this.rig.headGroup);
+    copyBoneTransform('Shoulder.L', this.rig.leftArm);
+    copyBoneTransform('Shoulder.R', this.rig.rightArm);
+    copyBoneTransform('Hip.L', this.rig.leftLeg);
+    copyBoneTransform('Hip.R', this.rig.rightLeg);
+    copyBoneTransform('Tail_Base', this.rig.tail);
+  }
+
+  private getPerformanceOverlayStrength(frame: PyroclastRuntimeFrame): number {
+    // Visible but bounded secondary motion: 11F's authored GLB remains the
+    // pose source, while this layer adds weight transfer and follow-through.
+    // Values are intentionally stronger than the first prototype pass, whose
+    // 0.15-0.24 weights made connected body motion almost imperceptible.
+    if (frame.isGrabbed) return 0.62;
+    if (frame.isGrabbing) return 0.68;
+    if (frame.carryingRubble) return 0.64;
+    if (frame.specialActive) return 0.68;
+    if (frame.attackActive) return 0.60;
+    if (!frame.grounded) return 0.62;
+    if (frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09)) {
+      return frame.sprinting ? 0.66 : 0.58;
+    }
+    return 0.40;
+  }
+
+  public update(frame: PyroclastRuntimeFrame): void {
+    if (!this.hasReceivedFirstFrame) {
+      this.previousGrounded = frame.grounded;
+      this.lastJumpSequence = frame.jumpSequence;
+      this.hasReceivedFirstFrame = true;
+    }
+    this.chooseAction(frame);
+    // Undo only last frame's additive layer so the mixer always evaluates from
+    // its own authored pose. This prevents secondary motion accumulating drift.
+    this.restorePreOverlayPose();
+    // Advance the mixer exactly once. Gait speed is controlled by the action time scale;
+    // do not also seek by gameplay phase, which would double-advance the walk/run cycle.
+    this.mixer.update(Math.max(0, frame.dt));
+    const clipDuration = this.currentAction?.getClip().duration ?? 1;
+    const clipProgress = this.currentAction ? clampProgress(this.currentAction.time / Math.max(0.001, clipDuration)) : 0;
+    // Snapshot the authored mixer pose BEFORE additive accents. Saving it afterwards
+    // caused unkeyed joints to accumulate the overlay on every rendered frame.
+    this.capturePreOverlayPose();
+    // Apply the restrained, action-aware additive layer to the full skeleton.
+    // It reconnects the pelvis/spine/limb/tail chain instead of excluding joints
+    // merely because a clip keys them. Since the authored pose was captured
+    // before this overlay, the correction is rebuilt from the mixer every frame.
+    // Smooth the secondary layer across state changes. A hard strength switch
+    // can make a limb pop even when the underlying GLB cross-fade is smooth.
+    const targetOverlayStrength = this.getPerformanceOverlayStrength(frame);
+    this.overlayStrength = THREE.MathUtils.damp(
+      this.overlayStrength,
+      targetOverlayStrength,
+      frame.attackActive || frame.specialActive || frame.isGrabbing || frame.isGrabbed ? 9 : 5,
+      Math.max(0, frame.dt),
+    );
+    applyPyroclastPerformance(
+      this.bones,
+      frame as PyroclastPerformanceFrame,
+      clipProgress,
+      this.overlayStrength,
+    );
+    // Keep impact squash readable but restrained on the skinned production model.
+    // The legacy procedural rig retains the full physics-facing squash values.
+    const squashWeight = 0.72;
+    this.visualRoot.scale.set(
+      1 + (frame.squashX - 1) * squashWeight,
+      1 + (frame.squashY - 1) * squashWeight,
+      1 + (frame.squashZ - 1) * squashWeight,
+    );
+    this.syncCollisionPivots();
+    this.previousGrounded = frame.grounded;
+  }
+
+  public dispose(): void {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.visualRoot.children[0] ?? this.visualRoot);
+    this.rig.root.remove(this.visualRoot);
+    for (const material of this.ownedMaterials) material.dispose();
+    this.actions.clear();
+    this.clips.clear();
+    this.bones.clear();
+  }
+}
+
+export async function createPyroclastRuntime(
+  rig: KaijuRig,
+  skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string },
+): Promise<PyroclastRuntimeController> {
+  const gltf = await loadSharedGltf();
+  return new PyroclastRuntimeController(rig, gltf, skin);
+}

@@ -20,6 +20,7 @@ export interface PlayerActionFrame {
   dodgeJustPressed: boolean;
   ultimateJustPressed: boolean;
   tauntJustPressed: boolean;
+  runHeld: boolean;
 }
 
 export function emptyActionFrame(): PlayerActionFrame {
@@ -42,6 +43,7 @@ export function emptyActionFrame(): PlayerActionFrame {
     dodgeJustPressed: false,
     ultimateJustPressed: false,
     tauntJustPressed: false,
+    runHeld: false,
   };
 }
 
@@ -106,6 +108,7 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
   dodge: string;
   guard: string;
   ultimate: string;
+  run: string;
 } {
   if (vendor === 'playstation') {
     return {
@@ -116,7 +119,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
       grab: 'L1',
       dodge: 'R1',
       guard: 'L2 / R2',
-      ultimate: 'L3 / R3 / Share',
+      ultimate: 'R3',
+      run: 'L3 (mantener)',
     };
   }
   if (vendor === 'nintendo') {
@@ -128,7 +132,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
       grab: 'L',
       dodge: 'R',
       guard: 'ZL / ZR',
-      ultimate: 'L3 / R3 / -',
+      ultimate: 'R3',
+      run: 'L3 (mantener)',
     };
   }
   return {
@@ -139,7 +144,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
     grab: 'LB',
     dodge: 'RB',
     guard: 'LT / RT',
-    ultimate: 'L3 / R3 / View',
+    ultimate: 'R3',
+    run: 'L3 (mantener)',
   };
 }
 
@@ -157,6 +163,7 @@ export interface TouchInputState {
   moveX: number;
   moveZ: number;
   guardHeld: boolean;
+  runHeld: boolean;
   queued: Set<'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
 }
 
@@ -173,6 +180,7 @@ export class UnifiedInputManager {
     moveX: 0,
     moveZ: 0,
     guardHeld: false,
+    runHeld: false,
     queued: new Set(),
   };
   private prevTouchGuard = false;
@@ -267,6 +275,10 @@ export class UnifiedInputManager {
     this.touch.guardHeld = held;
   }
 
+  public setTouchRun(held: boolean): void {
+    this.touch.runHeld = held;
+  }
+
   public triggerTouchAction(
     action: 'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'
   ): void {
@@ -334,6 +346,7 @@ export class UnifiedInputManager {
       frame.dodgeJustPressed = this.keyJustPressed.has(b1.dodge) || this.keyJustPressed.has('ControlLeft');
       frame.ultimateJustPressed = this.keyJustPressed.has(b1.ultimate) || this.keyJustPressed.has('KeyR');
       frame.tauntJustPressed = this.keyJustPressed.has(b1.taunt);
+      frame.runHeld = this.keys.has(b1.run);
     } else if (source.kind === 'keyboard_p2') {
       const up = this.keys.has('ArrowUp');
       const down = this.keys.has('ArrowDown');
@@ -362,6 +375,7 @@ export class UnifiedInputManager {
         this.keyJustPressed.has('Quote');
       frame.ultimateJustPressed = this.keyJustPressed.has(b2.ultimate) || this.keyJustPressed.has('Slash');
       frame.tauntJustPressed = this.keyJustPressed.has(b2.taunt);
+      frame.runHeld = this.keys.has(b2.run);
     } else if (source.kind === 'gamepad') {
       this.mergeGamepadFrame(source.index, frame);
     }
@@ -377,6 +391,7 @@ export class UnifiedInputManager {
         frame.rightHeld = this.touch.moveX > 0.35;
       }
       if (this.touch.guardHeld) frame.guardHeld = true;
+      if (this.touch.runHeld) frame.runHeld = true;
       if (this.touch.guardHeld && !this.prevTouchGuard) frame.guardJustPressed = true;
       if (!this.touch.guardHeld && this.prevTouchGuard) frame.guardJustReleased = true;
 
@@ -441,6 +456,8 @@ export class UnifiedInputManager {
     // 5: RB/R1/R        -> Dodge
     // 6/7: LT/RT/L2/R2  -> Guard / Parry
     // 9: Start/Options  -> Pause
+    // 10: L3             -> Run while held
+    // 11: R3             -> Ultimate
     frame.jumpJustPressed = just(0);
     frame.attackJustPressed = just(2);
     frame.specialJustPressed = just(3);
@@ -450,7 +467,8 @@ export class UnifiedInputManager {
     frame.guardHeld = cur[6] || cur[7];
     frame.guardJustPressed = just(6) || just(7);
     frame.guardJustReleased = (released(6) && !cur[7]) || (released(7) && !cur[6]);
-    frame.ultimateJustPressed = just(10) || just(11);
+    frame.runHeld = Boolean(cur[10]);
+    frame.ultimateJustPressed = just(11);
     frame.tauntJustPressed = just(8);
 
     if (just(9) && !cached.pauseTriggered) {

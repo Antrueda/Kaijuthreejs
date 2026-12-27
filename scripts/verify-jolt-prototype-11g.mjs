@@ -1,0 +1,63 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+const checks = [];
+const check = (label, predicate) => {
+  const pass = Boolean(predicate);
+  checks.push({ label, pass });
+  if (!pass) console.error(`FAIL: ${label}`);
+};
+
+const pkg = JSON.parse(read('package.json'));
+const lock = JSON.parse(read('package-lock.json'));
+const bridge = read('src/game/physics/joltPrototype.ts');
+const engine = read('src/game/engine.ts');
+const docs = read('ETAPA_11G_JOLT_PROTOTIPO.md');
+const env = read('src/vite-env.d.ts');
+
+check('Jolt pinned to 1.1.2 in package.json', pkg.dependencies?.['jolt-physics'] === '1.1.2');
+check('package lock root dependency matches package.json', lock.packages?.['']?.dependencies?.['jolt-physics'] === '1.1.2');
+check('package lock contains exact Jolt release', lock.packages?.['node_modules/jolt-physics']?.version === '1.1.2');
+check('Official package root entrypoint is lazy loaded', bridge.includes("import('jolt-physics')"));
+check('Jolt requires development build, environment gate and lab URL opt-in', engine.includes("get('joltPhysics') === 'lab'") && engine.includes("VITE_ENABLE_JOLT_LAB === 'true'") && engine.includes('import.meta.env.DEV') && engine.includes('this.isJoltPrototypeExplicitlyEnabled() && !this.isMultiFighterMode()'));
+check('Jolt still restricted to Pyroclast / Mecha-Kong test pair', engine.includes("selectedPair.has('pyroclast')") && engine.includes("selectedPair.has('mecha_kong')"));
+check('default matches keep classic grab fallback', engine.includes('Jolt no está disponible; se mantiene el agarre clásico'));
+check('Jolt lab is disabled unless the explicit Vite environment flag is true', env.includes('VITE_ENABLE_JOLT_LAB?: string') && engine.includes("import.meta.env.VITE_ENABLE_JOLT_LAB === 'true'"));
+check('PointConstraint uses two world-space RVec3 anchors', bridge.includes('new Jolt.RVec3(worldPoint.x, worldPoint.y, worldPoint.z)') && bridge.includes('settings.mPoint1 = point1') && bridge.includes('settings.mPoint2 = point2'));
+check('PointConstraint world-space enum is explicit where exposed', bridge.includes('Jolt.EConstraintSpace_WorldSpace') && bridge.includes('settings.mSpace = Jolt.EConstraintSpace_WorldSpace'));
+check('constraint rejects non-finite world anchors', bridge.includes('[worldPoint.x, worldPoint.y, worldPoint.z].every(Number.isFinite)'));
+check('character grab validates the hand against capsule surface', bridge.includes('distanceToCapsuleAxis > CHARACTER_RADIUS * 1.12'));
+check('character body remains a dynamic capsule', bridge.includes('new Jolt.CapsuleShape(CHARACTER_HALF_HEIGHT, CHARACTER_RADIUS, null)') && bridge.includes('Jolt.EMotionType_Dynamic'));
+check('character grab attaches at the shared world hand point', bridge.includes('createConstraint(anchorBody, victimBody, anchorPosition)'));
+check('held rubble remains a dynamic body', bridge.includes('new Jolt.BoxShape(halfExtents, 0.05, null)') && bridge.includes('Jolt.EMotionType_Dynamic'));
+check('held rubble attaches at the shared world hand point', bridge.includes('createConstraint(anchorBody, objectBody, anchorPosition)'));
+check('hand anchors follow the animated palm', engine.includes('resolveHandGrip(fighter.rig.rightArm') && engine.includes('updateCharacterGrabAnchor') && engine.includes('updateHeldObjectAnchor'));
+check('rubble follows animated hand position and orientation', engine.includes('resolveHeldObjectPose(') && engine.includes('updateHeldObjectAnchor(') && engine.includes('_joltWorldQuaternion'));
+check('physics is stepped only while a tether is active', bridge.includes('get hasActiveInteractions') && bridge.includes('!this.hasActiveInteractions'));
+check('engine skips Jolt updates when there are no active interactions', engine.includes('!this.joltPrototype.hasActiveInteractions'));
+check('fixed-step simulation is capped at one substep', bridge.includes('const FIXED_STEP = 1 / 60') && bridge.includes('const MAX_SUBSTEPS = 1') && bridge.includes('steps < MAX_SUBSTEPS'));
+check('catch-up time is clamped after tab stalls', bridge.includes('Math.min(deltaTime, FIXED_STEP)'));
+check('kinematic anchor dt is bounded', bridge.includes('Math.max(1 / 240, Math.min(1 / 30, deltaTime))'));
+check('anchor update errors disable prototype and retain fallback', bridge.includes('disableAfterRuntimeError') && bridge.includes('se vuelve al agarre clásico'));
+check('solver step errors trigger cleanup and fallback', bridge.includes("disableAfterRuntimeError('avanzar la simulación'"));
+check('light hit may retain grab through an impulse', engine.includes('keepJoltGrabThroughImpact') && engine.includes('applyVelocityChangeToGrabbedCharacter'));
+check('heavy hits release physical character grab', engine.includes('releaseCharacterGrab(target.id)'));
+check('held object receives impulses and is released on throw', engine.includes('applyVelocityChangeToHeldObject') && engine.includes('releaseHeldObject(f.id)'));
+check('constraint lifecycle removes and releases resources', bridge.includes('RemoveConstraint(constraint)') && bridge.includes('constraint.Release()'));
+check('body lifecycle removes and destroys through BodyInterface', bridge.includes('RemoveBody(id)') && bridge.includes('DestroyBody(id)'));
+check('shape handles are released after BodyCreationSettings retains them', bridge.includes('Jolt.destroy(shape)') && bridge.includes('shapeReleased = true'));
+check('anchor teleports fall back instead of forcing solver catch-up', bridge.includes('MAX_ANCHOR_DISPLACEMENT') && bridge.includes('anchorDisplacement > Math.max'));
+check('pose reads reject non-finite native values and free wrappers', bridge.includes('Jolt devolvió una pose con valores no finitos') && bridge.includes('if (position) Jolt.destroy(position)'));
+check('character and object impulses are finite and clamped', bridge.includes('MathUtils.clamp(deltaVelocity.x / inverseMass') && bridge.includes('disableAfterRuntimeError'));
+check('Jolt stepping is clamped to one fixed step per frame', bridge.includes('Math.min(deltaTime, FIXED_STEP)'));
+check('classic rubble carry updates while Jolt is inactive', engine.includes('updateClassicRubbleCarryVisual(fighter)') && engine.includes('!this.joltPrototype.isReady || !this.joltPrototype.hasActiveInteractions'));
+check('prototype is disposed with engine', engine.includes('this.joltPrototype.dispose()'));
+check('docs describe opt-in and world-space anchors', docs.includes('?joltPhysics=lab') && docs.includes('RVec3'));
+
+const failed = checks.filter((item) => !item.pass);
+console.log(`Jolt 11G hotfix: ${checks.length - failed.length}/${checks.length} comprobaciones superadas.`);
+for (const item of checks) console.log(`${item.pass ? 'PASS' : 'FAIL'} ${item.label}`);
+if (failed.length) process.exit(1);

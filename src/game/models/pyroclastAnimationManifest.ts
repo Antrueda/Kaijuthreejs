@@ -1,0 +1,47 @@
+/** Coherent, action-specific motion library for the Pyroclast 11C armature, stabilized in 11F. */
+export const PYROCLAST_ANIMATION_ASSET = '/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb';
+
+export const PYROCLAST_ANIMATION_CLIPS = [
+  { name: 'Pyroclast_Idle_Threat', duration: 3.2, loop: true, purpose: 'breathing and alert stance' },
+  { name: 'Pyroclast_Gait_Heavy_Walk', duration: 1.1, loop: true, purpose: 'asymmetric planted heavy gait' },
+  { name: 'Pyroclast_Gait_Sprint', duration: 0.72, loop: true, purpose: 'low fast locomotion with tail counterbalance' },
+  { name: 'Pyroclast_Roar_Threat', duration: 1.45, loop: false, purpose: 'chest, neck, jaw and arm coordinated roar' },
+  { name: 'Pyroclast_Attack_Heavy_Slam', duration: 0.96, loop: false, purpose: 'linked anticipation, drive and follow-through' },
+  { name: 'Pyroclast_Attack_Claw_Cross', duration: 0.62, loop: false, purpose: 'shoulder-led cross-claw chain' },
+  { name: 'Pyroclast_Attack_Uppercut', duration: 0.7, loop: false, purpose: 'leg-driven uppercut chain' },
+  { name: 'Pyroclast_Attack_Tail_Sweep', duration: 0.9, loop: false, purpose: 'pelvis-to-tail sequential whip' },
+  { name: 'Pyroclast_Jump_Takeoff', duration: 0.36, loop: false, purpose: 'crouch load and linked extension' },
+  { name: 'Pyroclast_Jump_Air', duration: 0.72, loop: true, purpose: 'airborne brace and tail stabilization' },
+  { name: 'Pyroclast_Jump_Land', duration: 0.4, loop: false, purpose: 'knee and ankle impact absorption' },
+  { name: 'Pyroclast_Dodge_Left', duration: 0.3, loop: false, purpose: 'lateral left evasive step' },
+  { name: 'Pyroclast_Dodge_Right', duration: 0.3, loop: false, purpose: 'lateral right evasive step' },
+  { name: 'Pyroclast_Dodge_Forward', duration: 0.3, loop: false, purpose: 'forward evasive drive' },
+  { name: 'Pyroclast_Dodge_Backward', duration: 0.3, loop: false, purpose: 'backward evasive brace' },
+  { name: 'Pyroclast_Hit_Recoil', duration: 0.42, loop: false, purpose: 'grounded full-chain hit reaction' },
+  { name: 'Pyroclast_Hit_Launched', duration: 0.72, loop: true, purpose: 'airborne protective pose' },
+  { name: 'Pyroclast_Attack_Jab', duration: 0.44, loop: false, purpose: 'compact lead-hand strike with torso transfer' },
+  { name: 'Pyroclast_Attack_Lunge', duration: 0.6, loop: false, purpose: 'low full-body drive with planted recovery' },
+  { name: 'Pyroclast_Attack_Finisher', duration: 0.92, loop: false, purpose: 'two-arm decisive attack with follow-through' },
+  { name: 'Pyroclast_Attack_Airspin', duration: 0.78, loop: false, purpose: 'controlled aerial rotational attack' },
+  { name: 'Pyroclast_Grab_Reach', duration: 0.34, loop: false, purpose: 'forward reach and body-weight capture' },
+  { name: 'Pyroclast_Grab_Hold', duration: 0.72, loop: true, purpose: 'braced sustained grab with breathing loop' },
+  { name: 'Pyroclast_Grab_Throw', duration: 0.66, loop: false, purpose: 'linked lift, turn and release' },
+  { name: 'Pyroclast_Grabbed_Struggle', duration: 0.8, loop: true, purpose: 'restrained victim struggle without free locomotion' },
+  { name: 'Pyroclast_Pickup_Rubble', duration: 0.38, loop: false, purpose: 'low reach and two-arm rubble pickup' },
+  { name: 'Pyroclast_Carry_Rubble', duration: 0.9, loop: true, purpose: 'braced heavy carry pose with breathing loop' },
+  { name: 'Pyroclast_Rubble_Throw', duration: 0.54, loop: false, purpose: 'rubble throw with arms releasing in one linked arc' },
+  { name: 'Pyroclast_Special_Magma_Meteor', duration: 1.0, loop: false, purpose: 'crouched magma charge and forward release' },
+  { name: 'Pyroclast_Special_Tectonic_Eruption', duration: 1.15, loop: false, purpose: 'wide grounded brace and seismic release' },
+  { name: 'Pyroclast_Air_Recovery', duration: 0.52, loop: false, purpose: 'aerial recovery twist with compact tuck and counter-rotation' },
+] as const;
+
+export const PYROCLAST_ANIMATION_RUNTIME = {
+  stage: '11F',
+  proceduralFallbackAvailable: true,
+  additiveMotionPolicy: 'only joints not driven by any active clip; ancestor chains are protected',
+  glbClipPlaybackIntegrated: true,
+  animationMixerIntegrated: true,
+  jumpDodgeSprintIntegrated: true,
+  actionSpecificGrabSpecialAndRecoveryClips: true,
+  linkedChainMotion: ['pelvis', 'spine', 'chest', 'shoulder', 'upperArm', 'forearm', 'hand', 'hip', 'knee', 'ankle', 'tail'],
+} as const;

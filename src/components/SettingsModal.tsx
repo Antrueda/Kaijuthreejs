@@ -30,6 +30,7 @@ const ACTION_ROWS: { id: BindingAction; label: string }[] = [
   { id: 'guard', label: 'Parada / Escudo' },
   { id: 'ultimate', label: 'Definitiva (Furia)' },
   { id: 'taunt', label: 'Rugido / Provocación' },
+  { id: 'run', label: 'Correr (mantener)' },
 ];
 
 const AUDIO_CHANNELS: { id: keyof AudioSettings; label: string; desc: string }[] = [

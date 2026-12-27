@@ -214,6 +214,7 @@ export interface RebindableKeys {
   guard: string;
   ultimate: string;
   taunt: string;
+  run: string;
 }
 
 export interface KeyBindings {
