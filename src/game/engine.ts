@@ -14,7 +14,10 @@ import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactP
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
 import { canPerformAirRecovery } from './combat/recovery';
 import { JoltPrototypeBridge, type JoltBodyPose } from './physics/joltPrototype';
-import { getObjectGripProfile, isObjectWithinGrabReach, resolveHandGrip, resolveHeldObjectPoseFromHand } from './combat/objectGrabbing';
+import { isObjectWithinGrabReach, resolveHandGrip } from './combat/objectGrabbing';
+import { evaluateCharacterGrabCandidate } from './combat/characterGrabbing';
+import { getGrappleEscapeGain, getGrappleGripDrain, getGrappleEscapeThreshold } from './combat/grapple';
+import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
@@ -85,7 +88,8 @@ const BLAST_HALF_H = 28.0;
 const BLAST_HALF_D = 42.0;
 const STARTING_STOCKS = 3;
 const MAX_JUMPS = 2;
-const GRAB_HOLD_DURATION = 1.0;
+const GRAB_HOLD_DURATION = 2.85;
+const GRAB_THROW_MIN_HOLD = 0.24;
 
 const KILL_CAM_SLOW_SCALE = 0.16;
 const KILL_CAM_REAL_DURATION = 0.68;
@@ -94,6 +98,7 @@ const KILL_CAM_REAL_DURATION = 0.68;
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
 const _vecC = new THREE.Vector3();
+const _vecD = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
@@ -104,7 +109,8 @@ const _joltWorldPosition = new THREE.Vector3();
 const _joltLocalPosition = new THREE.Vector3();
 const _joltWorldQuaternion = new THREE.Quaternion();
 const _joltLocalQuaternion = new THREE.Quaternion();
-const _joltRotation = new THREE.Quaternion();
+const _characterGripPalmOffset = new THREE.Vector3(0, -0.015, 0.14);
+const _characterGripOffsetWorld = new THREE.Vector3();
 const _joltEuler = new THREE.Euler();
 const _biasMatrix = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
@@ -241,13 +247,27 @@ interface FighterEntity {
   activeStatus: StatusEffectType | null;
   statusTimer: number;
   statusTickTimer: number;
-  // Visible 1-second grab & directional throw
+  // Timed character grab, species-weighted struggle and directional throw
   grabTarget: FighterEntity | null;
+  /** Anatomical surface selected when the current character grab begins. */
+  grabTargetPart: ImpactAnatomicalPart | null;
+  grabContactPoint: THREE.Vector3;
+  grabContactNormal: THREE.Vector3;
+  /** Contact point expressed in victim bodyGroup-local space; follows its live recoil/squash pose. */
+  grabTargetContactLocal: THREE.Vector3;
+  grabContactSide: -1 | 1;
   grabHoldTimer: number;
   grabThrowDirX: number;
   grabThrowDirZ: number;
   grabUpHeld: boolean;
   grabDownHeld: boolean;
+  /** Attacker grip reserve (0..100) and victim escape progress (0..120). */
+  grabGripStrength: number;
+  grappleEscapeProgress: number;
+  grabBraceHeld: boolean;
+  activeRagdoll: ActiveRagdollState;
+  activeRagdollPose: ActiveRagdollPose;
+  activeRagdollJoltTimer: number;
   // Combo & directional/aerial/heavy attack state
   comboStep: number;
   comboResetTimer: number;
@@ -310,6 +330,11 @@ interface FighterEntity {
   // Rubble pickup & directional throw
   carryingRubble: boolean;
   rubbleMesh: THREE.Mesh;
+  /** Rubble remains attached through the authored wind-up and detaches only at the release frame. */
+  rubbleThrowPending: boolean;
+  rubbleThrowUpHeld: boolean;
+  rubbleThrowDirection: THREE.Vector3;
+  rubbleThrowInheritedVelocity: THREE.Vector3;
   // Real ledge hanging
   ledgeHangTimer: number;
   ledgeCooldown: number;
@@ -788,43 +813,77 @@ export class KaijuArenaEngine {
     quaternionOut: THREE.Quaternion,
   ): void {
     fighter.rig.root.updateMatrixWorld(true);
-    // Pyroclast's visible production model is a separate skinned GLB. Its
-    // actual Hand.R bone is the only reliable attachment frame; rightArm is
-    // merely the procedural Shoulder.R collision pivot and is NOT the hand.
+    // Pyroclast's visible production model is a separate skinned GLB. Read
+    // Hand.R for reach/contact tests; the carried boulder itself uses the
+    // centered Chest socket, not the laterally displaced wrist origin.
     if (fighter.pyroclastRuntime?.getRightHandWorldPose(positionOut, quaternionOut)) return;
     resolveHandGrip(fighter.rig.rightArm, fighter.species.speciesId, positionOut);
     fighter.rig.rightArm.getWorldQuaternion(quaternionOut);
   }
 
-  private getJoltHandAnchor(fighter: FighterEntity, out: THREE.Vector3): THREE.Vector3 {
-    this.getJoltHandPose(fighter, out, _joltRotation);
-    return out;
+  /** The contact point is slightly ahead of the wrist origin, at the palm surface. */
+  private getCharacterGripHandPose(
+    fighter: FighterEntity,
+    positionOut: THREE.Vector3,
+    quaternionOut: THREE.Quaternion,
+  ): void {
+    this.getJoltHandPose(fighter, positionOut, quaternionOut);
+    _characterGripOffsetWorld.copy(_characterGripPalmOffset).applyQuaternion(quaternionOut);
+    positionOut.add(_characterGripOffsetWorld);
+  }
+
+  /** Reapply the classic surface tether AFTER the current visible animation pose. */
+  private syncClassicCharacterGrip(fighter: FighterEntity): void {
+    const victim = fighter.grabTarget;
+    if (!victim || this.joltPrototype.hasCharacterGrab(fighter.id)) return;
+    this.getCharacterGripHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
+    const victimYaw = fighter.yaw + Math.PI;
+    victim.rig.bodyGroup.updateMatrix();
+    _vecD.copy(fighter.grabTargetContactLocal)
+      .applyMatrix4(victim.rig.bodyGroup.matrix)
+      .multiply(victim.rig.root.scale)
+      .applyAxisAngle(_upAxis, victimYaw);
+    victim.pos.copy(_joltWorldPosition).sub(_vecD);
+    victim.yaw = victimYaw;
+    victim.rig.root.position.copy(victim.pos);
+    victim.rig.root.rotation.y = victimYaw;
+    victim.rig.root.updateMatrixWorld(true);
+    victim.vel.set(0, 0, 0);
   }
 
   private updateClassicRubbleCarryVisual(fighter: FighterEntity): void {
-    if (!fighter.carryingRubble || this.joltPrototype.hasHeldObject(fighter.id)) return;
-    this.getJoltHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
-    const gripProfile = getObjectGripProfile(fighter.species.speciesId);
-    resolveHeldObjectPoseFromHand(
-      _joltWorldPosition, _joltWorldQuaternion, Math.min(0.28, gripProfile.halfExtents.z * 0.35),
-      _joltWorldPosition, _joltRotation,
-    );
-    fighter.rig.root.updateMatrixWorld(true);
-    fighter.rig.bodyGroup.updateWorldMatrix(true, false);
-    _joltLocalPosition.copy(_joltWorldPosition);
-    fighter.rig.bodyGroup.worldToLocal(_joltLocalPosition);
-    fighter.rubbleMesh.position.copy(_joltLocalPosition);
-    fighter.rig.bodyGroup.getWorldQuaternion(_joltWorldQuaternion);
-    _joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation);
-    fighter.rubbleMesh.quaternion.copy(_joltLocalQuaternion);
+    if (!fighter.carryingRubble) return;
+
+    // Production Pyroclast: hold the boulder from the animated chest frame,
+    // centered across the torso. The right palm rests against the boulder's
+    // near-right surface; using Hand.R itself put the whole prop outside the
+    // character silhouette because the wrist is laterally offset by the rig.
+    const carryBone = fighter.pyroclastRuntime?.getRubbleCarryAnchorBone();
+    if (carryBone) {
+      if (fighter.rubbleMesh.parent !== carryBone) {
+        carryBone.add(fighter.rubbleMesh);
+        fighter.rubbleMesh.position.set(0.18, -0.72, 0.68);
+        fighter.rubbleMesh.quaternion.identity();
+      }
+      return;
+    }
+
+    // Legacy/procedural Kaijus do not have a production hand skeleton yet.
+    // Keep their established overhead carry style, but lock X to the body
+    // centerline instead of deriving it from the right-shoulder pivot.
+    if (fighter.rubbleMesh.parent !== fighter.rig.bodyGroup) {
+      fighter.rig.bodyGroup.add(fighter.rubbleMesh);
+    }
+    fighter.rubbleMesh.position.set(0, 3.35, 0.65);
+    fighter.rubbleMesh.quaternion.identity();
   }
 
   private stepJoltInteractions(deltaTime: number): void {
     if (deltaTime <= 0) return;
     const living = this.getLivingFighters();
 
-    // If the experimental solver is disabled, fails, or rejects an anchor, keep
-    // rubble attached to the animated hand using the reliable legacy transform.
+    // Maintain the species-specific carry socket before optional Jolt work:
+    // Chest-centered for remodeled Pyroclast and centered overhead for legacy rigs.
     for (const fighter of living) this.updateClassicRubbleCarryVisual(fighter);
 
     if (!this.joltPrototype.isReady || !this.joltPrototype.hasActiveInteractions) return;
@@ -833,8 +892,10 @@ export class KaijuArenaEngine {
     // pose has been applied. Jolt simulates the held body's weight between steps.
     for (const fighter of living) {
       if (fighter.grabTarget && this.joltPrototype.hasCharacterGrab(fighter.id)) {
-        this.getJoltHandAnchor(fighter, _joltWorldPosition);
-        this.joltPrototype.updateCharacterGrabAnchor(fighter.id, _joltWorldPosition, fighter.yaw, deltaTime);
+        this.getJoltHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
+        this.joltPrototype.updateCharacterGrabAnchor(
+          fighter.id, _joltWorldPosition, fighter.yaw, deltaTime, _joltWorldQuaternion,
+        );
       }
       if (!fighter.carryingRubble || !this.joltPrototype.hasHeldObject(fighter.id)) continue;
       this.getJoltHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
@@ -843,9 +904,46 @@ export class KaijuArenaEngine {
       );
     }
 
+    for (const fighter of living) {
+      if (this.joltPrototype.hasActiveRagdoll(fighter.id)) {
+        this.joltPrototype.stabilizeActiveRagdoll(fighter.id, fighter.yaw, 0.18 + fighter.activeRagdoll.balance / 100 * 0.72);
+      }
+    }
     this.joltPrototype.step(deltaTime);
 
     for (const fighter of living) {
+      if (this.joltPrototype.hasActiveRagdoll(fighter.id)) {
+        fighter.activeRagdollJoltTimer = Math.max(0, fighter.activeRagdollJoltTimer - deltaTime);
+        const ragdollPose = this.joltPrototype.readActiveRagdollPose(fighter.id);
+        if (ragdollPose) {
+          this.syncJoltPoseToFighter(fighter, ragdollPose);
+          fighter.activeRagdollPose = stepActiveRagdoll(fighter.activeRagdoll, {
+            dt: deltaTime,
+            grounded: fighter.pos.y <= 0.08,
+            horizontalSpeed: Math.hypot(ragdollPose.velocity.x, ragdollPose.velocity.z),
+            weight: fighter.weight,
+            speciesId: fighter.species.speciesId,
+          });
+          if (fighter.activeRagdollPose.enteredDowned || fighter.activeRagdollPose.mode === 'downed') {
+            fighter.combatState = CombatState.KNOCKED_DOWN;
+            fighter.stateTimer = 0;
+            fighter.vel.set(0, 0, 0);
+            fighter.isOnFloor = true;
+            fighter.currentMoveLabel = 'Derribado';
+          } else if (fighter.activeRagdollPose.mode === 'recovering') {
+            fighter.combatState = CombatState.GETTING_UP;
+            fighter.currentMoveLabel = 'Recuperándose';
+          } else if (fighter.activeRagdollPose.exitedDowned) {
+            fighter.combatState = CombatState.NORMAL;
+            fighter.currentMoveLabel = 'De pie';
+            fighter.landingRecoveryTimer = Math.max(fighter.landingRecoveryTimer, 0.22);
+          }
+        }
+        if (fighter.activeRagdollJoltTimer <= 0 || fighter.activeRagdoll.mode === 'downed' || fighter.activeRagdoll.mode === 'recovering') {
+          const released = this.joltPrototype.releaseActiveRagdoll(fighter.id);
+          if (released) this.syncJoltPoseToFighter(fighter, released);
+        }
+      }
       const grabbedPose = this.joltPrototype.readGrabbedCharacterPose(fighter.id);
       if (grabbedPose) this.syncJoltPoseToFighter(fighter, grabbedPose);
 
@@ -1266,11 +1364,22 @@ export class KaijuArenaEngine {
       statusTimer: 0,
       statusTickTimer: 0,
       grabTarget: null,
+      grabTargetPart: null,
+      grabContactPoint: new THREE.Vector3(),
+      grabContactNormal: new THREE.Vector3(0, 0, 1),
+      grabTargetContactLocal: new THREE.Vector3(),
+      grabContactSide: 1,
       grabHoldTimer: 0,
       grabThrowDirX: Math.sin(yaw),
       grabThrowDirZ: Math.cos(yaw),
       grabUpHeld: false,
       grabDownHeld: false,
+      grabGripStrength: 100,
+      grappleEscapeProgress: 0,
+      grabBraceHeld: false,
+      activeRagdoll: createActiveRagdollState(),
+      activeRagdollPose: { mode: 'balanced', pitch: 0, roll: 0, headPitch: 0, leftArmBrace: 0, rightArmBrace: 0, leftLegBend: 0, rightLegBend: 0, balance: 100, enteredDowned: false, exitedDowned: false },
+      activeRagdollJoltTimer: 0,
       comboStep: 0,
       comboResetTimer: 0,
       comboCount: 0,
@@ -1338,6 +1447,10 @@ export class KaijuArenaEngine {
       furyMeter: this.gameMode === 'practice' ? 100 : isBoss ? 30 : this.matchRules.initialFury,
       carryingRubble: false,
       rubbleMesh,
+      rubbleThrowPending: false,
+      rubbleThrowUpHeld: false,
+      rubbleThrowDirection: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
+      rubbleThrowInheritedVelocity: new THREE.Vector3(),
       ledgeHangTimer: 0,
       ledgeCooldown: 0,
       ledgeNormalX: 0,
@@ -1383,6 +1496,7 @@ export class KaijuArenaEngine {
     if (!fighter) return;
     fighter.disposed = true;
     this.joltPrototype.releaseCharacterGrab(fighter.id);
+    this.joltPrototype.releaseActiveRagdoll(fighter.id);
     this.joltPrototype.releaseHeldObject(fighter.id);
     fighter.pyroclastRuntime?.dispose();
     fighter.pyroclastRuntime = undefined;
@@ -3134,25 +3248,30 @@ export class KaijuArenaEngine {
 
   private pickupRubble(f: FighterEntity, s: BuiltStructure): void {
     this.getJoltHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
-    const gripProfile = getObjectGripProfile(f.species.speciesId);
     const objectContact = _vecA.set(s.pos.x, s.rubbleHeight + 0.5, s.pos.z);
     if (!isObjectWithinGrabReach(_joltWorldPosition, objectContact, f.species.speciesId)) return;
     s.rubbleChunksLeft -= 1;
     f.carryingRubble = true;
+    f.rubbleThrowPending = false;
+    f.rubbleThrowInheritedVelocity.set(0, 0, 0);
     f.rubbleMesh.visible = true;
-    // The object's front face meets the palm at the species-specific grip depth.
-    const objectWorldPosition = new THREE.Vector3();
-    resolveHeldObjectPoseFromHand(
-      _joltWorldPosition, _joltWorldQuaternion, Math.min(0.28, gripProfile.halfExtents.z * 0.35),
-      objectWorldPosition, _joltRotation,
-    );
-    _joltLocalPosition.copy(objectWorldPosition);
-    f.rig.bodyGroup.worldToLocal(_joltLocalPosition);
-    f.rubbleMesh.position.copy(_joltLocalPosition);
-    f.rig.bodyGroup.getWorldQuaternion(_joltWorldQuaternion);
-    _joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation);
-    f.rubbleMesh.quaternion.copy(_joltLocalQuaternion);
-    this.joltPrototype.beginHeldObject(f.id, _joltWorldPosition, objectWorldPosition, f.yaw, _joltRotation);
+
+    const carryBone = f.pyroclastRuntime?.getRubbleCarryAnchorBone();
+    if (carryBone) {
+      // The remodeled Pyroclast uses the animated Chest frame as the carry
+      // socket. Its local offset centers the rock in front of the sternum while
+      // the right hand/fingers meet the near-right face instead of placing the
+      // entire boulder at the laterally displaced wrist origin.
+      carryBone.add(f.rubbleMesh);
+      f.rubbleMesh.position.set(0.18, -0.72, 0.68);
+      f.rubbleMesh.quaternion.identity();
+    } else {
+      // Older/procedural Kaijus keep the accepted overhead carry presentation,
+      // but the prop is centered on bodyGroup X=0 rather than the right arm.
+      f.rig.bodyGroup.add(f.rubbleMesh);
+      f.rubbleMesh.position.set(0, 3.35, 0.65);
+      f.rubbleMesh.quaternion.identity();
+    }
     f.currentMoveLabel = 'Escombro';
     f.attackAnimDuration = 0.22;
     f.attackAnimTimer = 0.22;
@@ -3164,14 +3283,7 @@ export class KaijuArenaEngine {
   }
 
   private throwRubble(f: FighterEntity, moveX: number, moveZ: number, upHeld: boolean): void {
-    if (!f.carryingRubble) return;
-    const physicalObjectPose = this.joltPrototype.releaseHeldObject(f.id);
-    f.carryingRubble = false;
-    f.rubbleMesh.visible = false;
-    f.attackAnimDuration = 0.26;
-    f.attackAnimTimer = 0.26;
-    f.attackPose = 'finisher';
-    f.currentMoveLabel = 'Roca Lanzada';
+    if (!f.carryingRubble || f.rubbleThrowPending) return;
 
     let tx = moveX;
     let tz = moveZ;
@@ -3183,11 +3295,51 @@ export class KaijuArenaEngine {
       tx /= len;
       tz /= len;
     }
+    f.rubbleThrowDirection.set(tx, 0, tz).normalize();
     f.yaw = Math.atan2(tx, tz);
+    f.rubbleThrowUpHeld = upHeld;
 
-    const origin = physicalObjectPose
-      ? physicalObjectPose.position.clone()
-      : new THREE.Vector3(f.pos.x + tx * 2.0, f.pos.y + 2.4, f.pos.z + tz * 2.0);
+    // Release optional Jolt ownership now, but keep the visible boulder parented
+    // to its animated carry socket until the authored throw reaches extension.
+    const physicalObjectPose = this.joltPrototype.releaseHeldObject(f.id);
+    f.rubbleThrowInheritedVelocity.set(
+      physicalObjectPose?.velocity.x ?? 0,
+      physicalObjectPose?.velocity.y ?? 0,
+      physicalObjectPose?.velocity.z ?? 0,
+    );
+    f.carryingRubble = false;
+    f.rubbleThrowPending = true;
+    f.rubbleMesh.visible = true;
+    f.attackAnimDuration = 0.72;
+    f.attackAnimTimer = 0.72;
+    f.attackPose = 'finisher';
+    f.currentMoveLabel = 'Roca Lanzada';
+    // The animation/performance layer now controls the lift, torso rotation and
+    // two-handed extension. The prop detaches only in releasePendingRubbleThrow.
+  }
+
+  private syncPendingRubbleThrowProp(f: FighterEntity): void {
+    if (!f.rubbleThrowPending || !f.pyroclastRuntime?.getTwoHandWorldPosition(_joltWorldPosition)) return;
+    const parent = f.rubbleMesh.parent;
+    if (!parent) return;
+    parent.updateWorldMatrix(true, false);
+    parent.worldToLocal(_joltWorldPosition);
+    f.rubbleMesh.position.copy(_joltWorldPosition);
+    f.rubbleMesh.updateMatrix();
+  }
+
+  private releasePendingRubbleThrow(f: FighterEntity): void {
+    if (!f.rubbleThrowPending) return;
+    f.rubbleMesh.updateWorldMatrix(true, false);
+    const origin = f.rubbleMesh.getWorldPosition(new THREE.Vector3());
+    // Object3D.attach preserves the exact visible prop transform at release.
+    this.scene.attach(f.rubbleMesh);
+    f.rubbleMesh.visible = false;
+    f.rubbleThrowPending = false;
+
+    const tx = f.rubbleThrowDirection.x;
+    const tz = f.rubbleThrowDirection.z;
+    const inherited = f.rubbleThrowInheritedVelocity;
     const mat = new THREE.MeshStandardMaterial({
       color: 0x6b7280,
       roughness: 0.9,
@@ -3205,9 +3357,9 @@ export class KaijuArenaEngine {
       mesh,
       pos: origin.clone(),
       vel: new THREE.Vector3(
-        tx * 24.0 + (physicalObjectPose?.velocity.x ?? 0) * 0.35,
-        (upHeld ? 12.0 : 5.8) + (physicalObjectPose?.velocity.y ?? 0) * 0.22,
-        tz * 24.0 + (physicalObjectPose?.velocity.z ?? 0) * 0.35,
+        tx * 24.0 + inherited.x * 0.35,
+        (f.rubbleThrowUpHeld ? 12.0 : 5.8) + inherited.y * 0.22,
+        tz * 24.0 + inherited.z * 0.35,
       ),
       gravityScale: 0.72,
       damage: 22.0,
@@ -3221,6 +3373,7 @@ export class KaijuArenaEngine {
       isRubble: true,
     });
 
+    inherited.set(0, 0, 0);
     this.applySquash(f, 0.9, 1.14, 1.14);
     this.sound.playBuildingCollapse();
     this.screenShake = Math.max(this.screenShake, 0.35);
@@ -3678,18 +3831,121 @@ export class KaijuArenaEngine {
     }
   }
 
+  private findCharacterGrabTarget(f: FighterEntity): FighterEntity | null {
+    let best: FighterEntity | null = null;
+    let bestScore = Infinity;
+    for (const candidate of this.getLivingFighters()) {
+      if (!this.isHostile(f, candidate)) continue;
+      const evaluation = evaluateCharacterGrabCandidate(f.pos, f.yaw, f.species.speciesId, {
+        id: candidate.id,
+        position: candidate.pos,
+        combatState: candidate.combatState,
+        eliminated: candidate.eliminated,
+        invulnerable: candidate.isInvulnerable,
+        alreadyGrabbed: candidate.combatState === CombatState.GRABBED,
+        holdingAnother: Boolean(candidate.grabTarget),
+      });
+      if (!evaluation || evaluation.score >= bestScore) continue;
+      best = candidate;
+      bestScore = evaluation.score;
+    }
+    return best;
+  }
+
+  private clearGrabContact(f: FighterEntity): void {
+    f.grabTargetPart = null;
+    f.grabContactPoint.set(0, 0, 0);
+    f.grabContactNormal.set(0, 0, 1);
+    f.grabTargetContactLocal.set(0, 0, 0);
+    f.grabContactSide = 1;
+  }
+
+  private clearGrappleMeters(attacker: FighterEntity, victim?: FighterEntity): void {
+    attacker.grabGripStrength = 100;
+    attacker.grabBraceHeld = false;
+    if (victim) victim.grappleEscapeProgress = 0;
+  }
+
+  private findGrabOwner(victim: FighterEntity): FighterEntity | null {
+    return this.getAllFighters().find((fighter) => fighter.grabTarget === victim) ?? null;
+  }
+
+  private escapeCharacterGrab(victim: FighterEntity, owner: FighterEntity): void {
+    this.joltPrototype.releaseCharacterGrab(owner.id);
+    owner.grabTarget = null;
+    owner.grabHoldTimer = 0;
+    owner.grabCooldown = Math.max(owner.grabCooldown, 0.85);
+    owner.attackPose = 'none';
+    owner.currentMoveLabel = 'Agarre roto';
+    owner.combatState = CombatState.STAGGERED;
+    owner.stateTimer = 0.62;
+    owner.vel.set(-Math.sin(owner.yaw) * 2.2, 0, -Math.cos(owner.yaw) * 2.2);
+    owner.rig.grabArrow.visible = false;
+    this.clearGrabContact(owner);
+    this.clearGrappleMeters(owner, victim);
+    victim.combatState = CombatState.NORMAL;
+    victim.stateTimer = 0;
+    victim.grappleEscapeProgress = 0;
+    victim.vel.set(Math.sin(owner.yaw) * 4.8, 1.1, Math.cos(owner.yaw) * 4.8);
+    victim.activeRagdoll.balance = Math.max(45, victim.activeRagdoll.balance);
+    this.addFury(victim, 8);
+    this.sound.playDodge();
+    this.spawnShockRing(victim.pos, victim.species.accentColor, 3.8, 0.24);
+    this.spawnFloatingDamage(victim.pos, '¡ESCAPE!', '#4ade80');
+    this.postBanner(`${victim.species.monsterName.toUpperCase()} ROMPE EL AGARRE`, '#4ade80');
+  }
+
+  private addGrappleEscapePulse(victim: FighterEntity, action: 'attack' | 'grab' | 'heavy' | 'dodge' | 'jump' | 'special'): void {
+    const owner = this.findGrabOwner(victim);
+    if (!owner || victim.combatState !== CombatState.GRABBED) return;
+    const gain = getGrappleEscapeGain({
+      action,
+      victimWeight: victim.weight,
+      attackerWeight: owner.weight,
+      victimSpeciesId: victim.species.speciesId,
+      attackerSpeciesId: owner.species.speciesId,
+    });
+    victim.grappleEscapeProgress = Math.min(120, victim.grappleEscapeProgress + gain);
+    owner.grabGripStrength = Math.max(0, owner.grabGripStrength - gain * 0.66);
+    if (victim.grappleEscapeProgress >= getGrappleEscapeThreshold(victim.species.speciesId) || owner.grabGripStrength <= 0) {
+      this.escapeCharacterGrab(victim, owner);
+    }
+  }
+
   private startGrab(f: FighterEntity): void {
     if (f.grabCooldown > 0 || f.grabTarget) return;
     f.grabCooldown = 1.35;
-    f.attackAnimDuration = 0.24;
-    f.attackAnimTimer = 0.24;
+    f.attackAnimDuration = 0.34;
+    f.attackAnimTimer = 0.34;
     f.attackPose = 'grab';
 
-    const other = this.findNearestEnemy(f);
-    if (f.pos.distanceTo(other.pos) > 4.2 || other.combatState === CombatState.DODGING) {
+    const other = this.findCharacterGrabTarget(f);
+    if (!other) {
       this.sound.playDodge();
+      f.currentMoveLabel = 'Fuera de alcance';
       return;
     }
+
+    this.getCharacterGripHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
+    const grabAnchor = _joltWorldPosition;
+    // Reuse the live anatomical hurt volumes to choose the actual body surface
+    // reached by the grabbing hand. 11I.2 will use this saved contact to pose
+    // the victim's corresponding limb/torso attachment.
+    const gripContact = this.resolveFighterContact(grabAnchor, other);
+    f.grabTargetPart = gripContact.part;
+    f.grabContactPoint.set(gripContact.point.x, gripContact.point.y, gripContact.point.z);
+    f.grabContactNormal.set(gripContact.normal.x, gripContact.normal.y, gripContact.normal.z);
+    const contactDx = gripContact.point.x - f.pos.x;
+    const contactDz = gripContact.point.z - f.pos.z;
+    const localContactSide = contactDx * Math.cos(f.yaw) - contactDz * Math.sin(f.yaw);
+    f.grabContactSide = localContactSide < 0 ? -1 : 1;
+
+    // Store the selected surface in bodyGroup-local space, not only root-local
+    // space. GRABBED adds recoil rotation/squash to bodyGroup; including that
+    // transform prevents the surface point sliding away from the palm.
+    other.rig.bodyGroup.updateWorldMatrix(true, false);
+    f.grabTargetContactLocal.set(gripContact.point.x, gripContact.point.y, gripContact.point.z);
+    other.rig.bodyGroup.worldToLocal(f.grabTargetContactLocal);
 
     f.grabTarget = other;
     f.grabHoldTimer = GRAB_HOLD_DURATION;
@@ -3697,17 +3953,32 @@ export class KaijuArenaEngine {
     f.grabThrowDirZ = Math.cos(f.yaw);
     f.grabUpHeld = false;
     f.grabDownHeld = false;
+    f.grabGripStrength = 100;
+    f.grabBraceHeld = false;
+    other.grappleEscapeProgress = 0;
     f.currentMoveLabel = 'Agarrando';
     f.rig.grabArrow.visible = true;
 
-    const grabAnchor = this.getJoltHandAnchor(f, _joltWorldPosition);
-    const victimCenter = _joltLocalPosition.set(other.pos.x, other.pos.y + 1.42, other.pos.z);
-    // A rigid tether is only safe when the palm is already close enough to
-    // reach the victim. Longer grabs retain the classic eased positioning.
-    const joltGrabStarted = f.pos.distanceTo(other.pos) <= 3.05 &&
-      this.joltPrototype.beginCharacterGrab(
-        f.id, other.id, grabAnchor, victimCenter, f.yaw + Math.PI,
-      );
+    const victimFacingYaw = f.yaw + Math.PI;
+    // Snap the victim root so the selected anatomical surface begins at the
+    // actual palm anchor. The same local contact is maintained in the classic
+    // fallback on every frame, while Jolt can constrain the same world point.
+    other.rig.bodyGroup.updateMatrix();
+    _vecD.copy(f.grabTargetContactLocal)
+      .applyMatrix4(other.rig.bodyGroup.matrix)
+      .multiply(other.rig.root.scale)
+      .applyAxisAngle(_upAxis, victimFacingYaw);
+    other.pos.copy(grabAnchor).sub(_vecD);
+    other.yaw = victimFacingYaw;
+    other.rig.root.position.copy(other.pos);
+    other.rig.root.rotation.y = victimFacingYaw;
+    other.rig.root.updateMatrixWorld(true);
+
+    // Character grabs stay on the deterministic anatomical tether for 11I.
+    // The old capsule-only Jolt constraint pulled the victim center instead
+    // of preserving the selected visible surface, which produced a gap.
+    // Full dynamic-body coupling returns in 11J with Active Ragdoll.
+    const joltGrabStarted = false;
 
     other.combatState = CombatState.GRABBED;
     other.heavyChargeTimer = 0;
@@ -3731,6 +4002,8 @@ export class KaijuArenaEngine {
     if (physicalVictimPose) this.syncJoltPoseToFighter(victim, physicalVictimPose);
     f.grabTarget = null;
     f.grabHoldTimer = 0;
+    this.clearGrabContact(f);
+    this.clearGrappleMeters(f, victim);
     f.rig.grabArrow.visible = false;
     f.attackPose = 'finisher';
     f.attackAnimDuration = 0.3;
@@ -3788,6 +4061,52 @@ export class KaijuArenaEngine {
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
     this.registerComboHit(f);
     this.postBanner(explosive ? '¡LANZAMIENTO EXPLOSIVO!' : '¡LANZADO!', f.species.accentColor);
+  }
+
+  private performGrappleSlam(f: FighterEntity): void {
+    const victim = f.grabTarget;
+    if (!victim) return;
+
+    // Preserve the actual grabbed surface before clearing the attacker's tether.
+    // The stored point is local to the victim's visible bodyGroup, so transform
+    // it back to world space for the impact reaction and ragdoll impulse.
+    const grabbedPart = f.grabTargetPart ?? 'torso';
+    const grabbedSide = f.grabContactSide;
+    victim.rig.bodyGroup.updateWorldMatrix(true, false);
+    const grabbedWorldPoint = new THREE.Vector3()
+      .copy(f.grabTargetContactLocal)
+      .applyMatrix4(victim.rig.bodyGroup.matrixWorld);
+    const slamContact = this.resolveFighterContact(grabbedWorldPoint, victim);
+    slamContact.part = grabbedPart;
+    slamContact.side = grabbedSide;
+    slamContact.zone = grabbedPart === 'head'
+      ? 'head'
+      : grabbedPart === 'pelvis' || grabbedPart === 'leftLeg' || grabbedPart === 'rightLeg'
+        ? 'lower'
+        : 'torso';
+
+    this.joltPrototype.releaseCharacterGrab(f.id);
+    f.grabTarget = null;
+    f.grabHoldTimer = 0;
+    this.clearGrabContact(f);
+    this.clearGrappleMeters(f, victim);
+    f.rig.grabArrow.visible = false;
+    f.attackPose = 'heavy';
+    f.attackAnimDuration = 0.62;
+    f.attackAnimTimer = 0.62;
+    f.currentMoveLabel = 'Derribo de agarre';
+    victim.combatState = CombatState.NORMAL;
+    const tx = Math.sin(f.yaw);
+    const tz = Math.cos(f.yaw);
+    const slamDirection = _vecC.set(tx, 0.18, tz).normalize();
+    // applyKaijuHit owns the single impulse application. Duplicating the
+    // deterministic ragdoll impulse here amplified the force twice.
+    this.applyKaijuHit(victim, 12, 12.5, 1.04, slamDirection, f, 'Derribo de agarre', 1.0, slamContact);
+    victim.activeRagdoll.pendingKnockdown = true;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+    this.spawnShockRing(victim.pos, 0xfacc15, 4.8, 0.3);
+    this.spawnGroundDecal(victim.pos.x, victim.pos.z, 'crack', 3.4);
+    this.postBanner('¡DERRIBO!', f.species.accentColor);
   }
 
   private performSpecialProjectile(f: FighterEntity): void {
@@ -4308,6 +4627,8 @@ export class KaijuArenaEngine {
         if (grabOwner) {
           grabOwner.grabTarget = null;
           grabOwner.grabHoldTimer = 0;
+          this.clearGrappleMeters(grabOwner, target);
+          this.clearGrabContact(grabOwner);
           grabOwner.rig.grabArrow.visible = false;
         }
         target.combatState = CombatState.NORMAL;
@@ -4315,6 +4636,11 @@ export class KaijuArenaEngine {
     }
 
     let keepHeldObjectThroughImpact = false;
+    if (target.rubbleThrowPending) {
+      target.rubbleThrowPending = false;
+      target.rubbleMesh.visible = false;
+      target.rubbleThrowInheritedVelocity.set(0, 0, 0);
+    }
     if (target.carryingRubble) {
       keepHeldObjectThroughImpact = Boolean(this.joltPrototype.readHeldObjectPose(target.id)) &&
         damage < 9 && baseKb < 15 && label !== 'Especial';
@@ -4334,6 +4660,7 @@ export class KaijuArenaEngine {
       target.grabTarget.combatState = CombatState.NORMAL;
       target.grabTarget = null;
       target.grabHoldTimer = 0;
+      this.clearGrabContact(target);
       target.rig.grabArrow.visible = false;
     }
 
@@ -4446,6 +4773,24 @@ export class KaijuArenaEngine {
     }
 
     const normDir = _vecA.copy(direction).normalize();
+    // A sufficiently strong hit interrupts an outgoing hold as well as a
+    // victim's incoming hold. Release the captive without turning the hit into
+    // a scripted throw; the impact merely knocks both bodies apart.
+    if (target.grabTarget && effectiveDamage >= 7.5) {
+      const captive = target.grabTarget;
+      this.joltPrototype.releaseCharacterGrab(target.id);
+      target.grabTarget = null;
+      target.grabHoldTimer = 0;
+      this.clearGrabContact(target);
+      this.clearGrappleMeters(target, captive);
+      target.rig.grabArrow.visible = false;
+      if (captive.combatState === CombatState.GRABBED) {
+        captive.combatState = CombatState.NORMAL;
+        captive.stateTimer = 0.12;
+        captive.vel.copy(normDir).multiplyScalar(2.8).add(_vecB.set(0, 1.2, 0));
+        captive.currentMoveLabel = 'Sujeción interrumpida';
+      }
+    }
     const physicalGrabStillActive = keepJoltGrabThroughImpact && target.combatState === CombatState.GRABBED;
     if (physicalGrabStillActive) {
       // Convert a modest game knockback into a velocity change. The bridge
@@ -4467,6 +4812,8 @@ export class KaijuArenaEngine {
         if (grabOwner) {
           grabOwner.grabTarget = null;
           grabOwner.grabHoldTimer = 0;
+          this.clearGrappleMeters(grabOwner, target);
+          this.clearGrabContact(grabOwner);
           grabOwner.rig.grabArrow.visible = false;
         }
       }
@@ -4485,6 +4832,26 @@ export class KaijuArenaEngine {
         THREE.MathUtils.clamp(kbSpeed * 0.075, 0.45, 2.2),
       );
       this.joltPrototype.applyVelocityChangeToHeldObject(target.id, objectWobble);
+    }
+
+    // Optional Jolt Active Ragdoll test pair: the gameplay root is handed to a
+    // dynamic capsule only for significant impacts. All other fighters use the
+    // deterministic active-balance controller above.
+    applyActiveRagdollImpulse(target.activeRagdoll, {
+      directionX: normDir.x, directionY: normDir.y, directionZ: normDir.z,
+      knockbackSpeed: kbSpeed, damage: effectiveDamage, weight: target.weight,
+      speciesId: target.species.speciesId, contactPart: contact?.part ?? 'torso',
+      forceKnockdown: label.toLowerCase().includes('derribo'),
+    });
+    if (kbSpeed >= 18 && target.combatState !== CombatState.GRABBED && !this.joltPrototype.hasActiveRagdoll(target.id)) {
+      _vecB.copy(target.pos).add(_vecC.set(0, 1.42, 0));
+      _vecD.copy(normDir).multiplyScalar(THREE.MathUtils.clamp(kbSpeed * 0.13, 1.8, 6.8));
+      if (this.joltPrototype.beginActiveRagdoll(target.id, _vecB, target.yaw, _vecD, target.weight)) {
+        target.activeRagdollJoltTimer = 0.82;
+        target.stateTimer = Math.max(target.stateTimer, 0.94);
+        target.combatState = CombatState.LAUNCHED;
+        target.vel.set(0, 0, 0);
+      }
     }
 
     const localSin = Math.sin(-target.yaw);
@@ -4566,19 +4933,43 @@ export class KaijuArenaEngine {
     if (f.grabTarget) {
       f.grabUpHeld = frame.upHeld;
       f.grabDownHeld = frame.downHeld;
+      f.grabBraceHeld = frame.guardHeld;
       if (Math.hypot(frame.moveX, frame.moveZ) > 0.15) {
         const len = Math.hypot(frame.moveX, frame.moveZ);
         f.grabThrowDirX = frame.moveX / len;
         f.grabThrowDirZ = frame.moveZ / len;
       }
-      if (
-        (frame.grabJustPressed || frame.attackJustPressed) &&
-        f.grabHoldTimer < GRAB_HOLD_DURATION - 0.14
+      if (frame.heavyJustPressed) {
+        this.performGrappleSlam(f);
+      } else if (
+        (frame.grabJustPressed || frame.attackJustPressed || frame.specialJustPressed) &&
+        f.grabHoldTimer < GRAB_HOLD_DURATION - GRAB_THROW_MIN_HOLD
       ) {
         this.releaseGrabThrow(f);
       }
       return;
     }
+
+    if (f.combatState === CombatState.GRABBED) {
+      if (frame.specialJustPressed) this.addGrappleEscapePulse(f, 'special');
+      else if (frame.heavyJustPressed) this.addGrappleEscapePulse(f, 'heavy');
+      else if (frame.dodgeJustPressed) this.addGrappleEscapePulse(f, 'dodge');
+      else if (frame.grabJustPressed) this.addGrappleEscapePulse(f, 'grab');
+      else if (frame.attackJustPressed) this.addGrappleEscapePulse(f, 'attack');
+      else if (frame.jumpJustPressed || frame.recoveryJustPressed) this.addGrappleEscapePulse(f, 'jump');
+      return;
+    }
+
+    if (f.combatState === CombatState.KNOCKED_DOWN) {
+      if (frame.recoveryJustPressed || frame.jumpJustPressed || frame.guardJustPressed) {
+        requestActiveRagdollRecovery(f.activeRagdoll);
+        f.combatState = CombatState.GETTING_UP;
+        f.currentMoveLabel = 'Recuperándose';
+        f.stateTimer = 0.68;
+      }
+      return;
+    }
+    if (f.combatState === CombatState.GETTING_UP) return;
 
     if (frame.guardJustPressed) {
       f.guardHeld = true;
@@ -4742,6 +5133,34 @@ export class KaijuArenaEngine {
   }
 
   private handleEnemyAI(ai: FighterEntity, target: FighterEntity, dt: number): void {
+    // Control states must run before practice-mode behavior gates. A practice
+    // dummy still needs to escape a hold and stand up after a knockdown.
+    if (ai.combatState === CombatState.GRABBED) {
+      ai.aiTimer -= dt;
+      if (ai.aiTimer <= 0) {
+        const difficultyScale = this.gameMode === 'practice'
+          ? 0.12
+          : this.cpuDifficulty === 'nightmare' ? 0.82
+            : this.cpuDifficulty === 'hard' ? 0.68
+              : this.cpuDifficulty === 'normal' ? 0.5 : 0.34;
+        ai.aiTimer = 0.18 + Math.random() * 0.12;
+        if (Math.random() < difficultyScale) {
+          const action = Math.random() < 0.24 ? 'heavy' : Math.random() < 0.58 ? 'dodge' : 'attack';
+          this.addGrappleEscapePulse(ai, action);
+        }
+      }
+      return;
+    }
+
+    if (ai.combatState === CombatState.KNOCKED_DOWN) {
+      if (ai.activeRagdoll.mode === 'downed' && ai.activeRagdoll.downTimer <= 0.32) {
+        requestActiveRagdollRecovery(ai.activeRagdoll);
+        ai.combatState = CombatState.GETTING_UP;
+      }
+      return;
+    }
+    if (ai.combatState === CombatState.GETTING_UP) return;
+
     if (this.gameMode === 'practice') {
       if (this.practiceBehavior === 'idle') {
         if (ai.isOnFloor && ai.combatState === CombatState.NORMAL) {
@@ -4764,9 +5183,16 @@ export class KaijuArenaEngine {
 
     if (ai.grabTarget) {
       if (ai.grabHoldTimer < GRAB_HOLD_DURATION - 0.5) {
-        ai.grabThrowDirX = Math.sign(ai.pos.x || 1);
-        ai.grabThrowDirZ = Math.sign(ai.pos.z || 0.2) * 0.35;
-        this.releaseGrabThrow(ai);
+        const toTargetX = target.pos.x - ai.pos.x;
+        const toTargetZ = target.pos.z - ai.pos.z;
+        const length = Math.hypot(toTargetX, toTargetZ) || 1;
+        ai.grabThrowDirX = toTargetX / length;
+        ai.grabThrowDirZ = toTargetZ / length;
+        const slamChance = this.cpuDifficulty === 'nightmare' ? 0.42
+          : this.cpuDifficulty === 'hard' ? 0.32
+            : this.cpuDifficulty === 'normal' ? 0.2 : 0.1;
+        if (Math.random() < slamChance) this.performGrappleSlam(ai);
+        else this.releaseGrabThrow(ai);
       }
       return;
     }
@@ -5090,20 +5516,26 @@ export class KaijuArenaEngine {
     }
 
     if (f.grabTarget) {
+      const victim = f.grabTarget;
       f.grabHoldTimer -= dt;
-      const fwdX = Math.sin(f.yaw);
-      const fwdZ = Math.cos(f.yaw);
-      const joltControlsVictim = this.joltPrototype.hasCharacterGrab(f.id);
-      if (!joltControlsVictim) {
-        f.grabTarget.pos.set(f.pos.x + fwdX * 2.05, f.pos.y + 0.55, f.pos.z + fwdZ * 2.05);
-        f.grabTarget.yaw = f.yaw + Math.PI;
-        f.grabTarget.vel.set(0, 0, 0);
-      }
+      f.grabGripStrength = Math.max(0, f.grabGripStrength - getGrappleGripDrain({
+        escapeProgress: victim.grappleEscapeProgress,
+        attackerSpeciesId: f.species.speciesId,
+        victimSpeciesId: victim.species.speciesId,
+        attackerWeight: f.weight,
+        victimWeight: victim.weight,
+        bracing: f.grabBraceHeld,
+      }) * dt);
+      // The victim surface is re-synced after the current visible animation pose.
       f.vel.x *= 0.78;
       f.vel.z *= 0.78;
       f.rig.grabArrow.visible = true;
       f.rig.grabArrow.rotation.y = Math.atan2(f.grabThrowDirX, f.grabThrowDirZ) - f.yaw;
-      if (f.grabHoldTimer <= 0) this.releaseGrabThrow(f);
+      if (victim.grappleEscapeProgress >= getGrappleEscapeThreshold(victim.species.speciesId) || f.grabGripStrength <= 0) {
+        this.escapeCharacterGrab(victim, f);
+      } else if (f.grabHoldTimer <= 0) {
+        this.releaseGrabThrow(f);
+      }
     } else {
       f.rig.grabArrow.visible = false;
     }
@@ -5115,7 +5547,7 @@ export class KaijuArenaEngine {
       if (f.heavyChargeTimer <= 0) this.releaseHeavyAttack(f);
     }
 
-    if (f.stateTimer > 0) {
+    if (f.stateTimer > 0 && f.combatState !== CombatState.KNOCKED_DOWN && f.combatState !== CombatState.GETTING_UP) {
       f.stateTimer -= dt;
       if (f.stateTimer <= 0) {
         f.isInvulnerable = false;
@@ -5149,7 +5581,11 @@ export class KaijuArenaEngine {
         f.isInvulnerable = false;
         f.vel.y = -2.5;
       }
-    } else if (f.combatState !== CombatState.GRABBED) {
+    } else if (f.combatState === CombatState.KNOCKED_DOWN) {
+      f.vel.set(0, 0, 0);
+      f.isOnFloor = true;
+      onPlateau = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55;
+    } else if (f.combatState !== CombatState.GRABBED && !this.joltPrototype.hasActiveRagdoll(f.id)) {
       if (!f.isOnFloor) f.vel.y -= GRAVITY * dt;
       f.pos.addScaledVector(f.vel, dt);
 
@@ -5233,6 +5669,39 @@ export class KaijuArenaEngine {
       onPlateau = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55;
     }
 
+    if (f.combatState !== CombatState.GRABBED && !this.joltPrototype.hasActiveRagdoll(f.id)) {
+      f.activeRagdollPose = stepActiveRagdoll(f.activeRagdoll, {
+        dt, grounded: f.isOnFloor, horizontalSpeed: Math.hypot(f.vel.x, f.vel.z),
+        weight: f.weight, speciesId: f.species.speciesId,
+      });
+      if (f.activeRagdollPose.enteredDowned) {
+        f.combatState = CombatState.KNOCKED_DOWN;
+        f.currentMoveLabel = 'Derribado';
+        f.stateTimer = 0;
+        f.vel.set(0, 0, 0);
+        f.isOnFloor = true;
+        this.spawnShockRing(f.pos, 0xfacc15, 3.6, 0.28);
+      } else if (f.activeRagdollPose.mode === 'downed') {
+        f.combatState = CombatState.KNOCKED_DOWN;
+        f.vel.set(0, 0, 0);
+        f.isOnFloor = true;
+      } else if (f.activeRagdollPose.mode === 'recovering') {
+        if (f.combatState !== CombatState.GETTING_UP) {
+          f.combatState = CombatState.GETTING_UP;
+          f.currentMoveLabel = 'Recuperándose';
+          f.attackAnimTimer = 0;
+        }
+      } else if (f.activeRagdollPose.exitedDowned) {
+        f.combatState = CombatState.NORMAL;
+        f.stateTimer = 0;
+        f.currentMoveLabel = 'De pie';
+        f.landingRecoveryTimer = Math.max(f.landingRecoveryTimer, 0.22);
+      } else if (f.combatState === CombatState.GETTING_UP && f.activeRagdollPose.mode === 'balanced') {
+        f.combatState = CombatState.NORMAL;
+        f.currentMoveLabel = '';
+      }
+    }
+
     const springK = 140.0;
     const damp = 14.0;
     f.recoilVelX += (-springK * f.recoilX - damp * f.recoilVelX) * dt;
@@ -5264,7 +5733,28 @@ export class KaijuArenaEngine {
     f.rig.bodyGroup.position.y = hipBob;
     f.rig.bodyGroup.position.z = 0;
 
-    if (f.combatState === CombatState.HANGING_ON_LEDGE) {
+    if (f.combatState === CombatState.KNOCKED_DOWN) {
+      const side = f.activeRagdoll.lastImpulseX >= 0 ? 1 : -1;
+      f.rig.bodyGroup.rotation.x = 1.08;
+      f.rig.bodyGroup.rotation.z = side * 0.38;
+      f.rig.leftArm.rotation.x = -0.42;
+      f.rig.rightArm.rotation.x = -0.58;
+      f.rig.leftArm.rotation.z = 0.22;
+      f.rig.rightArm.rotation.z = -0.22;
+      f.rig.leftLeg.rotation.x = 0.62;
+      f.rig.rightLeg.rotation.x = 0.46;
+      f.rig.headGroup.rotation.x = -0.22;
+    } else if (f.combatState === CombatState.GETTING_UP) {
+      const recovery = f.activeRagdoll.recoveryTimer > 0
+        ? THREE.MathUtils.clamp(1 - f.activeRagdoll.recoveryTimer / 0.68, 0, 1)
+        : 1;
+      f.rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(0.78, 0.04, recovery);
+      f.rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(f.activeRagdoll.roll, 0, recovery);
+      f.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-0.3, -0.75, recovery);
+      f.rig.rightArm.rotation.x = THREE.MathUtils.lerp(-0.35, -0.75, recovery);
+      f.rig.leftLeg.rotation.x = THREE.MathUtils.lerp(0.72, 0.08, recovery);
+      f.rig.rightLeg.rotation.x = THREE.MathUtils.lerp(0.68, 0.08, recovery);
+    } else if (f.combatState === CombatState.HANGING_ON_LEDGE) {
       f.rig.leftArm.rotation.x = -2.85;
       f.rig.rightArm.rotation.x = -2.85;
       f.rig.leftLeg.rotation.x = 0.25 + Math.sin(this.elapsedClock * 6) * 0.12;
@@ -5274,10 +5764,13 @@ export class KaijuArenaEngine {
     } else if (f.combatState === CombatState.GRABBED) {
       f.rig.leftLeg.rotation.x = Math.sin(this.elapsedClock * 24) * 0.45;
       f.rig.rightLeg.rotation.x = -Math.sin(this.elapsedClock * 24) * 0.45;
-      f.rig.leftArm.rotation.x = -1.6 + Math.sin(this.elapsedClock * 18) * 0.3;
-      f.rig.rightArm.rotation.x = -1.6 - Math.sin(this.elapsedClock * 18) * 0.3;
-      f.rig.bodyGroup.rotation.x = -0.25;
-      f.rig.bodyGroup.rotation.z = Math.sin(this.elapsedClock * 20) * 0.22;
+      const struggleWeight = THREE.MathUtils.clamp(f.grappleEscapeProgress / 100, 0, 1);
+      f.rig.leftArm.rotation.x = -1.6 + Math.sin(this.elapsedClock * (12 + struggleWeight * 14)) * (0.18 + struggleWeight * 0.32);
+      f.rig.rightArm.rotation.x = -1.6 - Math.sin(this.elapsedClock * (12 + struggleWeight * 14)) * (0.18 + struggleWeight * 0.32);
+      f.rig.leftArm.rotation.z = 0.18 + struggleWeight * 0.25;
+      f.rig.rightArm.rotation.z = -0.18 - struggleWeight * 0.25;
+      f.rig.bodyGroup.rotation.x = -0.25 - struggleWeight * 0.12;
+      f.rig.bodyGroup.rotation.z = Math.sin(this.elapsedClock * 18) * (0.12 + struggleWeight * 0.18);
     } else if (f.grabTarget || f.carryingRubble) {
       f.rig.leftLeg.rotation.x = swing * 0.4;
       f.rig.rightLeg.rotation.x = -swing * 0.4;
@@ -5447,6 +5940,20 @@ export class KaijuArenaEngine {
         f.rig.bodyGroup.rotation.z += side * impactEnvelope * 0.105;
         f.rig.bodyGroup.rotation.x += impactEnvelope * 0.055;
       }
+    }
+
+    // 11J hybrid Active Ragdoll: deterministic balance springs drive all species,
+    // while the opt-in Jolt lab additionally simulates a dynamic whole-body proxy.
+    if (f.combatState !== CombatState.KNOCKED_DOWN && f.combatState !== CombatState.GETTING_UP && f.combatState !== CombatState.GRABBED) {
+      const rag = f.activeRagdollPose;
+      const blend = rag.mode === 'balanced' ? 0.32 : rag.mode === 'off_balance' || rag.mode === 'falling' ? 0.86 : 0;
+      f.rig.bodyGroup.rotation.x += rag.pitch * blend * 0.28;
+      f.rig.bodyGroup.rotation.z += rag.roll * blend * 0.34;
+      f.rig.headGroup.rotation.x += rag.headPitch * blend;
+      f.rig.leftArm.rotation.x += rag.leftArmBrace * blend;
+      f.rig.rightArm.rotation.x += rag.rightArmBrace * blend;
+      f.rig.leftLeg.rotation.x += rag.leftLegBend * blend;
+      f.rig.rightLeg.rotation.x += rag.rightLegBend * blend;
     }
 
     // Hard landings briefly brace the knees and arms, then rise back to the
@@ -5788,10 +6295,35 @@ export class KaijuArenaEngine {
       moveLabel: f.currentMoveLabel,
       isGrabbing: Boolean(f.grabTarget),
       isGrabbed: f.combatState === CombatState.GRABBED,
+      ragdollMode: f.activeRagdollPose.mode,
+      ragdollPitch: f.activeRagdollPose.pitch,
+      ragdollRoll: f.activeRagdollPose.roll,
+      ragdollHeadPitch: f.activeRagdollPose.headPitch,
+      ragdollLeftArmBrace: f.activeRagdollPose.leftArmBrace,
+      ragdollRightArmBrace: f.activeRagdollPose.rightArmBrace,
+      ragdollLeftLegBend: f.activeRagdollPose.leftLegBend,
+      ragdollRightLegBend: f.activeRagdollPose.rightLegBend,
       grabProgress: f.grabTarget ? THREE.MathUtils.clamp(1 - f.grabHoldTimer / GRAB_HOLD_DURATION, 0, 1) : 0,
+      grabTargetPart: f.grabTargetPart,
+      grabContactSide: f.grabContactSide,
       carryingRubble: f.carryingRubble,
       landingRecovery: f.landingRecoveryTimer,
+      impactReactWeight: f.impactReactDuration > 0
+        ? THREE.MathUtils.clamp(f.impactReactStrength * (f.impactReactTimer / f.impactReactDuration), 0, 1.25)
+        : 0,
+      impactZone: f.impactZone,
+      impactSide: f.impactSide,
     });
+
+    if (f.rubbleThrowPending) {
+      this.syncPendingRubbleThrowProp(f);
+      const throwProgress = f.attackAnimDuration > 1e-4
+        ? THREE.MathUtils.clamp(1 - f.attackAnimTimer / f.attackAnimDuration, 0, 1)
+        : 1;
+      if (throwProgress >= 0.72 || f.attackAnimTimer <= 0.001) {
+        this.releasePendingRubbleThrow(f);
+      }
+    }
   }
 
   private handleRingOut(f: FighterEntity): void {
@@ -5809,13 +6341,17 @@ export class KaijuArenaEngine {
     if (grabOwner) {
       grabOwner.grabTarget = null;
       grabOwner.grabHoldTimer = 0;
+      this.clearGrabContact(grabOwner);
       grabOwner.rig.grabArrow.visible = false;
     }
+    const activeRagdollPose = this.joltPrototype.releaseActiveRagdoll(f.id);
+    if (activeRagdollPose) this.syncJoltPoseToFighter(f, activeRagdollPose);
     const droppedObjectPose = this.joltPrototype.releaseHeldObject(f.id);
     if (droppedObjectPose) this.spawnBouncingDebris(droppedObjectPose.position, 0x6b7280, 4);
     if (f.grabTarget) {
       f.grabTarget.combatState = CombatState.NORMAL;
       f.grabTarget = null;
+      this.clearGrabContact(f);
       f.rig.grabArrow.visible = false;
     }
 
@@ -5839,6 +6375,11 @@ export class KaijuArenaEngine {
     if (f.carryingRubble) {
       f.carryingRubble = false;
       f.rubbleMesh.visible = false;
+    }
+    if (f.rubbleThrowPending) {
+      f.rubbleThrowPending = false;
+      f.rubbleMesh.visible = false;
+      f.rubbleThrowInheritedVelocity.set(0, 0, 0);
     }
 
     f.pos.set(0, 6.5, 2.0);
@@ -7291,6 +7832,11 @@ export class KaijuArenaEngine {
       recoveryAvailable: f.recoveryAvailable,
       isGrabbing: f.grabTarget !== null,
       grabHoldRemaining: Math.max(0, f.grabHoldTimer),
+      isGrappled: f.combatState === CombatState.GRABBED,
+      grappleEscapePercent: THREE.MathUtils.clamp((f.grappleEscapeProgress / getGrappleEscapeThreshold(f.species.speciesId)) * 100, 0, 100),
+      grappleGripPercent: THREE.MathUtils.clamp(f.grabGripStrength, 0, 100),
+      activeBalance: Math.round(f.activeRagdoll.balance),
+      activeRagdollMode: f.activeRagdoll.mode,
       activeStatus: f.activeStatus,
       statusRemaining: Math.max(0, f.statusTimer),
       grabCooldown: f.grabCooldown,
@@ -7584,6 +8130,9 @@ export class KaijuArenaEngine {
         for (const f of this.getLivingFighters()) {
           this.updateFighterPhysics(f, dt);
         }
+        // Sync all anatomical grips only after both fighters have evaluated
+        // their current animation and bodyGroup recoil/squash transforms.
+        for (const f of this.getLivingFighters()) this.syncClassicCharacterGrip(f);
         this.stepJoltInteractions(dt);
         this.updateProjectiles(dt);
       }

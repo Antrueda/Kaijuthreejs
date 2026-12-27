@@ -59,3 +59,18 @@ La validación estática no sustituye la comprobación visual en navegador: debe
 ## Hotfix 11H.2 — Anclaje al hueso real Hand.R
 
 Pyroclast ahora usa la posición y orientación mundiales del hueso `Hand.R` del GLB de producción. El pivote procedural `rightArm` corresponde a `Shoulder.R`, no a la mano; usarlo como palma provocaba el desplazamiento observado. La recogida, el transporte clásico y el ancla Jolt comparten el marco `Hand.R` y un offset corto. Validación visual y compilación pendientes.
+
+
+## Hotfix 11H.4 — Anclaje centrado multirig
+
+Se reemplaza el anclaje lateral de muñeca por un socket animado en `Chest` para Pyroclast y un socket elevado centrado en `bodyGroup` para los Kaijus procedurales. El lanzamiento toma como origen la posición mundial real de la malla transportada. Ver `HOTFIX_11H4_ANCLAJE_CENTRADO_MULTIRIG.md`. La validación visual en navegador sigue pendiente.
+
+
+### Hotfix 11H.5 — Microcentrado de Pyroclast
+
+La evidencia visual de 11H.4 indicó un desplazamiento lateral residual. Se reduce el offset X del socket `Chest` de `0.38` a `0.18`, sin modificar Y/Z ni el agarre elevado de los Kaijus antiguos. El ajuste se aplica de forma idéntica en la recogida y el seguimiento. La aceptación final requiere repetir la prueba visual en navegador.
+
+
+## Cierre 11H.5 — aceptación visual
+
+El usuario confirmó visualmente que el microcentrado de Pyroclast resolvió el desplazamiento de la roca. La etapa 11H se considera aceptada. La verificación estática específica de 11H queda en 9/9; el cierre de etapa con contexto y limitaciones de compilación está documentado en `ETAPA_11H_CIERRE_Y_VERIFICACION.md`.

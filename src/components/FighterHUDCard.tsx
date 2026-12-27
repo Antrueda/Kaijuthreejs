@@ -36,6 +36,10 @@ function getStateLabel(state: CombatState): string | null {
       return 'Lanzado';
     case CombatState.GRABBED:
       return 'Agarrado';
+    case CombatState.KNOCKED_DOWN:
+      return 'Derribado';
+    case CombatState.GETTING_UP:
+      return 'Levantándose';
     case CombatState.HANGING_ON_LEDGE:
       return 'En el Borde';
     default:
@@ -76,6 +80,8 @@ export function FighterHUDCard({
   const furyReady = furyPct >= 100;
   const isDanger = fighter.damagePercent >= 120 || fighter.stocks === 1;
   const isStaggered = fighter.combatState === CombatState.STAGGERED;
+  const grappleEscapePct = Math.max(0, Math.min(100, fighter.grappleEscapePercent));
+  const grappleGripPct = Math.max(0, Math.min(100, fighter.grappleGripPercent));
   const stockSlots = Math.max(1, maxStocks ?? Math.max(3, fighter.stocks));
 
   const portraitFilter = fighter.hitFlashActive
@@ -291,6 +297,33 @@ export function FighterHUDCard({
           </div>
         )}
 
+        {!compact && fighter.isGrappled && (
+          <div className="flex items-center gap-2 mt-1">
+            <span className="text-[9px] font-bold text-emerald-300 whitespace-nowrap">ESCAPE</span>
+            <div className="flex-1 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+              <div className="h-full bg-emerald-400 transition-[width] duration-75" style={{ width: `${grappleEscapePct}%` }} />
+            </div>
+            <span className="text-[9px] text-emerald-200 font-mono-tabular">{Math.round(grappleEscapePct)}%</span>
+          </div>
+        )}
+        {!compact && fighter.isGrabbing && (
+          <div className="flex items-center gap-2 mt-1">
+            <span className="text-[9px] font-bold text-amber-300 whitespace-nowrap">SUJECIÓN</span>
+            <div className="flex-1 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+              <div className="h-full bg-amber-400 transition-[width] duration-75" style={{ width: `${grappleGripPct}%` }} />
+            </div>
+            <span className="text-[9px] text-amber-200 font-mono-tabular">{Math.round(grappleGripPct)}%</span>
+          </div>
+        )}
+        {!compact && (fighter.activeRagdollMode === 'off_balance' || fighter.activeRagdollMode === 'falling') && (
+          <div className="flex items-center gap-2 mt-1">
+            <span className="text-[9px] font-bold text-orange-300 whitespace-nowrap">EQUILIBRIO</span>
+            <div className="flex-1 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+              <div className="h-full bg-orange-400 transition-[width] duration-75" style={{ width: `${fighter.activeBalance}%` }} />
+            </div>
+            <span className="text-[9px] text-orange-200 font-mono-tabular">{fighter.activeBalance}%</span>
+          </div>
+        )}
         {!compact && (
           <div
             className={`flex items-center gap-2 mt-1 text-[10px] font-mono-tabular text-slate-400 flex-wrap ${

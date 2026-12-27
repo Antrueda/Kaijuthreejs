@@ -48,7 +48,22 @@
     "verify:11g-hotfix-static": "npm run verify:stage-10-static && npm run verify:animation-coherence-11f && npm run verify:hotfix-11g-fast",
     "verify:object-grabbing-11h": "node scripts/verify-object-grabbing-11h.mjs",
     "verify:hotfix-11h1": "node scripts/verify-object-grabbing-11h.mjs && node scripts/verify-jolt-prototype-11g.mjs && node scripts/verify-pyroclast-animation-polish-11g.mjs",
-    "verify:11h-static": "npm run verify:11g-hotfix-static && npm run verify:object-grabbing-11h"
+    "verify:11h-static": "npm run verify:11g-hotfix-static && npm run verify:object-grabbing-11h",
+    "verify:hotfix-11h4": "node scripts/verify-object-grabbing-11h.mjs",
+    "verify:character-grabbing-11i": "node scripts/verify-character-grabbing-11i.mjs",
+    "verify:character-grip-11i2": "node scripts/verify-character-grip-11i2.mjs",
+    "verify:stage-11i1": "npm run verify:11h-static && npm run verify:character-grabbing-11i",
+    "verify:stage-11i2": "npm run verify:character-grabbing-11i && npm run verify:character-grip-11i2 && npm run verify:object-grabbing-11h",
+    "verify:character-grip-11i3": "node scripts/verify-character-grip-11i3.mjs",
+    "verify:stage-11i3": "npm run verify:character-grabbing-11i && npm run verify:character-grip-11i2 && npm run verify:character-grip-11i3 && npm run verify:object-grabbing-11h && npm run verify:hotfix-11g-fast",
+    "verify:pyroclast-skinning-11i4": "node scripts/verify-pyroclast-skinning-11i4.mjs",
+    "verify:pyroclast-organic-11i4": "node scripts/verify-pyroclast-organic-11i4.mjs",
+    "verify:stage-11i4": "npm run verify:character-grabbing-11i && npm run verify:character-grip-11i2 && npm run verify:character-grip-11i3 && npm run verify:object-grabbing-11h && npm run verify:pyroclast-skinning-11i4 && npm run verify:pyroclast-organic-11i4 && npm run verify:physics-11g && npm run verify:animation-polish-11g",
+    "verify:grapple-system-11i5": "node scripts/verify-grapple-system-11i5.mjs",
+    "verify:active-ragdoll-11j": "node scripts/verify-active-ragdoll-11j.mjs",
+    "verify:stage-11ij": "npm run verify:stage-11i4 && npm run verify:grapple-system-11i5 && npm run verify:active-ragdoll-11j && npm run verify:active-ragdoll-runtime-11j",
+    "verify:stage-11ij-static": "npm run verify:character-grabbing-11i && npm run verify:character-grip-11i2 && npm run verify:character-grip-11i3 && npm run verify:object-grabbing-11h && npm run verify:pyroclast-skinning-11i4 && npm run verify:pyroclast-organic-11i4 && npm run verify:physics-11g && npm run verify:animation-polish-11g && npm run verify:grapple-system-11i5 && npm run verify:active-ragdoll-11j && npm run verify:active-ragdoll-runtime-11j",
+    "verify:active-ragdoll-runtime-11j": "node scripts/verify-active-ragdoll-runtime-11j.mjs"
   },
   "dependencies": {
     "jolt-physics": "1.1.2",

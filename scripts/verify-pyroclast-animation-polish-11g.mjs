@@ -21,13 +21,13 @@ check('tectonic eruption has separate body choreography', performance.includes('
 check('grabber and victim have distinct procedural poses', performance.includes('if (frame.isGrabbing)') && performance.includes('if (frame.isGrabbed)'));
 check('carried rubble has a distinct stabilizing pose', performance.includes('if (frame.carryingRubble)'));
 check('locomotion connects pelvis, spine, hips and arms', performance.includes("addLayerRotation('Pelvis'") && performance.includes("addLayerRotation('Spine_Lower'") && performance.includes("addLayerRotation('Hip.L'") && performance.includes("addLayerRotation('UpperArm.L'"));
-check('tail chain contributes delayed follow-through', performance.includes("addLayerRotation('Tail_Base'") && performance.includes("addLayerRotation('Tail_Tip'"));
-check('jump has ascending and descending poses', performance.includes('ascending') && performance.includes('descending') && performance.includes("addLayerRotation('Knee.L'"));
+check('tail chain contributes delayed follow-through', performance.includes("addLayerRotation('Tail_Base'") && performance.includes("addLayerRotation('Tail_Tip'") && performance.includes('near-quadrupedal charge'));
+check('jump has ascending and descending poses', performance.includes('ascending') && performance.includes('descending') && performance.includes('const apex =') && performance.includes("addLayerRotation('Knee.L'"));
 check('attack chain uses anticipation, drive and follow-through', performance.includes('const load =') && performance.includes('const drive =') && performance.includes('const follow ='));
-check('procedural accents use visible contextual weights', runtime.includes('return 0.68;') && runtime.includes('frame.sprinting ? 0.66 : 0.58') && runtime.includes('return 0.40;'));
+check('procedural accents use visible contextual weights', runtime.includes('if (frame.specialActive) return 0.86') && runtime.includes('frame.sprinting ? 0.9 : 0.78') && runtime.includes('return 0.46;'));
 check('overlay strength is damped across state transitions', runtime.includes('THREE.MathUtils.damp(') && runtime.includes('this.overlayStrength'));
-check('grab, carry and special poses receive distinct stronger overlay weights', /if \(frame\.isGrabbing\) return 0\.68/.test(runtime) && /if \(frame\.carryingRubble\) return 0\.64/.test(runtime) && /if \(frame\.specialActive\) return 0\.68/.test(runtime));
-check('runtime keeps the coherent 11F GLB as authored base', runtime.includes('pyroclast_stage11f_coherent_runtime.glb'));
+check('grab, grabbed-victim, carry, impact and special poses receive distinct stronger overlay weights', /if \(frame\.isGrabbing\) return 0\.94/.test(runtime) && /if \(frame\.isGrabbed\) return 0\.92/.test(runtime) && /if \(frame\.impactReactWeight > 0\.03\) return 0\.9/.test(runtime) && /if \(frame\.carryingRubble\) return 0\.78/.test(runtime) && /if \(frame\.specialActive\) return 0\.86/.test(runtime));
+check('runtime uses the 11I.4 flexible derivative while preserving the authored 11F source', runtime.includes('pyroclast_stage11f_11i4_flexible.glb') && fs.existsSync(path.join(root, 'public/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb')));
 
 const failed = checks.filter(([, pass]) => !pass);
 console.log(`Pyroclast animation polish: ${checks.length - failed.length}/${checks.length} comprobaciones superadas.`);

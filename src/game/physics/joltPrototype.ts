@@ -28,6 +28,11 @@ interface HeldPhysicsObject {
   lastAnchorPosition: THREE.Vector3;
 }
 
+interface ActiveRagdollBody {
+  actorId: string;
+  body: PhysicsBody;
+}
+
 const STATIC_LAYER = 0;
 const MOVING_LAYER = 1;
 const ANCHOR_LAYER = 2;
@@ -52,6 +57,7 @@ export class JoltPrototypeBridge {
   private groundBody: PhysicsBody | null = null;
   private activeGrab: ActiveCharacterGrab | null = null;
   private heldObjects = new Map<string, HeldPhysicsObject>();
+  private activeRagdolls = new Map<string, ActiveRagdollBody>();
   private accumulator = 0;
   private enabledForPair = false;
   private initialization: Promise<void> | null = null;
@@ -68,7 +74,7 @@ export class JoltPrototypeBridge {
 
   /** Physics work is intentionally skipped unless a real tether is active. */
   public get hasActiveInteractions(): boolean {
-    return Boolean(this.activeGrab || this.heldObjects.size > 0);
+    return Boolean(this.activeGrab || this.heldObjects.size > 0 || this.activeRagdolls.size > 0);
   }
 
   private disableAfterRuntimeError(context: string, error: unknown): void {
@@ -88,6 +94,10 @@ export class JoltPrototypeBridge {
       try { this.destroyConstraint(held.constraint); } catch (cleanupError) { console.warn(cleanupError); }
       try { this.destroyBody(held.anchorBody); } catch (cleanupError) { console.warn(cleanupError); }
       try { this.destroyBody(held.objectBody); } catch (cleanupError) { console.warn(cleanupError); }
+    }
+    for (const [id, ragdoll] of [...this.activeRagdolls.entries()]) {
+      this.activeRagdolls.delete(id);
+      try { this.destroyBody(ragdoll.body); } catch (cleanupError) { console.warn(cleanupError); }
     }
     this.enabledForPair = false;
     this.accumulator = 0;
@@ -298,6 +308,7 @@ export class JoltPrototypeBridge {
     if (!enabled) {
       this.releaseCharacterGrab();
       for (const id of [...this.heldObjects.keys()]) this.releaseHeldObject(id);
+      for (const id of [...this.activeRagdolls.keys()]) this.releaseActiveRagdoll(id);
     }
   }
 
@@ -311,6 +322,7 @@ export class JoltPrototypeBridge {
     anchorPosition: THREE.Vector3,
     victimCenter: THREE.Vector3,
     victimYaw: number,
+    handOrientation?: THREE.Quaternion,
   ): boolean {
     if (!this.supportsActor(attackerId) || !this.supportsActor(victimId) || this.activeGrab) return false;
     if (attackerId === victimId) return false;
@@ -340,6 +352,7 @@ export class JoltPrototypeBridge {
       const victimShape = new Jolt.CapsuleShape(CHARACTER_HALF_HEIGHT, CHARACTER_RADIUS, null);
       anchorBody = this.createBody(
         anchorShape, anchorPosition, victimYaw, Jolt.EMotionType_Kinematic, ANCHOR_LAYER, 0.8, 0.0,
+        0.08, 0.72, handOrientation,
       );
       victimBody = this.createBody(
         victimShape, victimCenter, victimYaw, Jolt.EMotionType_Dynamic, MOVING_LAYER, 0.88, 0.015, 0.12, 0.88,
@@ -363,6 +376,7 @@ export class JoltPrototypeBridge {
     position: THREE.Vector3,
     yaw: number,
     deltaTime: number,
+    handOrientation?: THREE.Quaternion,
   ): boolean {
     const grab = this.activeGrab;
     if (!grab || grab.attackerId !== attackerId || !this.Jolt || !this.bodyInterface) return false;
@@ -474,6 +488,112 @@ export class JoltPrototypeBridge {
       try { this.destroyConstraint(grab.constraint); } catch (error) { console.warn(error); }
       try { this.destroyBody(grab.anchorBody); } catch (error) { console.warn(error); }
       try { this.destroyBody(grab.victimBody); } catch (error) { console.warn(error); }
+    }
+    return pose;
+  }
+
+  /** Create a dynamic whole-body proxy for the hybrid Active Ragdoll prototype.
+   * The game controller remains authoritative outside short reaction windows.
+   */
+  public beginActiveRagdoll(
+    actorId: string,
+    centerPosition: THREE.Vector3,
+    yaw: number,
+    impulse: THREE.Vector3,
+    bodyWeight = 120,
+  ): boolean {
+    if (!this.supportsActor(actorId) || this.activeRagdolls.has(actorId)) return false;
+    if (this.activeGrab && (this.activeGrab.attackerId === actorId || this.activeGrab.victimId === actorId)) return false;
+    let body: PhysicsBody | null = null;
+    try {
+      const Jolt = this.Jolt!;
+      const shape = new Jolt.CapsuleShape(CHARACTER_HALF_HEIGHT, CHARACTER_RADIUS, null);
+      body = this.createBody(
+        shape, centerPosition, yaw, Jolt.EMotionType_Dynamic, MOVING_LAYER, 0.82, 0.015, 0.22, 0.9,
+      );
+      const motion = body.GetMotionProperties?.();
+      if (motion) {
+        // Bindings differ slightly across Jolt builds; tune only methods exposed by this build.
+        if (typeof motion.SetInverseMass === 'function') {
+          motion.SetInverseMass(1 / THREE.MathUtils.clamp(bodyWeight, 80, 260));
+        }
+        if (typeof motion.SetLinearDamping === 'function') motion.SetLinearDamping(0.18);
+        if (typeof motion.SetAngularDamping === 'function') motion.SetAngularDamping(0.84);
+      }
+      body.SetAllowSleeping?.(false);
+      const velocityImpulse = new Jolt.Vec3(
+        THREE.MathUtils.clamp(impulse.x * bodyWeight, -2600, 2600),
+        THREE.MathUtils.clamp(impulse.y * bodyWeight, -2200, 2200),
+        THREE.MathUtils.clamp(impulse.z * bodyWeight, -2600, 2600),
+      );
+      try { body.AddImpulse(velocityImpulse); } finally { Jolt.destroy(velocityImpulse); }
+      this.activeRagdolls.set(actorId, { actorId, body });
+      return true;
+    } catch (error) {
+      console.warn('[Kaiju Brawler] No se pudo iniciar Active Ragdoll Jolt; se mantiene la respuesta híbrida.', error);
+      if (body) { try { this.destroyBody(body); } catch (cleanupError) { console.warn(cleanupError); } }
+      return false;
+    }
+  }
+
+  public hasActiveRagdoll(actorId: string): boolean {
+    return this.activeRagdolls.has(actorId);
+  }
+
+  /** Upright torque behaves like an active controller fighting gravity and impact. */
+  public stabilizeActiveRagdoll(actorId: string, targetYaw: number, strength = 1): boolean {
+    const ragdoll = this.activeRagdolls.get(actorId);
+    if (!ragdoll || !this.Jolt) return false;
+    let rotation: any = null;
+    let angular: any = null;
+    let torque: any = null;
+    try {
+      const Jolt = this.Jolt;
+      rotation = ragdoll.body.GetRotation();
+      angular = ragdoll.body.GetAngularVelocity();
+      const euler = new THREE.Euler().setFromQuaternion(
+        new THREE.Quaternion(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()),
+        'YXZ',
+      );
+      const torqueX = THREE.MathUtils.clamp(-euler.x * 46 - angular.GetX() * 9, -220, 220) * strength;
+      const torqueZ = THREE.MathUtils.clamp(-euler.z * 52 - angular.GetZ() * 10, -240, 240) * strength;
+      const yawError = THREE.MathUtils.euclideanModulo(targetYaw - euler.y + Math.PI, Math.PI * 2) - Math.PI;
+      const torqueY = THREE.MathUtils.clamp(yawError * 18 - angular.GetY() * 4, -90, 90) * strength;
+      torque = new Jolt.Vec3(torqueX, torqueY, torqueZ);
+      ragdoll.body.AddTorque(torque);
+      ragdoll.body.Activate?.();
+      return true;
+    } catch (error) {
+      this.disableAfterRuntimeError('estabilizar Active Ragdoll', error);
+      return false;
+    } finally {
+      if (rotation) this.Jolt?.destroy(rotation);
+      if (angular) this.Jolt?.destroy(angular);
+      if (torque) this.Jolt?.destroy(torque);
+    }
+  }
+
+  public readActiveRagdollPose(actorId: string): JoltBodyPose | null {
+    const ragdoll = this.activeRagdolls.get(actorId);
+    if (!ragdoll) return null;
+    try { return this.readBodyPose(ragdoll.body); }
+    catch (error) {
+      this.disableAfterRuntimeError('leer Active Ragdoll', error);
+      return null;
+    }
+  }
+
+  public releaseActiveRagdoll(actorId: string): JoltBodyPose | null {
+    const ragdoll = this.activeRagdolls.get(actorId);
+    if (!ragdoll) return null;
+    this.activeRagdolls.delete(actorId);
+    let pose: JoltBodyPose | null = null;
+    try { pose = this.readBodyPose(ragdoll.body); }
+    catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      console.warn('[Kaiju Brawler] No se pudo leer la pose al liberar Active Ragdoll.', error);
+    } finally {
+      try { this.destroyBody(ragdoll.body); } catch (error) { console.warn(error); }
     }
     return pose;
   }
@@ -639,6 +759,7 @@ export class JoltPrototypeBridge {
     this.disposed = true;
     this.releaseCharacterGrab();
     for (const id of [...this.heldObjects.keys()]) this.releaseHeldObject(id);
+    for (const id of [...this.activeRagdolls.keys()]) this.releaseActiveRagdoll(id);
     if (this.groundBody) {
       this.destroyBody(this.groundBody);
       this.groundBody = null;

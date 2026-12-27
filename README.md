@@ -1,3 +1,20 @@
+# Hotfix 11I + 11J — Forcejeo y Active Ragdoll híbrido
+
+- 11I incorpora forcejeo, resistencia ponderada por especie/peso, escapes, brace del atacante, interrupciones por impacto, lanzamiento direccional y derribo con contacto anatómico conservado.
+- 11J incorpora balance activo, pérdida de equilibrio, caída, estado derribado y recuperación manual/automática. Jolt puede usar un proxy dinámico de cápsula durante ventanas cortas en el par de laboratorio Pyroclast/Mecha-Kong; el resto mantiene el fallback determinista.
+- Verificación: `npm run verify:stage-11ij` (requiere `npm ci`).
+- Documentación: `ETAPA_11I_CIERRE_MECANICO.md`, `ETAPA_11I5_FORCEJEO_RESISTENCIA.md`, `ETAPA_11I6_DERRIBOS_Y_LANZAMIENTOS.md`, `ETAPA_11J1_ACTIVE_RAGDOLL_HIBRIDO.md` y `ETAPA_11J_ACTIVE_RAGDOLL.md`.
+- El Active Ragdoll 11J es híbrido en esta fase: proxy dinámico Jolt de cápsula para el par de laboratorio y controlador determinista/procedural para el resto; todavía no es un esqueleto completamente articulado por constraints.
+
+# Hotfix 11I.3 — Proximidad de agarre y movimiento de Pyroclast
+
+- Se ajusta la distancia de adquisición y el cálculo del contacto local con escala de root.
+- El tether clásico mantiene sincronizados el punto anatómico y el root visible.
+- La unión dinámica Jolt de personajes queda aplazada a 11J Active Ragdoll; agarre Jolt de objetos sigue disponible.
+- Se refuerzan marcha, carrera baja, salto, aterrizaje, golpes y reacciones con una capa aditiva sobre el GLB 11F.
+- Verificación disponible: `npm run verify:stage-11i3`.
+- Video guía del movimiento de Pyroclast incluido en `docs/references/pyroclast_motion_reference_user_2026-12-27.mp4`.
+
 # Kaiju Brawler
 
 Juego de lucha 3D desarrollado con React, TypeScript, Three.js y Vite.
@@ -242,6 +259,29 @@ El overlay secundario de Pyroclast ahora usa pesos contextuales más visibles y 
 ## Etapa 11H — Agarre de objetos
 
 - `src/game/combat/objectGrabbing.ts` define perfiles de palma y cuatro contactos de dedos para las seis especies, con alcance y dimensiones de agarre.
-- La recogida de escombros valida el alcance antes de consumir el fragmento; el transporte clásico y el anclaje Jolt comparten la palma animada.
-- `npm run verify:object-grabbing-11h` ejecuta siete comprobaciones específicas; `npm run verify:11h-static` combina regresión 11G y 11H.
-- Consulta `ETAPA_11H_AGARRE_DE_OBJETOS.md` para alcance, criterios y limitaciones.
+- La recogida valida el alcance antes de consumir el fragmento. Desde el hotfix 11H.5, Pyroclast transporta la roca desde un socket animado en `Chest` con offset lateral afinado a `X=0.18`; los Kaijus procedurales mantienen el estilo elevado en el eje central de `bodyGroup`.
+- El lanzamiento se origina en la posición mundial exacta de la malla visible, evitando saltos al soltar. La simulación Jolt del escombro permanece separada del anclaje visual clásico; el laboratorio Jolt sigue opcional.
+- `npm run verify:object-grabbing-11h` ejecuta nueve comprobaciones específicas; `npm run verify:hotfix-11h4` repite esta suite.
+- Consulta `ETAPA_11H_AGARRE_DE_OBJETOS.md` y `HOTFIX_11H4_ANCLAJE_CENTRADO_MULTIRIG.md` para alcance, criterios y limitaciones. La suite estática 11H/11G/11F/Etapa 10 pasó; lint/build y validación visual siguen pendientes porque `npm ci` agotó el tiempo disponible en este entorno.
+
+
+## Hotfix 11H.5 — Microcentrado visual
+
+Tras la prueba visual de 11H.4, el escombro se observó todavía ligeramente a la derecha del eje del torso de Pyroclast. Se mantiene el socket `Chest` y se reduce únicamente el offset local X de `0.38` a `0.18`, tanto en la recogida inicial como en el seguimiento. Altura, profundidad, orientación, lógica de lanzamiento y anclaje centrado de Kaijus antiguos permanecen sin cambios. Ver `HOTFIX_11H5_MICROCENTRADO_PYROCLAST.md`.
+
+## Estado actual del proyecto — 11H / 11I
+
+- **11H — Agarre de objetos:** aceptada visualmente por el usuario en 11H.5. Ver `ETAPA_11H_CIERRE_Y_VERIFICACION.md`.
+- **11I.1 — Detección y selección de adversario:** implementada como primera subetapa; perfiles por especie, cono frontal, alcance, exclusión de estados no agarrables y registro del contacto anatómico. Ver `ETAPA_11I_DETECCION_Y_SELECCION.md`.
+- **11I.2 — Contacto anatómico y articulación visual:** implementada en la base de código; el punto corporal local queda unido a la palma animada y Pyroclast recibe articulación aditiva de agarre/forcejeo e impactos. Ver `ETAPA_11I2_CONTACTO_ANATOMICO_ARTICULACION.md` y `HOTFIX_11I2_CONTACTO_Y_ARTICULACION.md`.
+- La validación visual de 11I.2 y la compilación TypeScript/Vite siguen pendientes. Las suites estáticas y geométricas específicas pasan, pero no sustituyen una prueba de gameplay en navegador.
+
+## Etapa 11I.4 — Agarre orgánico y movimiento de Pyroclast
+
+- El punto de agarre usa la superficie de la palma de `Hand.R` y se conserva en coordenadas locales de `bodyGroup` del objetivo. El tether clásico se recalcula después de actualizar las poses visibles de ambos luchadores.
+- El runtime utiliza `pyroclast_stage11f_11i4_flexible.glb`, derivado del GLB original 11F. Se suavizaron pesos de 18 volúmenes musculares/articulados (pelvis, espalda, hombros, brazos, piernas y cola); placas, espinas y garras conservan pesos rígidos.
+- La marcha/carrera y el salto/aterrizaje continúan usando la cadena cinemática aditiva de 11I.3, ahora apoyada por skinning más suave.
+- El lanzamiento de escombro tiene anticipación, elevación, impulso y follow-through. La roca sigue el punto medio de las manos animadas y se libera al 72% del movimiento desde su posición mundial visible.
+- Las referencias aportadas para marcha, salto y lanzamiento están guardadas en `docs/references/`.
+- Ejecuta `npm run verify:stage-11i4` para validar detección, contacto, proximidad, agarre de objetos, skinning, animación, Jolt opcional y regresiones relacionadas.
+- Ver `ETAPA_11I4_AGARRE_ORGANICO_Y_MOVIMIENTO_PYROCLAST.md` y `HOTFIX_11I4_AGARRE_ORGANICO_Y_MOVIMIENTO.md`. Las suites específicas pasan, pero el lint/build y la prueba visual en navegador siguen pendientes: `npm ci` no pudo terminar en el entorno de trabajo. El refinamiento de pesos no es un Active Ragdoll ni un sistema de músculos dinámicos; eso se reserva a 11J.

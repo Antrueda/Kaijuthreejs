@@ -35,13 +35,26 @@ export interface PyroclastRuntimeFrame {
   moveLabel: string;
   isGrabbing: boolean;
   isGrabbed: boolean;
+  ragdollMode: 'balanced' | 'off_balance' | 'falling' | 'downed' | 'recovering';
+  ragdollPitch: number;
+  ragdollRoll: number;
+  ragdollHeadPitch: number;
+  ragdollLeftArmBrace: number;
+  ragdollRightArmBrace: number;
+  ragdollLeftLegBend: number;
+  ragdollRightLegBend: number;
   grabProgress: number;
+  grabTargetPart: string | null;
+  grabContactSide: -1 | 1;
   carryingRubble: boolean;
   landingRecovery: number;
+  impactReactWeight: number;
+  impactZone: 'head' | 'torso' | 'lower';
+  impactSide: -1 | 1;
 }
 
 let sharedGltfPromise: Promise<GLTF> | null = null;
-const ASSET_URL = '/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb';
+const ASSET_URL = '/assets/kaiju/pyroclast/pyroclast_stage11f_11i4_flexible.glb';
 const clampProgress = (value: number): number => THREE.MathUtils.clamp(value, 0, 1);
 
 function loadSharedGltf(): Promise<GLTF> {
@@ -98,6 +111,8 @@ export class PyroclastRuntimeController {
   private readonly syncPosition = new THREE.Vector3();
   private readonly syncQuaternion = new THREE.Quaternion();
   private readonly parentQuaternion = new THREE.Quaternion();
+  private readonly leftHandWorld = new THREE.Vector3();
+  private readonly rightHandWorld = new THREE.Vector3();
   private lastJumpSequence = 0;
   private hasReceivedFirstFrame = false;
   private overlayStrength = 0;
@@ -229,6 +244,19 @@ export class PyroclastRuntimeController {
       };
       const dodgeName = dodgeNames[frame.dodgeDirection];
       if (this.currentKey !== dodgeName) this.play(dodgeName, false, 1.0, true);
+      return;
+    }
+
+    // Active Ragdoll states interrupt locomotion clips and expose the full body
+    // to the additive balance/recovery overlay below.
+    if (frame.combatState === 'KNOCKED_DOWN') {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Hit_Launched') this.play('Pyroclast_Hit_Launched', true, 0.78);
+      return;
+    }
+    if (frame.combatState === 'GETTING_UP') {
+      this.jumpTakeoffActive = false;
+      if (this.currentKey !== 'Pyroclast_Jump_Land') this.playOneShotForDuration('Pyroclast_Jump_Land', 0.68);
       return;
     }
 
@@ -412,16 +440,17 @@ export class PyroclastRuntimeController {
     // pose source, while this layer adds weight transfer and follow-through.
     // Values are intentionally stronger than the first prototype pass, whose
     // 0.15-0.24 weights made connected body motion almost imperceptible.
-    if (frame.isGrabbed) return 0.62;
-    if (frame.isGrabbing) return 0.68;
-    if (frame.carryingRubble) return 0.64;
-    if (frame.specialActive) return 0.68;
-    if (frame.attackActive) return 0.60;
-    if (!frame.grounded) return 0.62;
+    if (frame.isGrabbed) return 0.92;
+    if (frame.isGrabbing) return 0.94;
+    if (frame.impactReactWeight > 0.03) return 0.9;
+    if (frame.carryingRubble) return 0.78;
+    if (frame.specialActive) return 0.86;
+    if (frame.attackActive) return 0.84;
+    if (!frame.grounded) return 0.86;
     if (frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09)) {
-      return frame.sprinting ? 0.66 : 0.58;
+      return frame.sprinting ? 0.9 : 0.78;
     }
-    return 0.40;
+    return 0.46;
   }
 
   public update(frame: PyroclastRuntimeFrame): void {
@@ -461,6 +490,28 @@ export class PyroclastRuntimeController {
       clipProgress,
       this.overlayStrength,
     );
+    const activeWeight = frame.ragdollMode === 'balanced' ? 0.22
+      : frame.ragdollMode === 'off_balance' || frame.ragdollMode === 'falling' ? 0.82
+        : frame.ragdollMode === 'downed' ? 1 : 0.68;
+    const addBoneRotation = (name: string, x: number, y: number, z: number): void => {
+      const bone = this.bones.get(name);
+      if (!bone) return;
+      bone.rotation.x += x * activeWeight;
+      bone.rotation.y += y * activeWeight;
+      bone.rotation.z += z * activeWeight;
+    };
+    addBoneRotation('Spine_Lower', frame.ragdollPitch * 0.46, 0, frame.ragdollRoll * 0.34);
+    addBoneRotation('Spine_Upper', frame.ragdollPitch * 0.32, 0, frame.ragdollRoll * 0.42);
+    addBoneRotation('Head', frame.ragdollHeadPitch, 0, -frame.ragdollRoll * 0.18);
+    addBoneRotation('Shoulder.L', frame.ragdollLeftArmBrace * 0.34, 0, frame.ragdollRoll * 0.12);
+    addBoneRotation('UpperArm.L', frame.ragdollLeftArmBrace * 0.42, 0, frame.ragdollRoll * 0.16);
+    addBoneRotation('Shoulder.R', frame.ragdollRightArmBrace * 0.34, 0, -frame.ragdollRoll * 0.12);
+    addBoneRotation('UpperArm.R', frame.ragdollRightArmBrace * 0.42, 0, -frame.ragdollRoll * 0.16);
+    addBoneRotation('Hip.L', frame.ragdollLeftLegBend * 0.3, 0, frame.ragdollRoll * 0.08);
+    addBoneRotation('Knee.L', frame.ragdollLeftLegBend * 0.58, 0, 0);
+    addBoneRotation('Hip.R', frame.ragdollRightLegBend * 0.3, 0, -frame.ragdollRoll * 0.08);
+    addBoneRotation('Knee.R', frame.ragdollRightLegBend * 0.58, 0, 0);
+    addBoneRotation('Tail_Base', -frame.ragdollPitch * 0.22, 0, -frame.ragdollRoll * 0.2);
     // Keep impact squash readable but restrained on the skinned production model.
     // The legacy procedural rig retains the full physics-facing squash values.
     const squashWeight = 0.72;
@@ -473,6 +524,22 @@ export class PyroclastRuntimeController {
     this.previousGrounded = frame.grounded;
   }
 
+  /** Return the actual animated Hand.R bone for reach tests and hand-contact queries. */
+  public getRightHandBone(): THREE.Object3D | null {
+    return this.bones.get('Hand.R') ?? null;
+  }
+
+  /**
+   * Return the animated chest frame used by the rubble carry attachment.
+   * Hand.R is intentionally not used as the prop origin: its wrist is almost
+   * one model unit to the character's right, which made a large boulder appear
+   * outside the silhouette. The chest frame lets the palm meet the near-right
+   * surface of a centered, forward-held boulder.
+   */
+  public getRubbleCarryAnchorBone(): THREE.Object3D | null {
+    return this.bones.get('Chest') ?? this.bones.get('Spine_Upper') ?? null;
+  }
+
   /** Read the animated production Hand.R bone in world space for physical attachments. */
   public getRightHandWorldPose(positionOut: THREE.Vector3, quaternionOut: THREE.Quaternion): boolean {
     const hand = this.bones.get('Hand.R');
@@ -480,6 +547,20 @@ export class PyroclastRuntimeController {
     hand.updateWorldMatrix(true, false);
     hand.getWorldPosition(positionOut);
     hand.getWorldQuaternion(quaternionOut);
+    return true;
+  }
+
+  /** World-space midpoint between both animated palms for two-handed prop lifts. */
+  public getTwoHandWorldPosition(positionOut: THREE.Vector3): boolean {
+    const left = this.bones.get('Hand.L');
+    const right = this.bones.get('Hand.R');
+    if (!left || !right) return false;
+    left.updateWorldMatrix(true, false);
+    right.updateWorldMatrix(true, false);
+    left.getWorldPosition(this.leftHandWorld);
+    right.getWorldPosition(this.rightHandWorld);
+    positionOut.copy(this.leftHandWorld).add(this.rightHandWorld).multiplyScalar(0.5);
+    positionOut.y += 0.08;
     return true;
   }
 

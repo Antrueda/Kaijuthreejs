@@ -7,6 +7,8 @@ export enum CombatState {
   HITSTUN = 'HITSTUN',
   LAUNCHED = 'LAUNCHED',
   GRABBED = 'GRABBED',
+  KNOCKED_DOWN = 'KNOCKED_DOWN',
+  GETTING_UP = 'GETTING_UP',
   HANGING_ON_LEDGE = 'HANGING_ON_LEDGE',
   STAGGERED = 'STAGGERED',
 }
@@ -320,6 +322,11 @@ export interface FighterSnapshot {
   recoveryAvailable: boolean;
   isGrabbing: boolean;
   grabHoldRemaining: number;
+  isGrappled: boolean;
+  grappleEscapePercent: number;
+  grappleGripPercent: number;
+  activeBalance: number;
+  activeRagdollMode: 'balanced' | 'off_balance' | 'falling' | 'downed' | 'recovering';
   activeStatus: StatusEffectType | null;
   statusRemaining: number;
   grabCooldown: number;
