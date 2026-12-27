@@ -199,9 +199,9 @@ export function TouchControlsOverlay({
           <button
             type="button"
             onPointerDown={(e) => fireAction(e, 'dodge')}
-            className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-[#0d141f]/82 border border-white/20 text-[11px] font-semibold text-slate-100 active:bg-slate-600 whitespace-nowrap touch-none cursor-pointer"
+            className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-[#0d141f]/82 border border-sky-400/45 text-[11px] font-bold text-sky-200 active:bg-sky-400 active:text-slate-950 whitespace-nowrap touch-none cursor-pointer"
           >
-            Esquiva
+            Dash
           </button>
           <button
             type="button"

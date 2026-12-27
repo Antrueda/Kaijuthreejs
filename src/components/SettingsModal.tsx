@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Eye, Keyboard, RotateCcw, Settings, Volume2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, Eye, Keyboard, RotateCcw, Settings, Volume2, X } from 'lucide-react';
+import { buildGameDataExport, downloadGameDataJson } from '../game/exportGameData';
 import {
   DEFAULT_ACCESSIBILITY_SETTINGS,
   DEFAULT_AUDIO_SETTINGS,
@@ -50,10 +51,12 @@ export function SettingsModal({
   onChangeAccessibility,
   onClose,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<'audio' | 'keys' | 'accessibility'>('audio');
+  const [tab, setTab] = useState<'audio' | 'keys' | 'accessibility' | 'data'>('audio');
   const [listening, setListening] = useState<{ player: 'p1' | 'p2'; action: BindingAction } | null>(
     null
   );
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const exportSummary = useMemo(() => buildGameDataExport().summary, []);
 
   useEffect(() => {
     if (!listening) return;
@@ -153,6 +156,21 @@ export function SettingsModal({
             <Eye className="w-4 h-4" />
             Accesibilidad
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setListening(null);
+              setTab('data');
+            }}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer min-h-[40px] ${
+              tab === 'data'
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-slate-900 text-slate-300 hover:text-white border border-white/10'
+            }`}
+          >
+            <Download className="w-4 h-4" />
+            Datos JSON
+          </button>
         </div>
 
         {/* Body */}
@@ -235,6 +253,63 @@ export function SettingsModal({
                       {Math.round(s * 100)}%
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+          ) : tab === 'data' ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-slate-900/75 border border-white/10 space-y-3">
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    Exportar datos de KaijuBrawler (JSON)
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    Descarga un paquete estructurado con especies, arenas, movimientos, manifiestos GLB/PBR, fórmulas de combate y tu progreso local para migrar a Unity, Godot o Unreal.
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className="p-2.5 rounded-md bg-slate-950/70 border border-white/10">
+                    <div className="font-mono-tabular text-base font-bold text-amber-300">
+                      {exportSummary.kaijuCount}
+                    </div>
+                    <div className="text-[11px] text-slate-400">Kaiju</div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-slate-950/70 border border-white/10">
+                    <div className="font-mono-tabular text-base font-bold text-sky-300">
+                      {exportSummary.glbProductionCount}/{exportSummary.kaijuCount}
+                    </div>
+                    <div className="text-[11px] text-slate-400">GLB + PBR</div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-slate-950/70 border border-white/10">
+                    <div className="font-mono-tabular text-base font-bold text-emerald-300">
+                      {exportSummary.totalAnimationClips}
+                    </div>
+                    <div className="text-[11px] text-slate-400">Clips</div>
+                  </div>
+                  <div className="p-2.5 rounded-md bg-slate-950/70 border border-white/10">
+                    <div className="font-mono-tabular text-base font-bold text-violet-300">
+                      {exportSummary.arenasCount}
+                    </div>
+                    <div className="text-[11px] text-slate-400">Arenas</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = downloadGameDataJson();
+                      setExportStatus(
+                        `Descargado ${res.filename} (${Math.max(1, Math.round(res.bytes / 1024))} KB)`
+                      );
+                    }}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    Descargar JSON de migración
+                  </button>
+                  {exportStatus && (
+                    <span className="text-xs font-medium text-emerald-300">{exportStatus}</span>
+                  )}
                 </div>
               </div>
             </div>

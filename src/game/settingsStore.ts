@@ -18,10 +18,10 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
     grab: 'KeyF',
     dodge: 'KeyL',
     jump: 'Space',
-    guard: 'ShiftLeft',
+    guard: 'KeyC',
     ultimate: 'KeyQ',
     taunt: 'KeyT',
-    run: 'KeyC',
+    run: 'ShiftLeft',
   },
   p2: {
     attack: 'Numpad1',
@@ -77,10 +77,18 @@ export function loadSettings(): SavedSettings {
         ui: clamp01(parsed.audio?.ui, DEFAULT_AUDIO_SETTINGS.ui),
         music: clamp01(parsed.audio?.music, DEFAULT_AUDIO_SETTINGS.music),
       },
-      keys: {
-        p1: { ...DEFAULT_KEY_BINDINGS.p1, ...(parsed.keys?.p1 ?? {}) },
-        p2: { ...DEFAULT_KEY_BINDINGS.p2, ...(parsed.keys?.p2 ?? {}) },
-      },
+      keys: (() => {
+        const p1 = { ...DEFAULT_KEY_BINDINGS.p1, ...(parsed.keys?.p1 ?? {}) };
+        // Non-destructive migration: only swap if the player still had the exact legacy defaults.
+        if (parsed.keys?.p1?.guard === 'ShiftLeft' && parsed.keys?.p1?.run === 'KeyC') {
+          p1.guard = 'KeyC';
+          p1.run = 'ShiftLeft';
+        }
+        return {
+          p1,
+          p2: { ...DEFAULT_KEY_BINDINGS.p2, ...(parsed.keys?.p2 ?? {}) },
+        };
+      })(),
       rules: {
         stocks: parsed.rules?.stocks === 1 || parsed.rules?.stocks === 5 ? parsed.rules.stocks : 3,
         timeLimitSeconds:

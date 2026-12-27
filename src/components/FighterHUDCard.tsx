@@ -1,3 +1,4 @@
+import { Zap } from 'lucide-react';
 import { CombatState, FighterSnapshot, StatusEffectType } from '../game/types';
 
 interface FighterHUDCardProps {
@@ -75,6 +76,9 @@ export function FighterHUDCard({
   const stateLabel = getStateLabel(fighter.combatState);
   const statusMeta = fighter.activeStatus ? getStatusMeta(fighter.activeStatus) : null;
   const shieldPct = Math.max(0, Math.min(100, (fighter.shieldHealth / fighter.maxShieldHealth) * 100));
+  const dashEnergyMax = Math.max(1, fighter.maxDashEnergy || 100);
+  const dashEnergyPct = Math.max(0, Math.min(100, ((fighter.dashEnergy ?? 100) / dashEnergyMax) * 100));
+  const dashReady = (fighter.dashEnergy ?? 100) >= 35;
   const furyPct = Math.max(0, Math.min(100, fighter.furyMeter));
   const staggerPct = Math.max(0, Math.min(100, fighter.staggerMeter));
   const furyReady = furyPct >= 100;
@@ -198,7 +202,12 @@ export function FighterHUDCard({
             {Math.round(fighter.damagePercent)}%
           </span>
           {fighter.comboCount >= 2 ? (
-            <span className="text-[11px] font-bold text-amber-300 font-mono-tabular whitespace-nowrap">
+            <span
+              className={`text-[11px] font-bold font-mono-tabular whitespace-nowrap ${
+                fighter.airComboCount >= 2 ? 'text-sky-300' : 'text-amber-300'
+              }`}
+            >
+              {fighter.airComboCount >= 2 ? 'AÉREO ' : ''}
               {fighter.comboCount}× {compact ? '' : `(${fighter.comboDamage}%)`}
             </span>
           ) : stateLabel ? (
@@ -267,6 +276,34 @@ export function FighterHUDCard({
               }`}
             >
               {furyReady ? 'FURIA LISTA' : `Furia ${furyPct}%`}
+            </span>
+          )}
+        </div>
+
+        {/* Dash / Dodge Energy Bar */}
+        <div
+          className={`flex items-center gap-2 mt-1 ${
+            align === 'right' ? 'flex-row-reverse' : 'flex-row'
+          }`}
+          aria-label={`Energía de dash ${Math.round(dashEnergyPct)} por ciento`}
+        >
+          <div className="flex-1 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+            <div
+              className="h-full transition-[width] duration-75"
+              style={{
+                width: `${dashEnergyPct}%`,
+                backgroundColor: dashReady ? '#38bdf8' : '#64748b',
+              }}
+            />
+          </div>
+          {!compact && (
+            <span
+              className={`flex items-center gap-1 text-[10px] font-mono-tabular font-semibold whitespace-nowrap shrink-0 ${
+                dashReady ? 'text-sky-300' : 'text-slate-500'
+              }`}
+            >
+              <Zap className="w-2.5 h-2.5" aria-hidden="true" />
+              {dashReady ? `Dash ${Math.round(dashEnergyPct)}%` : 'Recarg.'}
             </span>
           )}
         </div>

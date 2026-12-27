@@ -476,6 +476,11 @@ export function App() {
           onRandomArena={handleRandomArena}
           onRandomPlayer={handleRandomPlayer}
           onPreviewPlayer={handlePreviewPlayer}
+          onPreviewSpinChange={(enabled) => engineRef.current?.setPreviewSpin(enabled)}
+          onPreviewNudge={(delta) => engineRef.current?.nudgePreviewYaw(delta)}
+          onPreviewDragVelocity={(vel) => engineRef.current?.setPreviewAngularVelocity(vel)}
+          onPreviewZoomChange={(zoom) => engineRef.current?.setPreviewZoom(zoom)}
+          onPreviewReset={() => engineRef.current?.resetPreviewView()}
           onStart={() => engineRef.current?.startMatch(gameMode)}
         />
       )}
@@ -885,7 +890,11 @@ export function App() {
                         : `Q/R · Definitiva (${snap.player.furyMeter}%)`}
                     </button>
                     <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span><strong className="text-white">Shift</strong> Parada / Escudo</span>
+                    <span><strong className="text-white">Shift</strong> Correr</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span><strong className="text-white">Ctrl/L</strong> Dash</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span><strong className="text-white">C</strong> Escudo</span>
                   </div>
                 )}
               </div>
@@ -898,7 +907,12 @@ export function App() {
       {snap?.phase === 'paused' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-xs bg-[#0e1622] border border-white/15 rounded-xl p-6 text-center">
-            <h2 className="font-display text-2xl font-bold text-white mb-4">Pausa</h2>
+            <h2 className="font-display text-2xl font-bold text-white mb-2">Pausa</h2>
+            {snap.autoPausedIdle && (
+              <p className="text-xs text-sky-300 mb-3 leading-relaxed">
+                Partida pausada automáticamente tras 60 segundos sin actividad para evitar reinicios o derrotas accidentales.
+              </p>
+            )}
             <div className="flex flex-col gap-2.5">
               <button
                 onClick={() => engineRef.current?.togglePause()}

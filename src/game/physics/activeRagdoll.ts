@@ -108,7 +108,6 @@ export function stepActiveRagdoll(
   input: ActiveRagdollStepInput,
 ): ActiveRagdollPose {
   const dt = Math.max(0, Math.min(0.05, input.dt));
-  const wasDowned = state.mode === 'downed' || state.mode === 'recovering';
   let enteredDowned = false;
   let exitedDowned = false;
   const stability = SPECIES_STABILITY[input.speciesId] ?? 1;

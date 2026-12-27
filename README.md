@@ -1,7 +1,23 @@
+# Etapa 13 — Plantel completo 6/6 GLB/PBR, animaciones únicas por especie, Jolt 1v1 total y exportador JSON
+
+- **Plantel completo con GLB + PBR (40 huesos, 31 clips únicos por especie = 186 clips)**: `pyroclast` (11F), `mecha_kong` (13A), `frost_yeti` (13B), `bramble_titan` (13C), `cyber_drake` (13D) y `abyss_kraken` (13E).
+- **Animaciones propias por especie**: `scripts/build-kaiju-stage13.mjs` hornea coreografías únicas (golpe de pecho de Mecha-Kong, aullido y balanceo ártico de Yeti Glacial, paso enraizado de Bramble Titan, aleteo de plasma de Cyber-Drake y ondulación abisal de Kraken Abisal), más perfiles aditivos dedicados en `src/game/animation/productionGlbRuntime.ts`.
+- **Física Jolt 11J en 1v1 para los 6 Kaiju**: el laboratorio híbrido (`VITE_ENABLE_JOLT_LAB=true` + `?joltPhysics=lab`) ahora admite cualquier duelo 1v1 del plantel, manteniendo fallback determinista automático.
+- **Exportación JSON para migración**: nueva pestaña **Ajustes → Datos JSON** (`src/game/exportGameData.ts`) para descargar un paquete estructurado con especies, arenas, movimientos, manifiestos GLB/PBR, constantes de combate y progreso local.
+- **Documentación técnica unificada**: [`GUIA_MIGRACION_MOTOR_KAIJUBRAWLER.md`](./GUIA_MIGRACION_MOTOR_KAIJUBRAWLER.md).
+
+# Etapa 12 — Pipeline GLB/PBR para Mecha-Kong y Yeti Glacial + Jolt ampliado + Guía de migración
+
+- **Mecha-Kong (12A)** (`public/assets/kaiju/mecha_kong/mecha_kong_runtime.glb`): modelo glTF 2.0 con esqueleto de 40 huesos, texturas PBR empaquetadas (armadura gunmetal cepillada, chasis hidráulico, normal/roughness/metallic/emissive) y 31 clips de animación integrados en tiempo de ejecución (`src/game/animation/productionGlbRuntime.ts`).
+- **Yeti Glacial (12B)** (`public/assets/kaiju/frost_yeti/frost_yeti_runtime.glb`): modelo glTF 2.0 con pelaje nevado PBR en capas, cristal glacial emisivo, esqueleto de 40 huesos y 31 clips de animación.
+- **Generador reproducible**: `node scripts/build-kaiju-stage12.mjs`.
+- **Física Jolt 11J ampliada**: el laboratorio híbrido (`VITE_ENABLE_JOLT_LAB=true` + `?joltPhysics=lab`) ahora soporta cualquier par entre `pyroclast`, `mecha_kong` y `frost_yeti`.
+- **Documentación técnica unificada**: consulta [`GUIA_MIGRACION_MOTOR_KAIJUBRAWLER.md`](./GUIA_MIGRACION_MOTOR_KAIJUBRAWLER.md) para arquitectura, esquemas de datos, fórmulas de combate, pipeline GLB/PBR y mapeo a Unity, Godot 4 y Unreal Engine 5.
+
 # Hotfix 11I + 11J — Forcejeo y Active Ragdoll híbrido
 
 - 11I incorpora forcejeo, resistencia ponderada por especie/peso, escapes, brace del atacante, interrupciones por impacto, lanzamiento direccional y derribo con contacto anatómico conservado.
-- 11J incorpora balance activo, pérdida de equilibrio, caída, estado derribado y recuperación manual/automática. Jolt puede usar un proxy dinámico de cápsula durante ventanas cortas en el par de laboratorio Pyroclast/Mecha-Kong; el resto mantiene el fallback determinista.
+- 11J incorpora balance activo, pérdida de equilibrio, caída, estado derribado y recuperación manual/automática. Jolt puede usar un proxy dinámico de cápsula durante ventanas cortas en los pares de laboratorio (`pyroclast`, `mecha_kong`, `frost_yeti`); el resto mantiene el fallback determinista.
 - Verificación: `npm run verify:stage-11ij` (requiere `npm ci`).
 - Documentación: `ETAPA_11I_CIERRE_MECANICO.md`, `ETAPA_11I5_FORCEJEO_RESISTENCIA.md`, `ETAPA_11I6_DERRIBOS_Y_LANZAMIENTOS.md`, `ETAPA_11J1_ACTIVE_RAGDOLL_HIBRIDO.md` y `ETAPA_11J_ACTIVE_RAGDOLL.md`.
 - El Active Ragdoll 11J es híbrido en esta fase: proxy dinámico Jolt de cápsula para el par de laboratorio y controlador determinista/procedural para el resto; todavía no es un esqueleto completamente articulado por constraints.

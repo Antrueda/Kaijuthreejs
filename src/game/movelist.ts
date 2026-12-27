@@ -51,7 +51,7 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     input: 'W + J (en suelo)',
     p2Input: '↑ + Num 1 / I',
     category: 'Direccional',
-    description: 'Eleva al rival en vertical para iniciar combos aéreos.',
+    description: 'Eleva al rival en vertical. Si conecta, pulsa Espacio para cancelar el salto e iniciar un combo aéreo.',
   },
   {
     name: 'Barrido Bajo',
@@ -103,18 +103,25 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     description: 'Impulso vertical energético hacia el centro de la arena. Se recarga al tocar suelo o escombros.',
   },
   {
+    name: 'Correr / Sprint',
+    input: 'Mantener Shift Izq + WASD',
+    p2Input: 'Mantener Num 8 + Flechas',
+    category: 'Recuperación',
+    description: 'Acelera el desplazamiento en cualquier dirección con inclinación, polvo y mayor alcance.',
+  },
+  {
     name: 'Parada y Escudo',
-    input: 'Shift Izq',
+    input: 'C',
     p2Input: 'Shift Der / M',
     category: 'Defensa',
     description: 'Los primeros 0.18 s desvían ataques y proyectiles; mantener despliega el escudo.',
   },
   {
-    name: 'Esquiva / Esquiva Aérea',
-    input: 'Ctrl Izq / L',
+    name: 'Dash / Esquiva direccional',
+    input: 'Ctrl Izq / L (+ WASD)',
     p2Input: 'Num 5 / Ctrl Der',
     category: 'Defensa',
-    description: 'Desplazamiento rápido con invulnerabilidad momentánea.',
+    description: 'Impulso direccional con estela e invulnerabilidad. Cancela la recuperación de golpes y encadena dash-ataques con J.',
   },
   {
     name: 'Definitiva de Furia (100%)',

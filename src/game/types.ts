@@ -312,10 +312,13 @@ export interface FighterSnapshot {
   damagePercent: number;
   shieldHealth: number;
   maxShieldHealth: number;
+  dashEnergy: number;
+  maxDashEnergy: number;
   combatState: CombatState;
   stocks: number;
   kos: number;
   comboCount: number;
+  airComboCount: number;
   currentMoveLabel: string;
   lastHitLabel: string;
   jumpsRemaining: number;
@@ -419,5 +422,6 @@ export interface GameSnapshot {
   p1InputLabel: string;
   p2InputLabel: string;
   muted: boolean;
+  autoPausedIdle?: boolean;
   webglError: string | null;
 }

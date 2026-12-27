@@ -28,12 +28,12 @@ export interface CharacterGrabCandidateEvaluation {
 }
 
 const PROFILES: Record<string, CharacterGrabProfile> = {
-  pyroclast: { reach: 2.95, minFacingDot: 0.25, maxVerticalDelta: 2.35 },
-  mecha_kong: { reach: 3.05, minFacingDot: 0.22, maxVerticalDelta: 2.5 },
-  bramble_titan: { reach: 2.9, minFacingDot: 0.2, maxVerticalDelta: 2.4 },
-  cyber_drake: { reach: 2.75, minFacingDot: 0.3, maxVerticalDelta: 2.55 },
-  frost_yeti: { reach: 3.15, minFacingDot: 0.18, maxVerticalDelta: 2.55 },
-  abyss_kraken: { reach: 2.9, minFacingDot: 0.15, maxVerticalDelta: 2.45 },
+  pyroclast: { reach: 3.55, minFacingDot: 0.16, maxVerticalDelta: 2.8 },
+  mecha_kong: { reach: 3.65, minFacingDot: 0.14, maxVerticalDelta: 2.95 },
+  bramble_titan: { reach: 3.5, minFacingDot: 0.14, maxVerticalDelta: 2.85 },
+  cyber_drake: { reach: 3.35, minFacingDot: 0.2, maxVerticalDelta: 3.0 },
+  frost_yeti: { reach: 3.75, minFacingDot: 0.12, maxVerticalDelta: 2.95 },
+  abyss_kraken: { reach: 3.55, minFacingDot: 0.12, maxVerticalDelta: 2.9 },
 };
 
 const UNGRABBABLE_STATES = new Set([

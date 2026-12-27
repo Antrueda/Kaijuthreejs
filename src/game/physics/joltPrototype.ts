@@ -44,10 +44,10 @@ const CHARACTER_RADIUS = 0.68;
 const CHARACTER_HALF_HEIGHT = CHARACTER_ROOT_TO_CENTER - CHARACTER_RADIUS;
 
 /**
- * Small, deliberately isolated Jolt prototype used only by the Pyroclast /
- * Mecha-Kong test pair. The main combat controller remains authoritative for
- * stocks, damage, ring-outs and normal locomotion. Jolt takes over only while
- * a character or rubble object is physically tethered.
+ * Small, deliberately isolated Jolt prototype available for all 6 Kaiju in
+ * 1v1 lab mode. The main combat controller remains authoritative for stocks,
+ * damage, ring-outs and normal locomotion. Jolt takes over only while a
+ * character, rubble object, or Active Ragdoll proxy is physically tethered.
  */
 export class JoltPrototypeBridge {
   private Jolt: JoltModule | null = null;

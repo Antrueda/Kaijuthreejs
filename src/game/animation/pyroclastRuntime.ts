@@ -98,6 +98,7 @@ export class PyroclastRuntimeController {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private readonly clips = new Map<string, THREE.AnimationClip>();
   private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
@@ -172,14 +173,39 @@ export class PyroclastRuntimeController {
   private cloneMaterial(material: THREE.Material, skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string }): THREE.Material {
     const cloned = material.clone();
     this.ownedMaterials.push(cloned);
+    const standard = cloned as THREE.MeshStandardMaterial;
     if (skin) {
-      const standard = cloned as THREE.MeshStandardMaterial;
       if (standard.color && skin.bodyTint) standard.color.multiply(new THREE.Color(skin.bodyTint));
       if (standard.emissive && skin.emissiveHex && standard.emissiveIntensity > 0.25) {
         standard.emissive.set(skin.emissiveHex);
       }
     }
+    if (standard.emissive) {
+      this.baseMaterialStates.push({
+        mat: standard,
+        emissiveHex: standard.emissive.getHex(),
+        emissiveIntensity: standard.emissiveIntensity ?? 1,
+      });
+    }
     return cloned;
+  }
+
+  /** Apply real-time visual hit-flash and respawn invulnerability blink on skinned GLB meshes. */
+  public setSurfaceFeedback(hitFlash: boolean, respawnInvuln: boolean, elapsedTime: number): void {
+    const blinkOn = respawnInvuln && Math.sin(elapsedTime * 22) > 0;
+    for (let i = 0; i < this.baseMaterialStates.length; i++) {
+      const state = this.baseMaterialStates[i];
+      if (hitFlash) {
+        state.mat.emissive.setHex(0xffffff);
+        state.mat.emissiveIntensity = Math.max(state.emissiveIntensity, 1.4);
+      } else if (blinkOn) {
+        state.mat.emissive.setHex(0x7dd3fc);
+        state.mat.emissiveIntensity = Math.max(state.emissiveIntensity, 0.95);
+      } else {
+        state.mat.emissive.setHex(state.emissiveHex);
+        state.mat.emissiveIntensity = state.emissiveIntensity;
+      }
+    }
   }
 
   private play(name: string, loop: boolean, timeScale = 1, forceRestart = false): void {
@@ -243,7 +269,7 @@ export class PyroclastRuntimeController {
         forward: 'Pyroclast_Dodge_Forward', backward: 'Pyroclast_Dodge_Backward',
       };
       const dodgeName = dodgeNames[frame.dodgeDirection];
-      if (this.currentKey !== dodgeName) this.play(dodgeName, false, 1.0, true);
+      if (this.currentKey !== dodgeName) this.play(dodgeName, false, 1.38, true);
       return;
     }
 
@@ -512,6 +538,41 @@ export class PyroclastRuntimeController {
     addBoneRotation('Hip.R', frame.ragdollRightLegBend * 0.3, 0, -frame.ragdollRoll * 0.08);
     addBoneRotation('Knee.R', frame.ragdollRightLegBend * 0.58, 0, 0);
     addBoneRotation('Tail_Base', -frame.ragdollPitch * 0.22, 0, -frame.ragdollRoll * 0.2);
+
+    const addExpressive = (name: string, x: number, y: number, z: number): void => {
+      const bone = this.bones.get(name);
+      if (!bone) return;
+      bone.rotation.x += x;
+      bone.rotation.y += y;
+      bone.rotation.z += z;
+    };
+    const moving = frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09);
+    const t = frame.timeSeconds;
+    if (!frame.isGrabbed && frame.combatState !== 'KNOCKED_DOWN') {
+      if (frame.combatState === 'DODGING') {
+        const pitch = frame.dodgeDirection === 'forward' ? 0.44 : frame.dodgeDirection === 'backward' ? -0.34 : 0.16;
+        const roll = frame.dodgeDirection === 'left' ? 0.34 : frame.dodgeDirection === 'right' ? -0.34 : 0;
+        const twist = frame.dodgeDirection === 'left' ? -0.22 : frame.dodgeDirection === 'right' ? 0.22 : 0;
+        addExpressive('Pelvis', pitch * 0.34, twist * 0.42, roll * 0.34);
+        addExpressive('Spine_Lower', pitch * 0.42, twist * 0.35, roll * 0.42);
+        addExpressive('Spine_Upper', pitch * 0.36, twist * 0.3, roll * 0.36);
+        addExpressive('Head', -pitch * 0.5, -twist * 0.28, -roll * 0.22);
+        addExpressive('Shoulder.L', -0.24, 0, roll * 0.3);
+        addExpressive('Shoulder.R', -0.24, 0, -roll * 0.3);
+      } else if (moving && frame.sprinting) {
+        addExpressive('Spine_Upper', 0.18 + Math.sin(frame.gaitPhase * 2) * 0.06, 0, 0);
+        addExpressive('Head', -0.14, 0, 0);
+        addExpressive('Tail_01', -0.08, Math.sin(t * 7.2) * 0.14, 0);
+        addExpressive('Tail_02', 0, Math.sin(t * 7.2 - 0.7) * 0.18, 0);
+      } else if (!moving && !frame.attackActive && !frame.isGrabbing && frame.grounded) {
+        const fidget = Math.max(0, Math.sin(t * 0.58));
+        addExpressive('Spine_Upper', Math.sin(t * 1.9) * 0.035, Math.sin(t * 0.85) * 0.06 * fidget, 0);
+        addExpressive('Neck', 0, Math.sin(t * 1.1) * 0.09 * fidget, 0);
+        addExpressive('Head', -Math.sin(t * 1.9) * 0.025, Math.sin(t * 1.1) * 0.14 * fidget, Math.sin(t * 0.7) * 0.045 * fidget);
+        addExpressive('Shoulder.L', Math.sin(t * 2.2) * 0.05 * fidget, 0, 0);
+        addExpressive('Shoulder.R', -Math.sin(t * 2.2) * 0.05 * fidget, 0, 0);
+      }
+    }
     // Keep impact squash readable but restrained on the skinned production model.
     // The legacy procedural rig retains the full physics-facing squash values.
     const squashWeight = 0.72;

@@ -1,3 +1,4 @@
+import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,6 +8,9 @@ import {
   Gamepad2,
   MapPin,
   Medal,
+  Pause,
+  Play,
+  RotateCcw,
   RotateCw,
   Settings,
   Shuffle,
@@ -14,7 +18,10 @@ import {
   Target,
   Trophy,
   Users,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import heroKeyArt from '../assets/images/kaijubrawler_hero_keyart_1798403527005.jpg';
 import { ARENAS } from '../game/arenas';
 import { CHALLENGES, getChallengeLabel } from '../game/challenges';
 import { getMasteryRank } from '../game/mastery';
@@ -68,6 +75,11 @@ interface RosterSelectOverlayProps {
   onRandomArena: () => void;
   onRandomPlayer: () => void;
   onPreviewPlayer: () => void;
+  onPreviewSpinChange: (enabled: boolean) => void;
+  onPreviewNudge: (deltaRadians: number) => void;
+  onPreviewDragVelocity: (vel: number) => void;
+  onPreviewZoomChange: (zoom: number) => void;
+  onPreviewReset: () => void;
   onStart: () => void;
 }
 
@@ -78,15 +90,15 @@ const MODE_CARDS: {
   accent: string;
   icon: typeof Swords;
 }[] = [
-  { id: 'versus', title: 'Versus CPU', subtitle: 'Elige Kaiju y escenario', accent: '#f59e0b', icon: Swords },
+  { id: 'versus', title: 'Versus CPU', subtitle: 'Combate clásico contra IA', accent: '#f59e0b', icon: Swords },
   { id: 'local_2p', title: '2P Local', subtitle: 'Dos jugadores en pantalla', accent: '#10b981', icon: Users },
   { id: 'ffa_4', title: '4 Kaiju FFA', subtitle: 'Todos contra todos', accent: '#ef4444', icon: Flame },
-  { id: 'team_2v2', title: 'Equipos 2v2', subtitle: 'Azul vs Rojo con CPU', accent: '#0ea5e9', icon: Users },
-  { id: 'practice', title: 'Práctica', subtitle: 'Prueba combos y definitivas', accent: '#38bdf8', icon: Target },
+  { id: 'team_2v2', title: 'Equipos 2v2', subtitle: 'Azul vs Rojo con IA', accent: '#0ea5e9', icon: Users },
+  { id: 'practice', title: 'Práctica', subtitle: 'Combos, dash y definitivas', accent: '#38bdf8', icon: Target },
   { id: 'arcade', title: 'Arcade', subtitle: '4 etapas hasta el jefe', accent: '#fb923c', icon: Flame },
   { id: 'survival', title: 'Oleadas', subtitle: 'Supervivencia infinita', accent: '#f43f5e', icon: Gamepad2 },
   { id: 'tournament', title: 'Torneo', subtitle: 'Eliminación directa', accent: '#a78bfa', icon: Crown },
-  { id: 'challenge', title: 'Retos', subtitle: 'Medallas oro/plata/bronce', accent: '#fbbf24', icon: Medal },
+  { id: 'challenge', title: 'Retos', subtitle: 'Medallas oro, plata y bronce', accent: '#fbbf24', icon: Medal },
 ];
 
 const DIFFICULTIES: { id: CpuDifficulty; label: string }[] = [
@@ -161,9 +173,25 @@ export function RosterSelectOverlay({
   onOpenSettings,
   onRandomArena,
   onRandomPlayer,
-  onPreviewPlayer,
+  onPreviewSpinChange,
+  onPreviewNudge,
+  onPreviewDragVelocity,
+  onPreviewZoomChange,
+  onPreviewReset,
   onStart,
 }: RosterSelectOverlayProps) {
+  const [heroImgError, setHeroImgError] = useState(false);
+  const [spinEnabled, setSpinEnabled] = useState(true);
+  const [zoom, setZoom] = useState(1.0);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragRef = useRef<{ active: boolean; pointerId: number | null; lastX: number; lastTime: number; vel: number }>({
+    active: false,
+    pointerId: null,
+    lastX: 0,
+    lastTime: 0,
+    vel: 0,
+  });
+
   const playerSpecies = ROSTER.find((s) => s.speciesId === playerId) ?? ROSTER[0];
   const enemySpecies = ROSTER.find((s) => s.speciesId === enemyId) ?? ROSTER[1];
   const activeArena = ARENAS.find((a) => a.id === arenaId) ?? ARENAS[0];
@@ -183,7 +211,7 @@ export function RosterSelectOverlay({
               ? 'Iniciar Torneo'
               : gameMode === 'challenge'
                 ? 'Iniciar Reto'
-                : '¡Iniciar Combate!';
+                : 'Iniciar Combate';
 
   const enemyLabel =
     gameMode === 'local_2p'
@@ -192,12 +220,72 @@ export function RosterSelectOverlay({
         ? 'Dummy de Práctica'
         : 'Rival CPU';
 
+  const handleToggleSpin = () => {
+    const next = !spinEnabled;
+    setSpinEnabled(next);
+    onPreviewSpinChange(next);
+  };
+
+  const handleZoomStep = (delta: number) => {
+    const next = Math.max(0.72, Math.min(1.45, Math.round((zoom + delta) * 100) / 100));
+    setZoom(next);
+    onPreviewZoomChange(next);
+  };
+
+  const handleResetView = () => {
+    setSpinEnabled(true);
+    setZoom(1.0);
+    onPreviewReset();
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      lastX: e.clientX,
+      lastTime: performance.now(),
+      vel: 0,
+    };
+    setIsDragging(true);
+    onPreviewDragVelocity(0);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state.active || state.pointerId !== e.pointerId) return;
+    const now = performance.now();
+    const dt = Math.max(0.008, (now - state.lastTime) / 1000);
+    const dx = e.clientX - state.lastX;
+    const deltaYaw = dx * 0.011;
+    state.lastX = e.clientX;
+    state.lastTime = now;
+    state.vel = deltaYaw / dt;
+    onPreviewNudge(deltaYaw);
+  };
+
+  const handleStagePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state.active || state.pointerId !== e.pointerId) return;
+    state.active = false;
+    state.pointerId = null;
+    setIsDragging(false);
+    if (Math.abs(state.vel) > 0.25) {
+      onPreviewDragVelocity(Math.max(-6.5, Math.min(6.5, state.vel * 0.72)));
+    }
+  };
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    handleZoomStep(e.deltaY > 0 ? 0.09 : -0.09);
+  };
+
   const utilityButtons = (
     <>
       <button
         type="button"
         onClick={onOpenProgress}
-        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Trophy className="w-4 h-4 text-amber-400" />
         Progreso
@@ -205,7 +293,7 @@ export function RosterSelectOverlay({
       <button
         type="button"
         onClick={onOpenCommands}
-        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <BookOpen className="w-4 h-4 text-amber-400" />
         Comandos
@@ -214,7 +302,7 @@ export function RosterSelectOverlay({
         type="button"
         onClick={onOpenSettings}
         aria-label="Ajustes"
-        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Settings className="w-4 h-4 text-amber-400" />
         <span className="hidden sm:inline">Ajustes</span>
@@ -223,74 +311,176 @@ export function RosterSelectOverlay({
   );
 
   // =========================================================================
-  // SCREEN 1: MAIN MENU (all game modes, open 3D arena showcase)
+  // SCREEN 1: DEDICATED START SCREEN (Generated Key Art, No Live 3D Map)
   // =========================================================================
   if (lobbyScreen === 'menu') {
     return (
-      <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 pointer-events-none">
-        <header className="flex flex-wrap items-start justify-between gap-3 pointer-events-auto">
-          <div>
-            <h1 className="font-display text-4xl sm:text-6xl font-bold tracking-tight text-white drop-shadow-[0_3px_14px_rgba(0,0,0,0.85)]">
-              KaijuBrawler
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-100/90 mt-1 drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)]">
-              6 Kaiju únicos · 6 escenarios interactivos · Reacciones elementales · Música dinámica
-            </p>
+      <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto bg-[#060a12] text-slate-100">
+        {/* Background Key Art with CSS fallback */}
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle at 22% 38%, rgba(245,158,11,0.28), transparent 46%), radial-gradient(circle at 78% 36%, rgba(56,189,248,0.26), transparent 48%), #060a12',
+          }}
+        >
+          {!heroImgError && (
+            <img
+              src={heroKeyArt}
+              alt="Enfrentamiento de titanes Kaiju en puerto en tormenta"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgError(true)}
+              className="w-full h-full object-cover object-center opacity-90"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#060a12]/72 via-[#060a12]/42 to-[#060a12]/96" />
+          <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#060a12] via-[#060a12]/80 to-transparent" />
+        </div>
+
+        {/* Clean 3-zone top bar */}
+        <header className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 py-4 border-b border-white/10">
+          <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+            KaijuBrawler
+          </span>
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-200">
+            <button
+              type="button"
+              onClick={onOpenProgress}
+              className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Progreso
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCommands}
+              className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Comandos
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Ajustes
+            </button>
+          </nav>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="md:hidden px-3 py-2 rounded-lg bg-[#0b111b]/88 border border-white/15 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+            >
+              Ajustes
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectMode('versus');
+                onChangeLobbyScreen('fighters');
+              }}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Jugar ahora
+            </button>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">{utilityButtons}</div>
         </header>
 
-        <div className="w-full max-w-[1160px] mx-auto pointer-events-auto">
-          <div className="mb-2.5 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-              Selecciona un modo de juego
-            </span>
+        {/* Hero title + balanced 3x3 mode grid */}
+        <main className="relative z-10 w-full max-w-[1160px] mx-auto px-5 sm:px-8 pt-6 pb-8 flex flex-col justify-end flex-1 gap-7">
+          <div className="max-w-2xl">
+            <h1
+              className="font-display text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-white leading-[0.98]"
+              style={{ textWrap: 'balance' }}
+            >
+              Combate de titanes en 3D
+            </h1>
+            <p className="mt-3 text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
+              6 Kaiju únicos · 6 escenarios destructibles · Correr con Shift · Dash direccional y definitivas
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectMode('versus');
+                  onChangeLobbyScreen('fighters');
+                }}
+                className="flex items-center gap-2 px-7 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-base sm:text-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Swords className="w-5 h-5" />
+                Jugar Versus
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectMode('practice');
+                  onChangeLobbyScreen('fighters');
+                }}
+                className="flex items-center gap-2 px-5 py-3 rounded-lg bg-[#0d141f]/88 hover:bg-slate-800 border border-white/20 text-white font-semibold text-sm sm:text-base transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Target className="w-4 h-4 text-sky-400" />
+                Entrenar en Práctica
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-            {MODE_CARDS.map((m) => {
-              const Icon = m.icon;
-              const isSelected = m.id === gameMode;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectMode(m.id);
-                    onChangeLobbyScreen('fighters');
-                  }}
-                  className={`group flex flex-col items-start text-left p-3 rounded-xl bg-[#0b111b]/92 hover:bg-slate-800/95 border transition-colors cursor-pointer min-h-[96px] ${
-                    isSelected ? 'border-amber-400' : 'border-white/15 hover:border-white/35'
-                  }`}
-                >
-                  <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center mb-2"
-                    style={{ backgroundColor: `${m.accent}26`, color: m.accent }}
+
+          <section aria-label="Modos de juego">
+            <div className="mb-3 flex items-center justify-between gap-2 text-xs text-slate-300">
+              <span className="font-semibold text-slate-200">Elige un modo de juego</span>
+              <span className="hidden sm:inline text-slate-400">
+                9 modos disponibles · Ctrl/L Dash · C Escudo
+              </span>
+            </div>
+            {/* Balanced 3x3 grid — zero orphan cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {MODE_CARDS.map((m) => {
+                const Icon = m.icon;
+                const isSelected = m.id === gameMode;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectMode(m.id);
+                      onChangeLobbyScreen('fighters');
+                    }}
+                    className={`group flex items-center gap-3.5 text-left px-4 py-3.5 rounded-xl bg-[#0b111b]/88 hover:bg-slate-800/95 border transition-colors cursor-pointer ${
+                      isSelected ? 'border-amber-400' : 'border-white/15 hover:border-white/35'
+                    }`}
                   >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span className="font-display text-sm sm:text-base font-bold text-white leading-tight whitespace-nowrap">
-                    {m.title}
-                  </span>
-                  <span className="text-[11px] text-slate-400 leading-snug mt-0.5">
-                    {m.subtitle}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                    <div
+                      className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: `${m.accent}24`, color: m.accent }}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-display text-base font-bold text-white leading-tight whitespace-nowrap truncate">
+                        {m.title}
+                      </div>
+                      <div className="text-xs text-slate-400 leading-snug truncate mt-0.5">
+                        {m.subtitle}
+                      </div>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-amber-300 transition-colors shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </main>
       </div>
     );
   }
 
   // =========================================================================
-  // SCREEN 2: FIGHTER SELECT (zoomed 3D P1 preview in center + 6 Kaiju portraits)
+  // SCREEN 2: COMFORTABLE FIGHTER SELECT (Roster Left · 360° Turntable · Right)
   // =========================================================================
   if (lobbyScreen === 'fighters') {
     const goesToArena = modeUsesArenaStep(gameMode);
 
     return (
-      <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 pointer-events-none">
+      <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-5 pointer-events-none">
         <header className="flex flex-wrap items-center justify-between gap-2.5 pointer-events-auto">
           <div className="flex items-center gap-2.5">
             <button
@@ -299,35 +489,22 @@ export function RosterSelectOverlay({
               className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              Modos
+              Inicio
             </button>
-            <div className="px-3 py-1.5 rounded-lg bg-[#0b111b]/92 border border-white/15 flex items-center gap-2">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: currentModeInfo.accent }}
-              />
-              <span className="font-display text-sm sm:text-base font-bold text-white whitespace-nowrap">
-                {currentModeInfo.title} · Elige tu Kaiju
-              </span>
-            </div>
+            <span className="font-display text-base sm:text-lg font-bold text-white whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+              {currentModeInfo.title} · Elige tu Kaiju
+            </span>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {utilityButtons}
             <button
               type="button"
               onClick={onRandomPlayer}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <Shuffle className="w-3.5 h-3.5 text-amber-400" />
               Azar
-            </button>
-            <button
-              type="button"
-              onClick={onPreviewPlayer}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/92 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <RotateCw className="w-3.5 h-3.5 text-sky-400" />
-              Girar 3D
             </button>
             {goesToArena ? (
               <button
@@ -335,7 +512,7 @@ export function RosterSelectOverlay({
                 onClick={() => onChangeLobbyScreen('arena')}
                 className="flex items-center gap-1.5 px-5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-sm sm:text-base rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                Elegir Escenario
+                Elegir escenario
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
@@ -350,45 +527,152 @@ export function RosterSelectOverlay({
           </div>
         </header>
 
-        {/* Center stays completely OPEN so the zoomed rotating 3D Kaiju shines! */}
-        <div className="flex-1 flex items-center justify-between gap-4 my-3 pointer-events-none">
-          {/* Left compact P1 identity card with portrait */}
-          <div className="hidden lg:flex flex-col w-60 bg-[#0b111b]/92 border border-white/15 rounded-xl overflow-hidden pointer-events-auto">
-            <div className="relative aspect-[4/3] w-full bg-slate-950">
-              <img
-                src={playerSpecies.portraitSrc}
-                alt={playerSpecies.monsterName}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-top"
-              />
-              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#0b111b] to-transparent" />
-              <div className="absolute bottom-2 left-3 right-3">
-                <div className="font-display text-xl font-bold text-white leading-tight">
-                  {playerSpecies.monsterName}
-                </div>
-                <div className="text-[11px] text-amber-300 font-semibold">
-                  {playerSpecies.archetype}
-                </div>
+        <div className="flex-1 flex items-stretch justify-between gap-4 my-3 min-h-0">
+          {/* Left column: comfortable 6-Kaiju selector + active species stats */}
+          <aside className="hidden lg:flex flex-col w-72 bg-[#0b111b]/90 border border-white/15 rounded-xl p-3.5 pointer-events-auto justify-between overflow-y-auto">
+            <div>
+              <div className="text-xs font-semibold text-slate-300 mb-2">Plantel (6 Kaiju)</div>
+              <div className="grid grid-cols-2 gap-2">
+                {ROSTER.map((s) => {
+                  const isP1 = s.speciesId === playerId;
+                  const rank = getMasteryRank(progress.mastery[s.speciesId]?.xp ?? 0).current;
+                  return (
+                    <button
+                      key={s.speciesId}
+                      type="button"
+                      onClick={() => onSelectPlayer(s.speciesId)}
+                      className={`group flex flex-col text-left rounded-lg overflow-hidden border transition-colors cursor-pointer bg-slate-900/90 ${
+                        isP1 ? 'border-amber-400' : 'border-white/10 hover:border-white/35'
+                      }`}
+                    >
+                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
+                        <img
+                          src={s.portraitSrc}
+                          alt={s.monsterName}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-top"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/90 to-transparent" />
+                        <span className="absolute bottom-1 left-2 right-2 font-display text-xs font-bold text-white leading-tight truncate">
+                          {s.monsterName}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-1 text-[10px] text-slate-400">
+                        <span className="truncate">{rank.label}</span>
+                        <span className={`font-mono-tabular font-bold ${isP1 ? 'text-amber-300' : 'text-slate-500'}`}>
+                          {isP1 ? 'P1' : s.walkSpeed}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="p-3 space-y-2 text-[11px]">
-              <div className="flex items-center justify-between text-slate-300">
-                <span>Velocidad</span>
-                <span className="font-mono-tabular font-bold text-white">{playerSpecies.walkSpeed}</span>
+
+            <div className="pt-3 mt-3 border-t border-white/10 space-y-2 text-xs">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-display text-lg font-bold text-white truncate">{playerSpecies.monsterName}</span>
+                <span className="text-[11px] text-amber-300 whitespace-nowrap">{playerSpecies.archetype}</span>
               </div>
-              <div className="flex items-center justify-between text-slate-300">
-                <span>Salto</span>
-                <span className="font-mono-tabular font-bold text-white">{playerSpecies.jumpVelocity}</span>
-              </div>
-              <div className="flex items-center justify-between text-slate-300">
-                <span>Peso</span>
-                <span className="font-mono-tabular font-bold text-white">{playerSpecies.baseWeight}</span>
-              </div>
+              {[
+                { label: 'Velocidad', value: playerSpecies.walkSpeed, max: 16 },
+                { label: 'Salto', value: playerSpecies.jumpVelocity, max: 16 },
+                { label: 'Peso', value: playerSpecies.baseWeight, max: 140 },
+              ].map((stat) => (
+                <div key={stat.label} className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>{stat.label}</span>
+                    <span className="font-mono-tabular font-bold text-white">{stat.value}</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full transition-[width] duration-200"
+                      style={{
+                        width: `${Math.min(100, (stat.value / stat.max) * 100)}%`,
+                        backgroundColor: playerSpecies.primaryColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+
+          {/* Center open 3D turntable stage with unlimited drag-to-rotate & zoom */}
+          <div
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerEnd}
+            onPointerCancel={handleStagePointerEnd}
+            onWheel={handleStageWheel}
+            className={`flex-1 relative pointer-events-auto touch-none select-none flex flex-col justify-end items-center ${
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+            aria-label="Vista 3D interactiva del Kaiju. Arrastra para girar."
+          >
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="mb-1 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0b111b]/88 border border-white/15 cursor-default"
+            >
+              <span className="hidden sm:inline text-[11px] text-slate-400 px-1.5">
+                Arrastra para girar 360°
+              </span>
+              <button
+                type="button"
+                onClick={() => onPreviewNudge(-Math.PI / 5)}
+                aria-label="Girar izquierda"
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/10 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSpin}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  spinEnabled
+                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                    : 'bg-slate-900 border-white/15 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {spinEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {spinEnabled ? 'Pausar giro' : 'Reanudar giro'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onPreviewNudge(Math.PI / 5)}
+                aria-label="Girar derecha"
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/10 transition-colors cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleZoomStep(-0.14)}
+                aria-label="Acercar"
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/10 transition-colors cursor-pointer"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleZoomStep(0.14)}
+                aria-label="Alejar"
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-100 border border-white/10 transition-colors cursor-pointer"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleResetView}
+                className="px-2.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 border border-white/10 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Centrar
+              </button>
             </div>
           </div>
 
-          {/* Right compact customization drawer */}
-          <div className="hidden md:flex flex-col w-72 bg-[#0b111b]/92 border border-white/15 rounded-xl p-3.5 space-y-2.5 pointer-events-auto ml-auto">
+          {/* Right column: customization panel */}
+          <aside className="hidden md:flex flex-col w-72 bg-[#0b111b]/90 border border-white/15 rounded-xl p-3.5 space-y-2.5 pointer-events-auto overflow-y-auto">
             <div>
               <label htmlFor="skin-select-d" className="block text-[11px] text-slate-400 mb-1">
                 Aspecto P1
@@ -400,13 +684,13 @@ export function RosterSelectOverlay({
                   const chosen = e.target.value;
                   if (isSkinUnlocked(progress, chosen)) onSelectPlayerSkin(chosen);
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
+                className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
               >
                 {playerSkins.map((skin) => {
                   const unlocked = isSkinUnlocked(progress, skin.skinId);
                   return (
                     <option key={skin.skinId} value={skin.skinId} disabled={!unlocked}>
-                      {unlocked ? skin.name : `🔒 ${skin.name} — ${skin.unlockRequirementLabel}`}
+                      {unlocked ? skin.name : `${skin.name} — ${skin.unlockRequirementLabel}`}
                     </option>
                   );
                 })}
@@ -422,11 +706,11 @@ export function RosterSelectOverlay({
                   id="cpu-select-d"
                   value={enemySpecies.speciesId}
                   onChange={(e) => onSelectEnemy(e.target.value as KaijuSpecies['speciesId'])}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
                 >
                   {ROSTER.map((s) => (
                     <option key={s.speciesId} value={s.speciesId}>
-                      {s.monsterName} ({s.archetype})
+                      {s.monsterName} · {s.archetype}
                     </option>
                   ))}
                 </select>
@@ -444,14 +728,14 @@ export function RosterSelectOverlay({
                   const found = MUTATIONS.find((m) => m.mutationId === e.target.value);
                   if (found && isMutationUnlocked(progress, found.mutationId)) onSelectMutation(found);
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
+                className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
               >
                 {MUTATIONS.map((m) => {
                   const unlocked = isMutationUnlocked(progress, m.mutationId);
                   const info = getMutationProgressInfo(progress, m.mutationId);
                   return (
                     <option key={m.mutationId} value={m.mutationId} disabled={!unlocked}>
-                      {unlocked ? m.title : `🔒 ${m.title} — ${info.label}`}
+                      {unlocked ? m.title : `${m.title} — ${info.label}`}
                     </option>
                   );
                 })}
@@ -469,7 +753,7 @@ export function RosterSelectOverlay({
                         key={d.id}
                         type="button"
                         onClick={() => onSelectDifficulty(d.id)}
-                        className={`px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-2 py-1.5 rounded-md border text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           active
                             ? d.id === 'nightmare'
                               ? 'bg-rose-500 border-rose-300 text-slate-950'
@@ -495,9 +779,9 @@ export function RosterSelectOverlay({
                 onChange={(e) =>
                   onSelectP1Source(parseSource(e.target.value, detectedGamepads, { kind: 'keyboard_p1' }))
                 }
-                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
+                className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
               >
-                <option value="keyboard_p1">Teclado P1 (WASD + J/K/U/F)</option>
+                <option value="keyboard_p1">Teclado P1 (WASD · Shift · C · Ctrl/L)</option>
                 <option value="touch_p1">Controles Táctiles</option>
                 {detectedGamepads.map((pad) => (
                   <option key={pad.index} value={`gamepad:${pad.index}`}>
@@ -518,7 +802,7 @@ export function RosterSelectOverlay({
                   onChange={(e) =>
                     onSelectP2Source(parseSource(e.target.value, detectedGamepads, { kind: 'keyboard_p2' }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100"
                 >
                   <option value="keyboard_p2">Teclado P2 (Flechas + Num/I/O/H)</option>
                   {detectedGamepads.map((pad) => (
@@ -531,7 +815,7 @@ export function RosterSelectOverlay({
             )}
 
             {gameMode === 'challenge' && (
-              <div className="space-y-1.5 pt-1 border-t border-white/10">
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
                 <div className="text-[11px] font-semibold text-amber-300">Selecciona Reto</div>
                 <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
                   {CHALLENGES.map((ch) => {
@@ -562,23 +846,27 @@ export function RosterSelectOverlay({
                 </div>
               </div>
             )}
-          </div>
+
+            <div className="pt-2 mt-auto border-t border-white/10 text-[11px] text-slate-400 leading-relaxed">
+              Controles P1: <strong className="text-slate-200">Shift</strong> correr ·{' '}
+              <strong className="text-slate-200">Ctrl/L</strong> dash ·{' '}
+              <strong className="text-slate-200">C</strong> escudo
+            </div>
+          </aside>
         </div>
 
-        {/* Bottom 6-Kaiju portrait strip */}
-        <div className="w-full max-w-[1160px] mx-auto bg-[#0b111b]/92 border border-white/15 rounded-xl p-3 pointer-events-auto">
+        {/* Compact portrait strip for tablet/mobile where the left sidebar is hidden */}
+        <div className="lg:hidden w-full bg-[#0b111b]/92 border border-white/15 rounded-xl p-2.5 pointer-events-auto">
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
             {ROSTER.map((s) => {
               const isP1 = s.speciesId === playerId;
-              const isP2 = s.speciesId === enemyId && goesToArena;
-              const rank = getMasteryRank(progress.mastery[s.speciesId]?.xp ?? 0).current;
               return (
                 <button
                   key={s.speciesId}
                   type="button"
                   onClick={() => onSelectPlayer(s.speciesId)}
                   className={`flex flex-col text-left rounded-lg overflow-hidden border transition-colors cursor-pointer bg-slate-900/90 ${
-                    isP1 ? 'border-amber-400' : 'border-white/10 hover:border-white/35'
+                    isP1 ? 'border-amber-400' : 'border-white/10'
                   }`}
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
@@ -588,21 +876,9 @@ export function RosterSelectOverlay({
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-top"
                     />
-                    <span
-                      className="absolute top-1 right-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-black/75"
-                      style={{ color: rank.color, border: `1px solid ${rank.color}88` }}
-                    >
-                      {rank.label}
-                    </span>
-                    <div className="absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-black/90 to-transparent" />
-                    <span className="absolute bottom-1 left-1.5 right-1.5 font-display text-xs sm:text-sm font-bold text-white leading-tight truncate">
+                    <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/90 to-transparent" />
+                    <span className="absolute bottom-1 left-1.5 right-1.5 font-display text-[11px] font-bold text-white leading-tight truncate">
                       {s.monsterName}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between px-1.5 py-1 text-[10px] text-slate-400">
-                    <span className="truncate">{s.archetype.split(' ')[0]}</span>
-                    <span className={`font-mono-tabular font-bold shrink-0 ${isP1 ? 'text-amber-300' : isP2 ? 'text-sky-300' : 'text-slate-500'}`}>
-                      {isP1 ? 'P1' : isP2 ? (gameMode === 'local_2p' ? 'P2' : gameMode === 'practice' ? 'DMY' : 'CPU') : `P${s.baseWeight}`}
                     </span>
                   </div>
                 </button>
@@ -615,7 +891,7 @@ export function RosterSelectOverlay({
   }
 
   // =========================================================================
-  // SCREEN 3: ARENA SELECT (Versus, 2P Local, Practice)
+  // SCREEN 3: ARENA SELECT (Versus, 2P Local, Practice, FFA, 2v2)
   // =========================================================================
   return (
     <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 pointer-events-none">
@@ -629,16 +905,9 @@ export function RosterSelectOverlay({
             <ArrowLeft className="w-4 h-4" />
             Personajes
           </button>
-          <div className="px-3 py-1.5 rounded-lg bg-[#0b111b]/92 border border-white/15 flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="font-display text-sm sm:text-base font-bold text-white whitespace-nowrap">
-              {activeArena.name}
-            </span>
-            <span className="text-slate-500 hidden sm:inline">·</span>
-            <span className="text-xs text-slate-300 hidden sm:inline whitespace-nowrap">
-              {playerSpecies.monsterName} vs {enemySpecies.monsterName}
-            </span>
-          </div>
+          <span className="font-display text-base sm:text-lg font-bold text-white whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+            {activeArena.name} · {playerSpecies.monsterName} vs {enemySpecies.monsterName}
+          </span>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -680,10 +949,7 @@ export function RosterSelectOverlay({
                   <span className="font-display text-sm font-bold leading-tight whitespace-nowrap truncate">
                     {a.name}
                   </span>
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: a.accentColor }}
-                  />
+                  <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: a.accentColor }} />
                 </div>
                 <span className="text-[11px] text-slate-400 leading-snug mt-1">{a.subtitle}</span>
               </button>
@@ -723,7 +989,7 @@ export function RosterSelectOverlay({
                 }
                 className="px-2 py-1 rounded bg-slate-900 border border-white/15 text-slate-100 font-mono-tabular"
               >
-                <option value={0}>∞</option>
+                <option value={0}>Sin límite</option>
                 <option value={90}>1:30</option>
                 <option value={180}>3:00</option>
                 <option value={300}>5:00</option>

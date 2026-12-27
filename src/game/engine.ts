@@ -9,6 +9,7 @@ import { applyImpactMeshDeformation, collectImpactDeformTargets, type ImpactDefo
 import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
+import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
@@ -216,6 +217,7 @@ interface FighterEntity {
   species: KaijuSpecies;
   rig: KaijuRig;
   pyroclastRuntime?: PyroclastRuntimeController;
+  productionRuntime?: ProductionGlbRuntimeController;
   disposed: boolean;
   isSprinting: boolean;
   dodgeSide: -1 | 1;
@@ -235,11 +237,25 @@ interface FighterEntity {
   airControl: number;
   shieldHealth: number;
   maxShieldHealth: number;
+  dashEnergy: number;
+  maxDashEnergy: number;
+  dodgeTimer: number;
+  dodgeDuration: number;
+  dodgeDirX: number;
+  dodgeDirZ: number;
+  sprintDustTimer: number;
+  footstepTimer: number;
+  dashCancelWindow: number;
+  dashAttackBoostTimer: number;
+  airComboCount: number;
+  hasJumpCancel: boolean;
   jumpsRemaining: number;
   recoveryAvailable: boolean;
   recoveryAuraTimer: number;
   canAirDodge: boolean;
   isInvulnerable: boolean;
+  respawnInvulnTimer: number;
+  tempInvulnTimer: number;
   stateTimer: number;
   guardHeld: boolean;
   parryToShieldTimer: number;
@@ -274,6 +290,9 @@ interface FighterEntity {
   comboCount: number;
   comboDisplayTimer: number;
   bufferedAttack: boolean;
+  bufferedUp: boolean;
+  bufferedDown: boolean;
+  bufferedLateral: boolean;
   heavyChargeTimer: number;
   meteorActive: boolean;
   attackAnimTimer: number;
@@ -330,6 +349,7 @@ interface FighterEntity {
   // Rubble pickup & directional throw
   carryingRubble: boolean;
   rubbleMesh: THREE.Mesh;
+  stunStarsGroup: THREE.Group;
   /** Rubble remains attached through the authored wind-up and detaches only at the release frame. */
   rubbleThrowPending: boolean;
   rubbleThrowUpHeld: boolean;
@@ -635,7 +655,7 @@ export class KaijuArenaEngine {
   private powerUps: PowerUpEntity[] = [];
   private powerUpSpawnTimer = 10.0;
   private activeEvent: ActiveArenaEvent | null = null;
-  private eventCooldownTimer = 19.0;
+  private eventCooldownTimer = 12.5;
 
   private killCamActive = false;
   private killCamElapsedReal = 0;
@@ -668,8 +688,19 @@ export class KaijuArenaEngine {
   private timeScale = 1.0;
   private screenShake = 0;
   private orbitAngle = 0.25;
-  private selectPreviewTimer = 0;
+  private previewSpinEnabled = true;
+  private previewYawOffset = 0;
+  private previewAngularVel = 0;
+  private previewZoom = 1.0;
+  private inactivityTimer = 0;
+  private autoPausedIdle = false;
   private lobbyScreen: 'menu' | 'fighters' | 'arena' = 'menu';
+  private weatherPoints: THREE.Points | null = null;
+  private weatherVel: Float32Array | null = null;
+  private weatherMode: 'ash' | 'spray' | 'snow' | 'pollen' | 'embers' | 'rain' = 'ash';
+  private readonly weatherSpread = 78;
+  private readonly weatherHeight = 32;
+  private sharedStunStarGeo = new THREE.OctahedronGeometry(0.32, 0);
   private impactFlashSeq = 0;
   private impactFlashColor = '#ffffff';
   private afterimageCooldownP1 = 0;
@@ -774,20 +805,26 @@ export class KaijuArenaEngine {
       new URLSearchParams(window.location.search).get('joltPhysics') === 'lab';
   }
 
+  private isJoltTestPairSelected(): boolean {
+    if (!this.isJoltPrototypeExplicitlyEnabled() || this.isMultiFighterMode()) return false;
+    const eligible = new Set([
+      'pyroclast',
+      'mecha_kong',
+      'frost_yeti',
+      'bramble_titan',
+      'cyber_drake',
+      'abyss_kraken',
+    ]);
+    return eligible.has(this.selectedPlayerId) && eligible.has(this.selectedEnemyId);
+  }
+
   private refreshJoltPrototypeForSelection(): void {
-    const selectedPair = new Set([this.selectedPlayerId, this.selectedEnemyId]);
-    const pairMatches = this.isJoltPrototypeExplicitlyEnabled() && !this.isMultiFighterMode() &&
-      selectedPair.has('pyroclast') && selectedPair.has('mecha_kong');
+    const pairMatches = this.isJoltTestPairSelected();
     this.joltPrototype.setTestPairEnabled(pairMatches);
     if (!pairMatches || this.joltInitStarted) return;
     this.joltInitStarted = true;
     void this.joltPrototype.initialize().then(() => {
-      if (!this.disposed) this.joltPrototype.setTestPairEnabled(
-        this.isJoltPrototypeExplicitlyEnabled() &&
-        !this.isMultiFighterMode() &&
-        new Set([this.selectedPlayerId, this.selectedEnemyId]).has('pyroclast') &&
-        new Set([this.selectedPlayerId, this.selectedEnemyId]).has('mecha_kong')
-      );
+      if (!this.disposed) this.joltPrototype.setTestPairEnabled(this.isJoltTestPairSelected());
     }).catch((error: unknown) => {
       // Jolt is an optional prototype layer. Existing combat keeps working if
       // the WASM bundle is unavailable or fails to initialize.
@@ -816,7 +853,7 @@ export class KaijuArenaEngine {
     // Pyroclast's visible production model is a separate skinned GLB. Read
     // Hand.R for reach/contact tests; the carried boulder itself uses the
     // centered Chest socket, not the laterally displaced wrist origin.
-    if (fighter.pyroclastRuntime?.getRightHandWorldPose(positionOut, quaternionOut)) return;
+    if ((fighter.pyroclastRuntime ?? fighter.productionRuntime)?.getRightHandWorldPose(positionOut, quaternionOut)) return;
     resolveHandGrip(fighter.rig.rightArm, fighter.species.speciesId, positionOut);
     fighter.rig.rightArm.getWorldQuaternion(quaternionOut);
   }
@@ -832,10 +869,24 @@ export class KaijuArenaEngine {
     positionOut.add(_characterGripOffsetWorld);
   }
 
+  private syncFighterInvulnerability(fighter: FighterEntity): void {
+    fighter.isInvulnerable =
+      fighter.respawnInvulnTimer > 0 ||
+      fighter.tempInvulnTimer > 0 ||
+      (this.ultimateActive && this.ultimateCaster === fighter);
+  }
+
+  private cancelRespawnInvuln(fighter: FighterEntity): void {
+    if (fighter.respawnInvulnTimer <= 0) return;
+    fighter.respawnInvulnTimer = 0;
+    this.syncFighterInvulnerability(fighter);
+  }
+
   /** Reapply the classic surface tether AFTER the current visible animation pose. */
   private syncClassicCharacterGrip(fighter: FighterEntity): void {
     const victim = fighter.grabTarget;
     if (!victim || this.joltPrototype.hasCharacterGrab(fighter.id)) return;
+    fighter.rig.root.updateMatrixWorld(true);
     this.getCharacterGripHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
     const victimYaw = fighter.yaw + Math.PI;
     victim.rig.bodyGroup.updateMatrix();
@@ -844,6 +895,24 @@ export class KaijuArenaEngine {
       .multiply(victim.rig.root.scale)
       .applyAxisAngle(_upAxis, victimYaw);
     victim.pos.copy(_joltWorldPosition).sub(_vecD);
+
+    const dx = victim.pos.x - fighter.pos.x;
+    const dz = victim.pos.z - fighter.pos.z;
+    const horizDist = Math.hypot(dx, dz);
+    const maxTetherDist = 3.8;
+    if (horizDist > maxTetherDist) {
+      const scale = maxTetherDist / horizDist;
+      victim.pos.x = fighter.pos.x + dx * scale;
+      victim.pos.z = fighter.pos.z + dz * scale;
+    }
+
+    const victimOnPlateau =
+      Math.abs(victim.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(victim.pos.z) <= ARENA_HALF_D + 0.55;
+    const floorY = victimOnPlateau ? Math.max(0, victim.supportY) : -0.8;
+    if (victim.pos.y < floorY) {
+      victim.pos.y = floorY;
+    }
+
     victim.yaw = victimYaw;
     victim.rig.root.position.copy(victim.pos);
     victim.rig.root.rotation.y = victimYaw;
@@ -858,7 +927,7 @@ export class KaijuArenaEngine {
     // centered across the torso. The right palm rests against the boulder's
     // near-right surface; using Hand.R itself put the whole prop outside the
     // character silhouette because the wrist is laterally offset by the rig.
-    const carryBone = fighter.pyroclastRuntime?.getRubbleCarryAnchorBone();
+    const carryBone = (fighter.pyroclastRuntime ?? fighter.productionRuntime)?.getRubbleCarryAnchorBone();
     if (carryBone) {
       if (fighter.rubbleMesh.parent !== carryBone) {
         carryBone.add(fighter.rubbleMesh);
@@ -1005,16 +1074,6 @@ export class KaijuArenaEngine {
     this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
-    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.webglError = 'Se perdió el contexto gráfico WebGL.';
-      this.emitSnapshot();
-    });
-    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
-      this.webglError = null;
-      this.emitSnapshot();
-    });
-
     this.scene = new THREE.Scene();
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1129,6 +1188,7 @@ export class KaijuArenaEngine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.biome = buildArenaBiome(this.selectedArena, maxAniso, this.getActiveEnvMap());
     this.scene.add(this.biome.root);
+    this.rebuildArenaWeather(arenaId);
 
     const bodyMat = new THREE.MeshStandardMaterial({
       map: this.hazardTex,
@@ -1309,8 +1369,24 @@ export class KaijuArenaEngine {
     rubbleMesh.visible = false;
     rubbleMesh.castShadow = true;
     rig.bodyGroup.add(rubbleMesh);
+    // Orbiting 3D stun stars floating above the Kaiju's head while STAGGERED
+    const stunStarsGroup = new THREE.Group();
+    stunStarsGroup.position.set(0, 4.15, 0);
+    stunStarsGroup.visible = false;
+    const starMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.95,
+    });
+    for (let sIdx = 0; sIdx < 3; sIdx++) {
+      const ang = (sIdx / 3) * Math.PI * 2;
+      const star = new THREE.Mesh(this.sharedStunStarGeo, starMat);
+      star.position.set(Math.cos(ang) * 1.15, Math.sin(ang * 2) * 0.14, Math.sin(ang) * 1.15);
+      stunStarsGroup.add(star);
+    }
+    rig.root.add(stunStarsGroup);
     // Keep combat overlays and carried objects visible when the 11E skinned Pyroclast replaces procedural body meshes.
-    for (const persistentObject of [rubbleMesh, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
+    for (const persistentObject of [rubbleMesh, stunStarsGroup, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
       persistentObject.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) child.userData.keepVisibleWithPyroclast = true;
       });
@@ -1352,11 +1428,25 @@ export class KaijuArenaEngine {
       airControl: species.airControl,
       shieldHealth: isBoss ? 125 : 100,
       maxShieldHealth: isBoss ? 125 : 100,
+      dashEnergy: 100,
+      maxDashEnergy: 100,
+      dodgeTimer: 0,
+      dodgeDuration: 0.34,
+      dodgeDirX: Math.sin(yaw),
+      dodgeDirZ: Math.cos(yaw),
+      sprintDustTimer: 0,
+      footstepTimer: 0.16,
+      dashCancelWindow: 0,
+      dashAttackBoostTimer: 0,
+      airComboCount: 0,
+      hasJumpCancel: false,
       jumpsRemaining: MAX_JUMPS,
       recoveryAvailable: true,
       recoveryAuraTimer: 0,
       canAirDodge: true,
       isInvulnerable: false,
+      respawnInvulnTimer: 0,
+      tempInvulnTimer: 0,
       stateTimer: 0,
       guardHeld: false,
       parryToShieldTimer: 0,
@@ -1385,6 +1475,9 @@ export class KaijuArenaEngine {
       comboCount: 0,
       comboDisplayTimer: 0,
       bufferedAttack: false,
+      bufferedUp: false,
+      bufferedDown: false,
+      bufferedLateral: false,
       heavyChargeTimer: 0,
       meteorActive: false,
       attackAnimTimer: 0,
@@ -1447,6 +1540,7 @@ export class KaijuArenaEngine {
       furyMeter: this.gameMode === 'practice' ? 100 : isBoss ? 30 : this.matchRules.initialFury,
       carryingRubble: false,
       rubbleMesh,
+      stunStarsGroup,
       rubbleThrowPending: false,
       rubbleThrowUpHeld: false,
       rubbleThrowDirection: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
@@ -1488,6 +1582,17 @@ export class KaijuArenaEngine {
         // The procedural fallback remains visible and playable if the production GLB cannot load.
         console.warn('[Kaiju Brawler] Pyroclast 11E GLB no pudo cargarse; se mantiene el modelo procedural.', error);
       });
+    } else if (isStage12GlbSpecies(species.speciesId)) {
+      void createProductionGlbRuntime(species.speciesId, rig, skin).then((runtime) => {
+        if (fighter.disposed) {
+          runtime.dispose();
+          return;
+        }
+        fighter.productionRuntime = runtime;
+      }).catch((error: unknown) => {
+        // Procedural rig stays visible and playable if the Stage 12 GLB cannot load.
+        console.warn(`[Kaiju Brawler] ${species.monsterName} GLB no pudo cargarse; se mantiene el modelo procedural.`, error);
+      });
     }
     return fighter;
   }
@@ -1500,6 +1605,8 @@ export class KaijuArenaEngine {
     this.joltPrototype.releaseHeldObject(fighter.id);
     fighter.pyroclastRuntime?.dispose();
     fighter.pyroclastRuntime = undefined;
+    fighter.productionRuntime?.dispose();
+    fighter.productionRuntime = undefined;
     this.scene.remove(fighter.rig.root, fighter.shadowDisc);
     disposeImpactDebugRig(fighter.impactDebugRig);
     fighter.rig.disposables.forEach((d) => d.dispose());
@@ -1510,6 +1617,18 @@ export class KaijuArenaEngine {
       ? fighter.rubbleMesh.material
       : [fighter.rubbleMesh.material];
     rubbleMaterials.forEach((material) => material.dispose());
+    const stunMatSeen = new Set<THREE.Material>();
+    fighter.stunStarsGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((m) => {
+          if (!stunMatSeen.has(m)) {
+            stunMatSeen.add(m);
+            m.dispose();
+          }
+        });
+      }
+    });
   }
 
   private spawnFighters(): void {
@@ -1610,7 +1729,8 @@ export class KaijuArenaEngine {
     }
     this.spawnFighters();
     if (this.phase === 'select') {
-      this.selectPreviewTimer = 3.0;
+      this.previewYawOffset = 0;
+      this.previewAngularVel = 0;
     }
     this.refreshDynamicReflections();
     this.emitSnapshot();
@@ -1618,16 +1738,40 @@ export class KaijuArenaEngine {
 
   public focusPlayerPreview(): void {
     if (this.phase === 'select') {
-      this.selectPreviewTimer = 3.5;
+      this.previewSpinEnabled = true;
+      this.previewAngularVel = 0;
     }
+  }
+
+  public setPreviewSpin(enabled: boolean): void {
+    this.previewSpinEnabled = enabled;
+  }
+
+  public nudgePreviewYaw(deltaRadians: number): void {
+    this.previewYawOffset += deltaRadians;
+    this.previewAngularVel = 0;
+  }
+
+  public setPreviewAngularVelocity(vel: number): void {
+    this.previewAngularVel = THREE.MathUtils.clamp(vel, -6.5, 6.5);
+  }
+
+  public setPreviewZoom(zoom: number): void {
+    this.previewZoom = THREE.MathUtils.clamp(zoom, 0.72, 1.45);
+  }
+
+  public resetPreviewView(): void {
+    this.previewYawOffset = 0;
+    this.previewAngularVel = 0;
+    this.previewZoom = 1.0;
+    this.previewSpinEnabled = true;
   }
 
   public setLobbyScreen(screen: 'menu' | 'fighters' | 'arena'): void {
     this.lobbyScreen = screen;
     if (screen === 'fighters') {
-      this.selectPreviewTimer = 4.0;
-    } else {
-      this.selectPreviewTimer = 0;
+      this.previewSpinEnabled = true;
+      this.previewAngularVel = 0;
     }
   }
 
@@ -1930,10 +2074,13 @@ export class KaijuArenaEngine {
     this.clearGroundDecals();
     this.clearAfterimages();
     this.clearDebrisChunks();
-    this.selectPreviewTimer = 0;
+    this.previewYawOffset = 0;
+    this.previewAngularVel = 0;
+    this.inactivityTimer = 0;
+    this.autoPausedIdle = false;
     this.floatingDamages = [];
     this.powerUpSpawnTimer = 9.0;
-    this.eventCooldownTimer = 18.0;
+    this.eventCooldownTimer = 12.5;
     this.suddenDeathActive = false;
     this.suddenDeathTimer = 0;
     this.suddenDeathBombTimer = 6.0;
@@ -2016,9 +2163,12 @@ export class KaijuArenaEngine {
 
   public togglePause(): void {
     if (this.phase === 'playing') {
+      this.autoPausedIdle = false;
       this.phase = 'paused';
       this.emitSnapshot();
     } else if (this.phase === 'paused') {
+      this.autoPausedIdle = false;
+      this.inactivityTimer = 0;
       this.phase = 'playing';
       this.lastTimestamp = performance.now();
       this.emitSnapshot();
@@ -2046,6 +2196,10 @@ export class KaijuArenaEngine {
     this.suddenDeathActive = false;
     this.hitstopTimer = 0;
     this.timeScale = 1.0;
+    this.inactivityTimer = 0;
+    this.autoPausedIdle = false;
+    this.previewYawOffset = 0;
+    this.previewAngularVel = 0;
     this.phase = 'select';
     this.matchSummary = null;
     this.arcadeCompleted = false;
@@ -2629,7 +2783,8 @@ export class KaijuArenaEngine {
     f.furyMeter = Math.max(0, f.furyMeter - 35);
     f.combatState = CombatState.NORMAL;
     f.stateTimer = 0.45;
-    f.isInvulnerable = true;
+    f.tempInvulnTimer = Math.max(f.tempInvulnTimer, 0.45);
+    this.syncFighterInvulnerability(f);
     f.vel.y = Math.max(f.vel.y * 0.2, 6.2);
     f.vel.x *= 0.25;
     f.vel.z *= 0.25;
@@ -2646,6 +2801,7 @@ export class KaijuArenaEngine {
       other.combatState = CombatState.HITSTUN;
       other.stateTimer = 0.42;
       other.comboCount = 0;
+      other.airComboCount = 0;
       other.isOnFloor = false;
     }
     this.sound.playClash();
@@ -2673,12 +2829,16 @@ export class KaijuArenaEngine {
     this.player.damagePercent = 150;
     this.player.stocks = 1;
     this.player.combatState = CombatState.NORMAL;
+    this.player.respawnInvulnTimer = 0;
+    this.player.tempInvulnTimer = 0;
     this.player.isInvulnerable = false;
     this.enemy.pos.set(9.5, 1.5, 2.0);
     this.enemy.vel.set(0, 0, 0);
     this.enemy.damagePercent = 150;
     this.enemy.stocks = 1;
     this.enemy.combatState = CombatState.NORMAL;
+    this.enemy.respawnInvulnTimer = 0;
+    this.enemy.tempInvulnTimer = 0;
     this.enemy.isInvulnerable = false;
     this.sound.playExplosion();
     this.screenShake = 0.95;
@@ -2956,8 +3116,9 @@ export class KaijuArenaEngine {
       if (this.ultimateTimer >= 0.82) {
         this.ultimateActive = false;
         if (this.ultimateCaster) {
-          this.ultimateCaster.isInvulnerable = false;
+          const caster = this.ultimateCaster;
           this.ultimateCaster = null;
+          this.syncFighterInvulnerability(caster);
         }
         if (!this.killCamActive && !this.koSlowMoActive) this.timeScale = 1.0;
       }
@@ -3050,6 +3211,7 @@ export class KaijuArenaEngine {
       return;
     }
     f.furyMeter = 0;
+    f.respawnInvulnTimer = 0;
     f.isInvulnerable = true;
     f.heavyChargeTimer = 0;
     f.rig.heavyChargeAura.visible = false;
@@ -3068,6 +3230,7 @@ export class KaijuArenaEngine {
     const profile = CHARACTER_PROFILES[f.species.speciesId];
     f.currentMoveLabel = profile.ultimateName;
     this.sound.playKillCam();
+    this.sound.playRoar(f.species.speciesId, 1.35);
     this.spawnShockRing(f.pos, new THREE.Color(f.species.primaryColor).getHex(), 9.2, 0.55);
     this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), new THREE.Color(f.species.accentColor).getHex(), 20, 14, false);
     this.postBanner(`¡${profile.ultimateName.toUpperCase()}!`, f.species.accentColor);
@@ -3109,6 +3272,8 @@ export class KaijuArenaEngine {
       this.damageNearbyProps(f.pos, 13.5, 180.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       if (f.pos.distanceTo(other.pos) <= 14.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
         this.applyKaijuHit(other, 34.0, 24.0, 1.48 * kbBoost, dir, f, 'Cataclismo Volcánico', 1.6, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
         this.applyStatusEffect(other, 'burn', 4.5);
@@ -3122,6 +3287,8 @@ export class KaijuArenaEngine {
       this.damageNearbyProps(f.pos, 12.0, 150.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       if (f.pos.distanceTo(other.pos) <= 14.0) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.55, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
         this.applyKaijuHit(other, 30.0, 25.0, 1.52 * kbBoost, dir, f, 'Pulso EMP Gigante', 6.0, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
         this.applyStatusEffect(other, 'shock', 2.2);
@@ -3148,6 +3315,8 @@ export class KaijuArenaEngine {
       this.damageNearbyProps(f.pos, 11.5, 140.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       if (f.pos.distanceTo(other.pos) <= 13.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.62, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
         this.applyKaijuHit(other, 28.0, 22.0, 1.38 * kbBoost, dir, f, 'Bosque Abisal', 1.5, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.5, f.pos.z), other));
         this.applyStatusEffect(other, 'poison', 4.5);
@@ -3163,6 +3332,8 @@ export class KaijuArenaEngine {
       this.damageNearbyProps(f.pos, 13.0, 165.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       if (f.pos.distanceTo(other.pos) <= 14.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
         this.applyKaijuHit(other, 32.0, 26.0, 1.54 * kbBoost, dir, f, 'Era Glacial', 2.2, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.65, f.pos.z), other));
         this.applyStatusEffect(other, 'shock', 2.6);
@@ -3187,6 +3358,8 @@ export class KaijuArenaEngine {
       this.damageNearbyProps(f.pos, 12.5, 155.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       if (f.pos.distanceTo(other.pos) <= 15.5) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
         this.applyKaijuHit(other, 30.0, 23.0, 1.44 * kbBoost, dir, f, 'Furia del Abismo', 1.8, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.45, f.pos.z), other));
         this.applyStatusEffect(other, 'poison', 3.8);
@@ -3256,7 +3429,7 @@ export class KaijuArenaEngine {
     f.rubbleThrowInheritedVelocity.set(0, 0, 0);
     f.rubbleMesh.visible = true;
 
-    const carryBone = f.pyroclastRuntime?.getRubbleCarryAnchorBone();
+    const carryBone = (f.pyroclastRuntime ?? f.productionRuntime)?.getRubbleCarryAnchorBone();
     if (carryBone) {
       // The remodeled Pyroclast uses the animated Chest frame as the carry
       // socket. Its local offset centers the rock in front of the sternum while
@@ -3319,7 +3492,7 @@ export class KaijuArenaEngine {
   }
 
   private syncPendingRubbleThrowProp(f: FighterEntity): void {
-    if (!f.rubbleThrowPending || !f.pyroclastRuntime?.getTwoHandWorldPosition(_joltWorldPosition)) return;
+    if (!f.rubbleThrowPending || !(f.pyroclastRuntime ?? f.productionRuntime)?.getTwoHandWorldPosition(_joltWorldPosition)) return;
     const parent = f.rubbleMesh.parent;
     if (!parent) return;
     parent.updateWorldMatrix(true, false);
@@ -3380,15 +3553,32 @@ export class KaijuArenaEngine {
     this.spawnBurst(origin, 0x9aa4b2, 8, 7, true);
   }
 
-  private performDodge(f: FighterEntity, moveX = 0, moveZ = 0): void {
+  private performDodge(f: FighterEntity, moveX = 0, moveZ = 0, isDashCancel = false): void {
+    const DASH_COST = 35;
+    if (f.dashEnergy < DASH_COST) return;
     if (!f.isOnFloor && !f.canAirDodge) return;
     if (!f.isOnFloor) f.canAirDodge = false;
+    f.dashEnergy = Math.max(0, f.dashEnergy - DASH_COST);
     f.combatState = CombatState.DODGING;
-    f.isInvulnerable = true;
-    f.stateTimer = 0.30;
+    if (isDashCancel) {
+      f.attackCooldown = 0;
+      f.attackAnimTimer = 0;
+      f.meleeActiveTimer = 0;
+      f.dashCancelWindow = 0;
+      f.bufferedAttack = false;
+    }
+    const duration = f.isOnFloor ? 0.34 : 0.28;
+    f.dodgeDuration = duration;
+    f.dodgeTimer = duration;
+    f.dashAttackBoostTimer = duration + 0.22;
+    f.tempInvulnTimer = Math.max(f.tempInvulnTimer, duration * 0.82);
+    f.stateTimer = duration;
+    this.syncFighterInvulnerability(f);
     const inputLength = Math.hypot(moveX, moveZ);
     const directionX = inputLength > 0.18 ? moveX / inputLength : -Math.sin(f.yaw);
     const directionZ = inputLength > 0.18 ? moveZ / inputLength : -Math.cos(f.yaw);
+    f.dodgeDirX = directionX;
+    f.dodgeDirZ = directionZ;
     const rightX = Math.cos(f.yaw);
     const rightZ = -Math.sin(f.yaw);
     const forwardX = Math.sin(f.yaw);
@@ -3401,12 +3591,31 @@ export class KaijuArenaEngine {
       f.dodgeDirection = forwardIntent >= 0 ? 'forward' : 'backward';
     }
     f.dodgeSide = lateralIntent < -0.12 ? -1 : 1;
-    const dodgeImpulse = f.isOnFloor ? 15.6 : 13.2;
-    f.vel.x += directionX * dodgeImpulse;
-    f.vel.z += directionZ * dodgeImpulse;
-    this.applySquash(f, 0.85, 1.05, 1.24);
+    // Set an unmistakable dash burst velocity independent of the walk lerp.
+    const dashSpeed = (f.isOnFloor
+      ? Math.max(24.5, f.walkSpeed * 2.05)
+      : Math.max(19.5, f.walkSpeed * 1.62)) * (isDashCancel ? 1.08 : 1.0);
+    f.vel.x = directionX * dashSpeed;
+    f.vel.z = directionZ * dashSpeed;
+    if (!f.isOnFloor) {
+      f.vel.y = Math.max(f.vel.y * 0.35, isDashCancel ? 3.8 : 1.8);
+    }
+    this.applySquash(f, 0.82, 0.92, 1.32);
     this.sound.playDodge();
-    this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.0, f.pos.z), 0xcceeff, 6, 6, false);
+    this.sound.playDashWind(f.species.speciesId, !f.isOnFloor);
+    this.spawnShockRing(
+      _vecA.set(f.pos.x, f.pos.y + 0.35, f.pos.z),
+      isDashCancel ? 0xfacc15 : 0x38bdf8,
+      isDashCancel ? 4.4 : 3.2,
+      isDashCancel ? 0.28 : 0.22
+    );
+    this.spawnSmokePlume(_vecA.set(f.pos.x, f.pos.y + 0.25, f.pos.z), 0xbae6fd, 4, 0.9, 2.8, 0.7, 0.6);
+    this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.0, f.pos.z), isDashCancel ? 0xfef08a : 0xcceeff, 8, 9, false);
+    if (isDashCancel) {
+      f.advantageLabel = 'DASH CANCEL';
+      f.advantageTimer = 1.0;
+      this.spawnFloatingDamage(_vecA.set(f.pos.x, f.pos.y + 2.2, f.pos.z), '¡DASH CANCEL!', '#fde047');
+    }
   }
 
   private performAirRecovery(f: FighterEntity): void {
@@ -3607,11 +3816,20 @@ export class KaijuArenaEngine {
   ): void {
     if (f.attackCooldown > 0) {
       f.bufferedAttack = true;
+      f.bufferedUp = upHeld;
+      f.bufferedDown = downHeld;
+      f.bufferedLateral = lateralHeld;
       return;
     }
 
     const fwdX = Math.sin(f.yaw);
     const fwdZ = Math.cos(f.yaw);
+    const isDashAttack = f.dashAttackBoostTimer > 0;
+    if (isDashAttack) {
+      f.dashAttackBoostTimer = 0;
+      f.vel.x += fwdX * 8.5;
+      f.vel.z += fwdZ * 8.5;
+    }
     const kbBoost =
       f.isPlayer && this.selectedMutation.effectType === MutationEffectType.BOOST_KNOCKBACK
         ? this.selectedMutation.magnitude
@@ -3781,19 +3999,46 @@ export class KaijuArenaEngine {
         : _vecA.set(f.pos.x + fwdX * 2.4, f.pos.y + attackHeight, f.pos.z + fwdZ * 2.4);
 
     let hitAny = false;
+    let airHitLanded = false;
     for (const cand of this.getLivingFighters()) {
       if (!this.isHostile(f, cand)) continue;
       const contact = this.resolveFighterContact(attackCenter, cand);
       // The old range was measured center-to-center. Move it to the anatomical
       // hurt-volume surface while retaining a similar effective reach envelope.
-      const contactReach = Math.max(0.1, range - 0.58);
+      const contactReach = Math.max(0.1, range - 0.58 + (isDashAttack ? 0.45 : 0));
       if (contact.distance <= contactReach) {
+        const isAirExchange = !f.isOnFloor || !cand.isOnFloor;
         this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, launchDir, f, moveName, shieldMult, contact);
         this.registerComboHit(f, dmg);
         hitAny = true;
+        if (isAirExchange && f.attackPose !== 'meteor') {
+          airHitLanded = true;
+          f.airComboCount += 1;
+          // Keep aerial juggles responsive and aligned instead of dropping out mid-chain.
+          if (f.airComboCount <= 4) {
+            cand.vel.y = Math.max(cand.vel.y, 7.6);
+            if (!f.isOnFloor) f.vel.y = Math.max(f.vel.y, 6.2);
+          }
+          this.sound.playAirComboPing(f.airComboCount);
+          if (f.airComboCount >= 2) {
+            this.spawnShockRing(_vecB.set(contact.point.x, contact.point.y, contact.point.z), 0x38bdf8, 4.2, 0.24);
+            this.spawnFloatingDamage(
+              _vecB.set(cand.pos.x, cand.pos.y + 2.4, cand.pos.z),
+              `¡AÉREO ×${f.airComboCount}!`,
+              '#38bdf8'
+            );
+          }
+        }
       }
     }
-    if (hitAny && hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, hitstop);
+    if (hitAny) {
+      f.dashCancelWindow = 0.34;
+      if (f.attackPose === 'uppercut') {
+        f.hasJumpCancel = true;
+      }
+      const effectiveHitstop = airHitLanded ? Math.max(hitstop, 0.032) : hitstop;
+      if (effectiveHitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, effectiveHitstop);
+    }
 
     // Melee attacks can deflect incoming hostile projectiles!
     for (const p of this.projectiles) {
@@ -3885,12 +4130,14 @@ export class KaijuArenaEngine {
     this.clearGrappleMeters(owner, victim);
     victim.combatState = CombatState.NORMAL;
     victim.stateTimer = 0;
+    victim.tempInvulnTimer = 0;
+    this.syncFighterInvulnerability(victim);
     victim.grappleEscapeProgress = 0;
     victim.vel.set(Math.sin(owner.yaw) * 4.8, 1.1, Math.cos(owner.yaw) * 4.8);
     victim.activeRagdoll.balance = Math.max(45, victim.activeRagdoll.balance);
     this.addFury(victim, 8);
     this.sound.playDodge();
-    this.spawnShockRing(victim.pos, victim.species.accentColor, 3.8, 0.24);
+    this.spawnShockRing(victim.pos, parseInt(victim.species.accentColor.replace('#', ''), 16), 3.8, 0.24);
     this.spawnFloatingDamage(victim.pos, '¡ESCAPE!', '#4ade80');
     this.postBanner(`${victim.species.monsterName.toUpperCase()} ROMPE EL AGARRE`, '#4ade80');
   }
@@ -3926,6 +4173,8 @@ export class KaijuArenaEngine {
       return;
     }
 
+    this.cancelRespawnInvuln(f);
+    f.rig.root.updateMatrixWorld(true);
     this.getCharacterGripHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
     const grabAnchor = _joltWorldPosition;
     // Reuse the live anatomical hurt volumes to choose the actual body surface
@@ -3969,6 +4218,12 @@ export class KaijuArenaEngine {
       .multiply(other.rig.root.scale)
       .applyAxisAngle(_upAxis, victimFacingYaw);
     other.pos.copy(grabAnchor).sub(_vecD);
+    const otherOnPlateau =
+      Math.abs(other.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(other.pos.z) <= ARENA_HALF_D + 0.55;
+    const otherFloorY = otherOnPlateau ? Math.max(0, other.supportY) : -0.8;
+    if (other.pos.y < otherFloorY) {
+      other.pos.y = otherFloorY;
+    }
     other.yaw = victimFacingYaw;
     other.rig.root.position.copy(other.pos);
     other.rig.root.rotation.y = victimFacingYaw;
@@ -3983,6 +4238,8 @@ export class KaijuArenaEngine {
     other.combatState = CombatState.GRABBED;
     other.heavyChargeTimer = 0;
     other.rig.heavyChargeAura.visible = false;
+    other.respawnInvulnTimer = 0;
+    other.tempInvulnTimer = 0;
     other.isInvulnerable = false;
     if (!joltGrabStarted) other.vel.set(0, 0, 0);
     other.lastAttacker = f;
@@ -4028,6 +4285,10 @@ export class KaijuArenaEngine {
     const throwDir = _vecC.set(tx, elev, tz).normalize();
     f.yaw = Math.atan2(tx, tz);
     victim.combatState = CombatState.NORMAL;
+    victim.respawnInvulnTimer = 0;
+    victim.tempInvulnTimer = 0;
+    this.syncFighterInvulnerability(victim);
+    victim.rig.root.updateMatrixWorld(true);
 
     if (f.isPlayer) {
       this.progress.grabThrows += 1;
@@ -4096,6 +4357,10 @@ export class KaijuArenaEngine {
     f.attackAnimTimer = 0.62;
     f.currentMoveLabel = 'Derribo de agarre';
     victim.combatState = CombatState.NORMAL;
+    victim.respawnInvulnTimer = 0;
+    victim.tempInvulnTimer = 0;
+    this.syncFighterInvulnerability(victim);
+    victim.rig.root.updateMatrixWorld(true);
     const tx = Math.sin(f.yaw);
     const tz = Math.cos(f.yaw);
     const slamDirection = _vecC.set(tx, 0.18, tz).normalize();
@@ -4352,15 +4617,33 @@ export class KaijuArenaEngine {
       const dE = Math.hypot(this.enemy.pos.x - s.pos.x, this.enemy.pos.z - s.pos.z);
       this.addFury(dP <= dE ? this.player : this.enemy, 18);
 
-      this.screenShake = Math.max(this.screenShake, 0.78);
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+      this.screenShake = Math.max(this.screenShake, 0.88);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
       this.sound.playBuildingCollapse();
-      this.spawnBurst(_vecB.set(s.pos.x, s.height * 0.4, s.pos.z), 0x8b95a5, 16, 12, true);
-      this.spawnSmokePlume(_vecB.set(s.pos.x, 1.4, s.pos.z), 0x9ca3af, 9, 2.0, 6.8, 2.8, 1.8);
-      this.spawnShockRing(s.pos, 0xe2e8f0, 7.2, 0.42);
-      this.spawnGroundDecal(s.pos.x, s.pos.z, 'crack', 6.8);
-      this.spawnBouncingDebris(_vecB.set(s.pos.x, Math.min(3.5, s.height * 0.45), s.pos.z), 0x707b8a, 8);
-      this.pushWaterRipple(s.pos.x, s.pos.z, 1.75);
+      this.spawnBurst(_vecB.set(s.pos.x, s.height * 0.4, s.pos.z), 0x8b95a5, 18, 13, true);
+      this.spawnSmokePlume(_vecB.set(s.pos.x, 1.4, s.pos.z), 0x9ca3af, 10, 2.2, 7.2, 3.0, 2.0);
+      this.spawnShockRing(s.pos, 0xe2e8f0, 8.6, 0.46);
+      this.spawnGroundDecal(s.pos.x, s.pos.z, 'crack', 7.4);
+      this.spawnBouncingDebris(_vecB.set(s.pos.x, Math.min(3.5, s.height * 0.45), s.pos.z), 0x707b8a, 10);
+      this.pushWaterRipple(s.pos.x, s.pos.z, 1.9);
+      // Brief collapse tremor nudges very close fighters & chain-detonates weak hazards
+      for (const fighter of this.getLivingFighters()) {
+        const dist = Math.hypot(fighter.pos.x - s.pos.x, fighter.pos.z - s.pos.z);
+        if (dist < 6.8 && fighter.isOnFloor && !fighter.isInvulnerable) {
+          const pushX = (fighter.pos.x - s.pos.x) / Math.max(0.2, dist);
+          const pushZ = (fighter.pos.z - s.pos.z) / Math.max(0.2, dist);
+          fighter.vel.x += pushX * 5.2;
+          fighter.vel.z += pushZ * 5.2;
+          fighter.vel.y = Math.max(fighter.vel.y, 4.0);
+        }
+      }
+      for (const h of this.hazards) {
+        if (!h.alive) continue;
+        if (Math.hypot(h.pos.x - s.pos.x, h.pos.z - s.pos.z) < 7.0) {
+          h.health -= 40;
+          if (h.health <= 0) this.detonateHazard(h);
+        }
+      }
       this.postBanner('¡ESTRUCTURA COLAPSANDO!', '#e2e8f0');
 
       if (this.gameMode === 'challenge' && this.selectedChallengeId === 'demolition_rush' && this.buildingsDemolishedThisMatch >= 3) {
@@ -4777,7 +5060,7 @@ export class KaijuArenaEngine {
     // victim's incoming hold. Release the captive without turning the hit into
     // a scripted throw; the impact merely knocks both bodies apart.
     if (target.grabTarget && effectiveDamage >= 7.5) {
-      const captive = target.grabTarget;
+      const captive = target.grabTarget as FighterEntity;
       this.joltPrototype.releaseCharacterGrab(target.id);
       target.grabTarget = null;
       target.grabHoldTimer = 0;
@@ -4989,12 +5272,15 @@ export class KaijuArenaEngine {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 1.0;
         f.vel.y = -3.0;
-        f.isInvulnerable = false;
+        f.tempInvulnTimer = 0;
+        this.syncFighterInvulnerability(f);
         return;
       }
       if (frame.jumpJustPressed || frame.upHeld || frame.recoveryJustPressed) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.6;
+        f.tempInvulnTimer = 0;
+        this.syncFighterInvulnerability(f);
         f.pos.x += f.ledgeNormalX * 2.2;
         f.pos.z += f.ledgeNormalZ * 2.2;
         f.pos.y = 0.35;
@@ -5011,6 +5297,9 @@ export class KaijuArenaEngine {
       if (frame.attackJustPressed || frame.heavyJustPressed) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.65;
+        f.tempInvulnTimer = 0;
+        this.cancelRespawnInvuln(f);
+        this.syncFighterInvulnerability(f);
         f.pos.x += f.ledgeNormalX * 2.3;
         f.pos.z += f.ledgeNormalZ * 2.3;
         f.pos.y = 0.35;
@@ -5051,19 +5340,44 @@ export class KaijuArenaEngine {
     }
 
     if (frame.dodgeJustPressed && f.combatState === CombatState.NORMAL) {
-      this.performDodge(f, frame.moveX, frame.moveZ);
+      const isCancel = f.dashCancelWindow > 0 || f.attackAnimTimer > 0;
+      this.performDodge(f, frame.moveX, frame.moveZ, isCancel);
     }
     if (frame.heavyJustPressed && f.combatState === CombatState.NORMAL) {
+      this.cancelRespawnInvuln(f);
       this.startHeavyAttack(f);
     }
-    if (
+    const dashElapsed = f.dodgeDuration - f.dodgeTimer;
+    const canDashAttackCancel =
+      f.combatState === CombatState.DODGING &&
+      dashElapsed >= 0.085 &&
+      frame.attackJustPressed;
+    if (canDashAttackCancel) {
+      f.combatState = CombatState.NORMAL;
+      f.stateTimer = 0;
+      f.attackCooldown = 0;
+      f.bufferedAttack = false;
+      this.cancelRespawnInvuln(f);
+      this.performComboOrDirectionalAttack(f, frame.upHeld, frame.downHeld, true);
+    } else if (
       (frame.attackJustPressed || f.bufferedAttack) &&
       f.combatState === CombatState.NORMAL &&
       f.heavyChargeTimer <= 0
     ) {
-      if (frame.attackJustPressed || f.attackCooldown <= 0) {
+      const canFireBuffered = f.attackCooldown <= 0 || f.dashCancelWindow > 0.24;
+      if (frame.attackJustPressed || canFireBuffered) {
+        const useUp = frame.attackJustPressed ? frame.upHeld : f.bufferedUp;
+        const useDown = frame.attackJustPressed ? frame.downHeld : f.bufferedDown;
+        const useLat = frame.attackJustPressed ? lateralHeld : f.bufferedLateral;
         f.bufferedAttack = false;
-        this.performComboOrDirectionalAttack(f, frame.upHeld, frame.downHeld, lateralHeld);
+        f.bufferedUp = false;
+        f.bufferedDown = false;
+        f.bufferedLateral = false;
+        if (f.dashCancelWindow > 0.24 && f.attackCooldown > 0) {
+          f.attackCooldown = 0;
+        }
+        this.cancelRespawnInvuln(f);
+        this.performComboOrDirectionalAttack(f, useUp, useDown, useLat);
       }
     }
 
@@ -5073,39 +5387,54 @@ export class KaijuArenaEngine {
       f.heavyChargeTimer <= 0 &&
       f.recoveryAvailable
     ) {
+      this.cancelRespawnInvuln(f);
       this.performAirRecovery(f);
     } else if (
       frame.specialJustPressed &&
       f.combatState === CombatState.NORMAL &&
       f.heavyChargeTimer <= 0
     ) {
+      this.cancelRespawnInvuln(f);
       this.performSpecialProjectile(f);
     }
 
     if (frame.grabJustPressed && f.combatState === CombatState.NORMAL && f.heavyChargeTimer <= 0) {
-      const other = f.isPlayer ? this.enemy : this.player;
-      const oppDist = f.pos.distanceTo(other.pos);
+      const grabCandidate = this.findCharacterGrabTarget(f);
       const nearRubble = this.findNearestRubble(f);
-      if (oppDist <= 4.2 || !nearRubble) {
+      if (grabCandidate || !nearRubble) {
         this.startGrab(f);
       } else {
         this.pickupRubble(f, nearRubble);
       }
     }
 
-    if (f.combatState === CombatState.NORMAL || f.combatState === CombatState.DODGING) {
+    if (f.combatState === CombatState.DODGING) {
+      // Preserve the dash momentum instead of overwriting it with the walk lerp.
+      f.isSprinting = false;
+      const progress = 1 - THREE.MathUtils.clamp(f.dodgeTimer / Math.max(0.05, f.dodgeDuration), 0, 1);
+      const decay = progress > 0.65 ? 0.84 : 0.96;
+      f.vel.x *= decay;
+      f.vel.z *= decay;
+      if (f.dodgeDirection === 'forward') {
+        const dashYaw = Math.atan2(f.dodgeDirX, f.dodgeDirZ);
+        let dYaw = dashYaw - f.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        f.yaw += dYaw * 0.36;
+      }
+    } else if (f.combatState === CombatState.NORMAL) {
       const slowMult =
         f.activeStatus === 'freeze' ? 0.34 : f.activeStatus === 'poison' ? 0.68 : 1.0;
       const len = Math.hypot(frame.moveX, frame.moveZ);
       const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0;
-      f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.combatState === CombatState.NORMAL;
+      f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.dashEnergy > 2;
       if (hasMoveInput) {
         const ix = frame.moveX / Math.max(1, len);
         const iz = frame.moveZ / Math.max(1, len);
-        // Pyroclast keeps a measured heavy walk, with a deliberate sprint burst for traversal and repositioning.
-        const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.52 : 1.36;
+        // Pyroclast keeps a weighty walk with a dramatic explosive sprint burst.
+        const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.62 : 1.48;
         const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
-        const accel = f.isOnFloor ? (f.isSprinting ? 0.29 : 0.25) : 0.28 * f.airControl;
+        const accel = f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl;
         const targetSpeed = f.walkSpeed * speedMultiplier * slowMult;
         f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
         f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * targetSpeed, accel);
@@ -5113,21 +5442,39 @@ export class KaijuArenaEngine {
         let diff = targetYaw - f.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        f.yaw += diff * 0.22;
-      } else if (f.combatState === CombatState.NORMAL && f.isOnFloor) {
-        f.vel.x = Math.abs(f.vel.x) < f.walkSpeed * 0.2 ? 0 : f.vel.x - Math.sign(f.vel.x) * f.walkSpeed * 0.2;
-        f.vel.z = Math.abs(f.vel.z) < f.walkSpeed * 0.2 ? 0 : f.vel.z - Math.sign(f.vel.z) * f.walkSpeed * 0.2;
+        f.yaw += diff * 0.34;
+      } else if (f.isOnFloor) {
+        f.vel.x = Math.abs(f.vel.x) < f.walkSpeed * 0.22 ? 0 : f.vel.x - Math.sign(f.vel.x) * f.walkSpeed * 0.24;
+        f.vel.z = Math.abs(f.vel.z) < f.walkSpeed * 0.22 ? 0 : f.vel.z - Math.sign(f.vel.z) * f.walkSpeed * 0.24;
       }
 
-      if (frame.jumpJustPressed && f.heavyChargeTimer <= 0 && f.jumpsRemaining > 0) {
-        const isDoubleJump = !f.isOnFloor;
-        f.jumpsRemaining -= 1;
-        f.vel.y = isDoubleJump ? f.jumpVelocity * 0.94 : f.jumpVelocity;
+      if (frame.jumpJustPressed && f.heavyChargeTimer <= 0 && (f.jumpsRemaining > 0 || f.hasJumpCancel)) {
+        const isJumpCancel = f.hasJumpCancel;
+        const isDoubleJump = !f.isOnFloor && !isJumpCancel;
+        if (isJumpCancel) {
+          f.hasJumpCancel = false;
+          f.attackCooldown = 0;
+          f.attackAnimTimer = 0;
+          f.dashCancelWindow = 0;
+          f.jumpsRemaining = Math.max(1, f.jumpsRemaining);
+        } else {
+          f.jumpsRemaining -= 1;
+        }
+        f.vel.y = isJumpCancel
+          ? f.jumpVelocity * 1.12
+          : isDoubleJump
+            ? f.jumpVelocity * 0.94
+            : f.jumpVelocity;
         f.isOnFloor = false;
         f.jumpSequence += 1;
         this.applySquash(f, 0.84, 1.22, 0.84);
         this.sound.playJump();
-        if (isDoubleJump) this.spawnShockRing(f.pos, 0xe2e8f0, 2.8, 0.22);
+        if (isJumpCancel) {
+          this.spawnShockRing(f.pos, 0x38bdf8, 3.6, 0.24);
+          this.spawnFloatingDamage(_vecB.set(f.pos.x, f.pos.y + 2.2, f.pos.z), '¡SALTO CANCEL!', '#38bdf8');
+        } else if (isDoubleJump) {
+          this.spawnShockRing(f.pos, 0xe2e8f0, 2.8, 0.22);
+        }
       }
     }
   }
@@ -5227,10 +5574,68 @@ export class KaijuArenaEngine {
       return;
     }
 
+    const smartRatio =
+      this.cpuDifficulty === 'nightmare' ? 0.92
+        : this.cpuDifficulty === 'hard' ? 0.72
+          : this.cpuDifficulty === 'normal' ? 0.45 : 0.2;
+
+    // 1) Evade active arena events (rings, earthquake, tidal wave)
+    if (this.activeEvent && this.gameMode !== 'practice') {
+      const ev = this.activeEvent;
+      if (
+        (ev.kind === 'airstrike' || ev.kind === 'volcano_eruption' || ev.kind === 'harbor_storm') &&
+        !ev.triggered &&
+        ev.timer >= 0.45
+      ) {
+        for (const t of ev.targets) {
+          const dEvent = Math.hypot(ai.pos.x - t.x, ai.pos.z - t.z);
+          if (dEvent < 6.4 && ai.dashEnergy >= 35 && Math.random() < smartRatio * dt * 4.5) {
+            const awayX = (ai.pos.x - t.x) / Math.max(0.2, dEvent);
+            const awayZ = (ai.pos.z - t.z) / Math.max(0.2, dEvent);
+            this.performDodge(ai, awayX, awayZ, false);
+            return;
+          }
+        }
+      } else if (ev.kind === 'earthquake' && !ev.triggered && ev.timer >= 0.95 && ai.isOnFloor && Math.random() < smartRatio * 0.7) {
+        ai.vel.y = ai.jumpVelocity * 1.05;
+        ai.isOnFloor = false;
+        ai.jumpSequence += 1;
+        ai.jumpsRemaining = MAX_JUMPS - 1;
+        this.sound.playJump();
+        return;
+      } else if (ev.kind === 'wave' && Math.abs(ai.pos.z - ev.waveZ) < 6.5 && ev.waveZ < ai.pos.z && ai.isOnFloor && Math.random() < smartRatio * 0.65) {
+        ai.vel.y = ai.jumpVelocity * 1.12;
+        ai.isOnFloor = false;
+        ai.jumpSequence += 1;
+        ai.jumpsRemaining = MAX_JUMPS - 1;
+        this.sound.playJump();
+        return;
+      }
+    }
+
+    // 2) Proactive combo extensions: Uppercut jump-cancel & dash-cancel follow-up
+    if (ai.hasJumpCancel && Math.random() < smartRatio * 0.8) {
+      ai.hasJumpCancel = false;
+      ai.attackCooldown = 0;
+      ai.attackAnimTimer = 0;
+      ai.dashCancelWindow = 0;
+      ai.vel.y = ai.jumpVelocity * 1.12;
+      ai.isOnFloor = false;
+      ai.jumpSequence += 1;
+      ai.jumpsRemaining = Math.max(1, ai.jumpsRemaining);
+      this.sound.playJump();
+      return;
+    }
+
     const offEdge = Math.abs(ai.pos.x) > ARENA_HALF_W - 2.6 || Math.abs(ai.pos.z) > ARENA_HALF_D - 2.6;
     let moveX = target.pos.x - ai.pos.x;
     let moveZ = target.pos.z - ai.pos.z;
     const dist = Math.hypot(moveX, moveZ);
+
+    if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.42) {
+      this.performDodge(ai, moveX / Math.max(0.1, dist), moveZ / Math.max(0.1, dist), true);
+      return;
+    }
 
     if (offEdge) {
       moveX = -ai.pos.x;
@@ -5259,23 +5664,33 @@ export class KaijuArenaEngine {
     let diff = targetYaw - ai.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    ai.yaw += diff * 0.14;
+    ai.yaw += diff * 0.18;
 
     if (dist > 3.2 || offEdge) {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult, 0.15);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult, 0.15);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
     } else {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.42 * slowMult, 0.12);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.42 * slowMult, 0.12);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
     }
 
+    // 3) Parry or side-dash incoming hostile projectiles
     for (const p of this.projectiles) {
       if (p.shooter === ai) continue;
-      if (p.pos.distanceTo(ai.pos) < 5.0 && ai.isOnFloor && Math.random() < cfg.parryChance) {
-        ai.combatState = CombatState.PARRYING;
-        ai.stateTimer = 0.2;
-        ai.parryToShieldTimer = 0.2;
-        return;
+      if (p.pos.distanceTo(ai.pos) < 6.0 && ai.isOnFloor) {
+        if (Math.random() < cfg.parryChance) {
+          ai.combatState = CombatState.PARRYING;
+          ai.stateTimer = 0.2;
+          ai.parryToShieldTimer = 0.2;
+          return;
+        }
+        if (ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.35 * dt * 6) {
+          const perpX = -p.vel.z;
+          const perpZ = p.vel.x;
+          const pLen = Math.hypot(perpX, perpZ) || 1;
+          this.performDodge(ai, (perpX / pLen) * ai.aiStrafeSign, (perpZ / pLen) * ai.aiStrafeSign, false);
+          return;
+        }
       }
     }
 
@@ -5283,10 +5698,17 @@ export class KaijuArenaEngine {
       ai.aiTimer = cfg.aiDelayMin + Math.random() * cfg.aiDelaySpan;
       ai.aiStrafeSign = Math.random() < 0.5 ? -1 : 1;
       const roll = Math.random();
-      if (dist <= 3.7 && roll < cfg.attackChance) {
-        this.performComboOrDirectionalAttack(ai, roll < 0.14, roll > 0.36, false);
-      } else if (dist <= 4.6 && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
+      if (!ai.isOnFloor && dist <= 4.6 && roll < cfg.attackChance + 0.25) {
+        // Aerial juggle follow-up or meteor slam when opponent is lower
+        this.performComboOrDirectionalAttack(ai, false, target.pos.y + 1.2 < ai.pos.y, false);
+      } else if (dist <= 3.9 && roll < cfg.attackChance) {
+        const useUpper = roll < 0.18 && target.damagePercent < 95;
+        this.performComboOrDirectionalAttack(ai, useUpper, !useUpper && roll > 0.36, false);
+      } else if (dist <= 4.8 && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
         this.startHeavyAttack(ai);
+      } else if (dist > 6.0 && dist < 13.5 && ai.dashEnergy >= 45 && roll < 0.42 + smartRatio * 0.22) {
+        // Gap-closing directional dash
+        this.performDodge(ai, dirX, dirZ, false);
       } else if (dist > 6.5 && dist < 32.0 && roll < cfg.specialChance + 0.3) {
         this.performSpecialProjectile(ai);
       } else if (dist <= 3.5 && roll < cfg.attackChance + cfg.heavyChance + cfg.grabChance) {
@@ -5512,6 +5934,7 @@ export class KaijuArenaEngine {
       if (f.comboDisplayTimer <= 0) {
         f.comboCount = 0;
         f.comboDamage = 0;
+        f.airComboCount = 0;
       }
     }
 
@@ -5547,16 +5970,57 @@ export class KaijuArenaEngine {
       if (f.heavyChargeTimer <= 0) this.releaseHeavyAttack(f);
     }
 
+    if (f.tempInvulnTimer > 0) {
+      f.tempInvulnTimer = Math.max(0, f.tempInvulnTimer - dt);
+    }
+    if (f.dodgeTimer > 0) {
+      f.dodgeTimer = Math.max(0, f.dodgeTimer - dt);
+    }
+    if (f.dashCancelWindow > 0) {
+      f.dashCancelWindow = Math.max(0, f.dashCancelWindow - dt);
+    }
+    if (f.dashAttackBoostTimer > 0) {
+      f.dashAttackBoostTimer = Math.max(0, f.dashAttackBoostTimer - dt);
+    }
+    if (f.combatState !== CombatState.DODGING) {
+      const regenRate = f.isSprinting ? 14 : 38;
+      f.dashEnergy = Math.min(f.maxDashEnergy, f.dashEnergy + regenRate * dt);
+    }
+    const groundedSpeed = Math.hypot(f.vel.x, f.vel.z);
+    if (f.isOnFloor && this.phase === 'playing' && groundedSpeed > 2.6 && f.combatState === CombatState.NORMAL) {
+      f.footstepTimer -= dt;
+      if (f.footstepTimer <= 0) {
+        const heavyFactor =
+          f.species.speciesId === 'bramble_titan' || f.species.speciesId === 'pyroclast' ? 1.15 : 1.0;
+        f.footstepTimer = (f.isSprinting ? 0.24 : 0.42) * heavyFactor;
+        this.sound.playFootstep(f.species.speciesId, f.isSprinting, this.selectedArenaId);
+      }
+    } else if (!f.isOnFloor) {
+      f.footstepTimer = 0.08;
+    }
+    if (f.isSprinting && f.isOnFloor && groundedSpeed > f.walkSpeed * 1.1) {
+      f.sprintDustTimer -= dt;
+      if (f.sprintDustTimer <= 0) {
+        f.sprintDustTimer = 0.14;
+        this.spawnSmokePlume(_vecA.set(f.pos.x, f.pos.y + 0.15, f.pos.z), 0xcbd5e1, 2, 0.65, 1.8, 0.45, 0.45);
+      }
+    } else {
+      f.sprintDustTimer = 0;
+    }
+
     if (f.stateTimer > 0 && f.combatState !== CombatState.KNOCKED_DOWN && f.combatState !== CombatState.GETTING_UP) {
       f.stateTimer -= dt;
       if (f.stateTimer <= 0) {
-        f.isInvulnerable = false;
+        if (f.combatState === CombatState.DODGING || f.combatState === CombatState.HANGING_ON_LEDGE) {
+          f.tempInvulnTimer = 0;
+        }
         if (f.combatState === CombatState.SHIELD_BROKEN) f.shieldHealth = f.maxShieldHealth * 0.5;
         if (f.combatState !== CombatState.SHIELDING && f.combatState !== CombatState.GRABBED) {
           f.combatState = CombatState.NORMAL;
         }
       }
     }
+    this.syncFighterInvulnerability(f);
 
     if (f.guardHeld && f.combatState === CombatState.PARRYING) {
       f.parryToShieldTimer -= dt;
@@ -5578,7 +6042,8 @@ export class KaijuArenaEngine {
       if (f.ledgeHangTimer <= 0) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 1.1;
-        f.isInvulnerable = false;
+        f.tempInvulnTimer = 0;
+        this.syncFighterInvulnerability(f);
         f.vel.y = -2.5;
       }
     } else if (f.combatState === CombatState.KNOCKED_DOWN) {
@@ -5604,17 +6069,22 @@ export class KaijuArenaEngine {
         f.jumpsRemaining = MAX_JUMPS;
         f.recoveryAvailable = true;
         f.canAirDodge = true;
+        f.hasJumpCancel = false;
         f.meteorActive = false;
         f.tumbleAngle = 0;
         if (wasAirborne && impactVy > 6.5) this.applySquash(f, 1.22, 0.78, 1.22);
         if (wasAirborne && impactVy > 9.5) {
           f.landingRecoveryTimer = Math.max(f.landingRecoveryTimer, THREE.MathUtils.clamp(0.22 + impactVy * 0.012, 0.32, 0.5));
+          this.sound.playFootstep(f.species.speciesId, true, this.selectedArenaId);
+          this.spawnSmokePlume(_vecA.set(f.pos.x, f.pos.y + 0.15, f.pos.z), 0xcbd5e1, 3, 0.8, 2.3, 0.55, 0.5);
         }
         if (wasMeteor) {
           this.sound.playWallSlam();
-          this.screenShake = Math.max(this.screenShake, 0.58);
-          this.spawnShockRing(f.pos, 0xff9f1c, 5.4, 0.3);
-          this.damageNearbyProps(f.pos, 3.8, 38.0);
+          this.screenShake = Math.max(this.screenShake, 0.68);
+          this.spawnShockRing(f.pos, 0xff9f1c, 6.2, 0.34);
+          this.spawnGroundDecal(f.pos.x, f.pos.z, 'crack', 4.8);
+          this.spawnBouncingDebris(f.pos, 0x64748b, 5);
+          this.damageNearbyProps(f.pos, 4.8, 54.0);
         }
         if (f.combatState === CombatState.LAUNCHED) f.combatState = CombatState.NORMAL;
       } else if (targetGround < -10 || f.pos.y > targetGround + 0.1) {
@@ -5654,8 +6124,9 @@ export class KaijuArenaEngine {
           f.jumpsRemaining = MAX_JUMPS;
           f.recoveryAvailable = true;
           f.canAirDodge = true;
-          f.isInvulnerable = true;
+          f.tempInvulnTimer = Math.max(f.tempInvulnTimer, 0.65);
           f.stateTimer = 0.65;
+          this.syncFighterInvulnerability(f);
           this.spawnShockRing(_vecA.set(f.pos.x, 0.05, f.pos.z), 0x38bdf8, 2.8, 0.25);
           this.spawnFloatingDamage(f.pos, 'BORDE', '#7dd3fc');
           this.postBanner(f.isPlayer ? '¡SUJETO AL BORDE! ESPACIO/W: SUBIR' : '¡RIVAL EN EL BORDE!', '#7dd3fc');
@@ -6233,7 +6704,21 @@ export class KaijuArenaEngine {
     f.rig.shieldMesh.visible = f.combatState === CombatState.SHIELDING;
     f.rig.shieldMesh.scale.setScalar(THREE.MathUtils.lerp(0.55, 2.2, ratio));
     f.rig.parryRing.visible = f.combatState === CombatState.PARRYING;
-    if (f.rig.parryRing.visible) f.rig.parryRing.rotation.z += dt * 10;
+    if (f.rig.parryRing.visible) {
+      f.rig.parryRing.rotation.z += dt * 14;
+      const parryPulse = 1.08 + Math.sin(this.elapsedClock * 36) * 0.22;
+      f.rig.parryRing.scale.setScalar(parryPulse);
+    }
+    const isStaggered = f.combatState === CombatState.STAGGERED;
+    f.stunStarsGroup.visible = isStaggered;
+    if (isStaggered) {
+      f.stunStarsGroup.rotation.y += dt * 4.4;
+      f.stunStarsGroup.position.y = 4.1 + Math.sin(this.elapsedClock * 6.5) * 0.16;
+      f.stunStarsGroup.children.forEach((star, idx) => {
+        star.rotation.y += dt * 3.8;
+        star.position.y = Math.sin(this.elapsedClock * 8.0 + idx * 2.1) * 0.18;
+      });
+    }
 
     for (let i = 0; i < f.rig.hitFlashMaterials.length; i++) {
       const m = f.rig.hitFlashMaterials[i];
@@ -6251,12 +6736,16 @@ export class KaijuArenaEngine {
                   : f.combatState === CombatState.STAGGERED
                     ? 0xfacc15
                     : null;
+      const respawnBlinkOn =
+        f.respawnInvulnTimer > 0 && Math.floor(this.elapsedClock * 16) % 2 === 0;
       m.emissive.setHex(
         f.hitFlashTimer > 0
           ? 0xffffff
-          : statusTint !== null && Math.sin(this.elapsedClock * 18) > 0.3
-            ? statusTint
-            : f.rig.baseEmissiveColors[i]
+          : respawnBlinkOn
+            ? 0x7dd3fc
+            : statusTint !== null && Math.sin(this.elapsedClock * 18) > 0.3
+              ? statusTint
+              : f.rig.baseEmissiveColors[i]
       );
     }
 
@@ -6267,7 +6756,8 @@ export class KaijuArenaEngine {
 
     // Stage 11E: the skinned production GLB owns Pyroclast's visible pose. The old
     // procedural rig remains as the combat/hurt-volume reference and fallback.
-    f.pyroclastRuntime?.update({
+    const activeGlbRuntime = f.pyroclastRuntime ?? f.productionRuntime;
+    activeGlbRuntime?.update({
       dt,
       combatState: f.combatState,
       grounded: f.isOnFloor,
@@ -6291,7 +6781,20 @@ export class KaijuArenaEngine {
       localVelocityX: f.vel.x * Math.cos(f.yaw) - f.vel.z * Math.sin(f.yaw),
       localVelocityZ: f.vel.x * Math.sin(f.yaw) + f.vel.z * Math.cos(f.yaw),
       attackSide: pyroclastAttackSide,
-      specialActive: f.attackAnimTimer > 0 && (f.currentMoveLabel === 'Meteoro de Magma' || f.currentMoveLabel === 'Erupción Tectónica'),
+      specialActive: f.attackAnimTimer > 0 && (
+        f.currentMoveLabel === 'Meteoro de Magma' ||
+        f.currentMoveLabel === 'Erupción Tectónica' ||
+        f.currentMoveLabel === 'Pulso Eléctrico' ||
+        f.currentMoveLabel === 'Ventisca Glacial' ||
+        f.currentMoveLabel === 'Lanza de Hielo' ||
+        f.currentMoveLabel === 'Avalancha Polar' ||
+        f.currentMoveLabel === 'Orbe de Tinta Abisal' ||
+        f.currentMoveLabel === 'Maelstrom Abisal' ||
+        f.currentMoveLabel === 'Doble Orbe Hiper-Cian' ||
+        f.currentMoveLabel === 'Corte Supersónico' ||
+        f.currentMoveLabel === 'Bomba de Esporas' ||
+        f.currentMoveLabel === 'Martillo de Raíces'
+      ),
       moveLabel: f.currentMoveLabel,
       isGrabbing: Boolean(f.grabTarget),
       isGrabbed: f.combatState === CombatState.GRABBED,
@@ -6314,6 +6817,11 @@ export class KaijuArenaEngine {
       impactZone: f.impactZone,
       impactSide: f.impactSide,
     });
+    activeGlbRuntime?.setSurfaceFeedback(
+      f.hitFlashTimer > 0,
+      f.respawnInvulnTimer > 0,
+      this.elapsedClock,
+    );
 
     if (f.rubbleThrowPending) {
       this.syncPendingRubbleThrowProp(f);
@@ -6393,8 +6901,14 @@ export class KaijuArenaEngine {
     f.statusTimer = 0;
     f.inkBlindTimer = 0;
     f.combatState = CombatState.NORMAL;
-    f.isInvulnerable = true;
-    f.stateTimer = 1.0;
+    f.respawnInvulnTimer = 1.35;
+    f.tempInvulnTimer = 0;
+    f.stateTimer = 0;
+    f.hitFlashTimer = 0;
+    f.attackAnimTimer = 0;
+    f.rig.root.position.copy(f.pos);
+    f.rig.root.updateMatrixWorld(true);
+    this.syncFighterInvulnerability(f);
     this.spawnShockRing(_vecA.set(0, 0.5, 2.0), new THREE.Color(f.species.primaryColor).getHex(), 6.5, 0.45);
 
     if (this.gameMode !== 'practice' && f.stocks <= 0) {
@@ -7039,8 +7553,130 @@ export class KaijuArenaEngine {
     }
   }
 
+  private rebuildArenaWeather(arenaId: ArenaId): void {
+    if (this.weatherPoints) {
+      this.scene.remove(this.weatherPoints);
+      this.weatherPoints.geometry.dispose();
+      (this.weatherPoints.material as THREE.Material).dispose();
+      this.weatherPoints = null;
+      this.weatherVel = null;
+    }
+
+    const mode: 'ash' | 'spray' | 'snow' | 'pollen' | 'embers' | 'rain' =
+      arenaId === 'beach' ? 'spray' :
+      arenaId === 'mountains' ? 'snow' :
+      arenaId === 'farm' ? 'pollen' :
+      arenaId === 'volcano' ? 'embers' :
+      arenaId === 'harbor' ? 'rain' : 'ash';
+    this.weatherMode = mode;
+
+    const baseCount =
+      mode === 'rain' ? 320 :
+      mode === 'snow' ? 280 :
+      mode === 'embers' ? 240 :
+      mode === 'pollen' ? 180 : 190;
+    const count = this.isSoftwareGl ? Math.round(baseCount * 0.55) : baseCount;
+
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const half = this.weatherSpread * 0.5;
+
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      positions[idx] = (Math.random() - 0.5) * this.weatherSpread;
+      positions[idx + 1] = Math.random() * this.weatherHeight;
+      positions[idx + 2] = (Math.random() - 0.5) * this.weatherSpread;
+
+      if (mode === 'rain') {
+        velocities[idx] = -4.2;
+        velocities[idx + 1] = -24.0 - Math.random() * 6.0;
+        velocities[idx + 2] = 2.6;
+      } else if (mode === 'snow') {
+        velocities[idx] = -1.6 + Math.random() * 3.2;
+        velocities[idx + 1] = -2.8 - Math.random() * 2.2;
+        velocities[idx + 2] = -1.2 + Math.random() * 2.4;
+      } else if (mode === 'embers') {
+        velocities[idx] = -1.4 + Math.random() * 2.8;
+        velocities[idx + 1] = 2.4 + Math.random() * 3.6;
+        velocities[idx + 2] = -1.4 + Math.random() * 2.8;
+      } else if (mode === 'pollen') {
+        velocities[idx] = -0.8 + Math.random() * 1.6;
+        velocities[idx + 1] = 0.55 + Math.random() * 0.9;
+        velocities[idx + 2] = -0.8 + Math.random() * 1.6;
+      } else if (mode === 'spray') {
+        velocities[idx] = 3.2 + Math.random() * 2.0;
+        velocities[idx + 1] = -0.4 + Math.random() * 0.8;
+        velocities[idx + 2] = 1.6 + Math.random() * 1.4;
+      } else {
+        // City ash & haze motes
+        velocities[idx] = 1.8 + Math.random() * 1.6;
+        velocities[idx + 1] = -1.1 - Math.random() * 1.0;
+        velocities[idx + 2] = -0.6 + Math.random() * 1.2;
+      }
+      // Keep spawn bounds neatly initialized
+      if (Math.abs(positions[idx]) > half) positions[idx] = 0;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const color =
+      mode === 'embers' ? 0xff6b2b :
+      mode === 'pollen' ? 0xfde68a :
+      mode === 'rain' ? 0x93c5fd :
+      mode === 'snow' ? 0xf8fafc :
+      mode === 'spray' ? 0xe0f2fe : 0xcbd5e1;
+    const mat = new THREE.PointsMaterial({
+      color,
+      map: this.glowTex,
+      size: mode === 'snow' ? 0.62 : mode === 'embers' ? 0.58 : mode === 'rain' ? 0.44 : 0.48,
+      transparent: true,
+      opacity: mode === 'rain' ? 0.58 : mode === 'embers' ? 0.82 : mode === 'pollen' ? 0.72 : 0.52,
+      depthWrite: false,
+      blending: mode === 'embers' || mode === 'pollen' ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    this.weatherPoints = points;
+    this.weatherVel = velocities;
+    this.scene.add(points);
+  }
+
+  private updateArenaWeather(dt: number): void {
+    if (!this.weatherPoints || !this.weatherVel) return;
+    const posAttr = this.weatherPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const vel = this.weatherVel;
+    const half = this.weatherSpread * 0.5;
+    const t = this.elapsedClock;
+    const mode = this.weatherMode;
+
+    for (let i = 0; i < arr.length; i += 3) {
+      const sway = mode === 'snow' || mode === 'pollen' || mode === 'embers' ? Math.sin(t * 1.6 + i * 0.13) * 0.85 : 0;
+      arr[i] += (vel[i] + sway) * dt;
+      arr[i + 1] += vel[i + 1] * dt;
+      arr[i + 2] += vel[i + 2] * dt;
+
+      if (arr[i] > half) arr[i] -= this.weatherSpread;
+      else if (arr[i] < -half) arr[i] += this.weatherSpread;
+      if (arr[i + 2] > half) arr[i + 2] -= this.weatherSpread;
+      else if (arr[i + 2] < -half) arr[i + 2] += this.weatherSpread;
+
+      if (arr[i + 1] < 0) arr[i + 1] += this.weatherHeight;
+      else if (arr[i + 1] > this.weatherHeight) arr[i + 1] -= this.weatherHeight;
+    }
+    posAttr.needsUpdate = true;
+
+    // Subtle atmospheric pulse for volcano embers & harbor distant lightning
+    if (mode === 'pollen') {
+      (this.weatherPoints.material as THREE.PointsMaterial).opacity = 0.56 + Math.sin(t * 2.8) * 0.18;
+    } else if (mode === 'rain' && this.phase === 'playing' && Math.random() < dt * 0.12) {
+      this.hemiLight.intensity = this.baseHemiIntensity + 1.25;
+    }
+  }
+
   private startArenaEvent(): void {
     const id = this.selectedArenaId;
+    this.sound.playEventWarning();
     if (id === 'city') {
       const group = new THREE.Group();
       const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
@@ -7215,7 +7851,7 @@ export class KaijuArenaEngine {
     if (!this.activeEvent) {
       this.eventCooldownTimer -= dt;
       if (this.eventCooldownTimer <= 0) {
-        this.eventCooldownTimer = 21.0 + Math.random() * 5.0;
+        this.eventCooldownTimer = 15.0 + Math.random() * 5.0;
         this.startArenaEvent();
       }
       return;
@@ -7225,6 +7861,12 @@ export class KaijuArenaEngine {
     ev.timer += dt;
 
     if (ev.kind === 'airstrike') {
+      if (!ev.triggered) {
+        const pulse = 0.84 + Math.sin(ev.timer * 18.0) * 0.14;
+        ev.mesh.children.forEach((c) => {
+          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.22 - ev.timer * 0.25, 0.65, 1.22));
+        });
+      }
       if (ev.timer >= 1.9 && !ev.triggered) {
         ev.triggered = true;
         this.sound.playExplosion();
@@ -7238,7 +7880,7 @@ export class KaijuArenaEngine {
           this.spawnGroundDecal(t.x, t.z, 'scorch', 5.6);
           this.spawnBouncingDebris(p, 0x4b5563, 5);
           this.pushWaterRipple(t.x, t.z, 1.45);
-          this.damageNearbyProps(p, 5.5, 72.0);
+          this.damageNearbyProps(p, 6.2, 82.0);
           for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.6 && f.pos.y < 5.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.65, f.pos.z - t.z).normalize();
@@ -7248,6 +7890,12 @@ export class KaijuArenaEngine {
         }
       }
     } else if (ev.kind === 'volcano_eruption') {
+      if (!ev.triggered) {
+        const pulse = 0.86 + Math.sin(ev.timer * 19.0) * 0.14;
+        ev.mesh.children.forEach((c) => {
+          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.2 - ev.timer * 0.24, 0.68, 1.2));
+        });
+      }
       if (ev.timer >= 1.85 && !ev.triggered) {
         ev.triggered = true;
         this.sound.playExplosion();
@@ -7261,7 +7909,7 @@ export class KaijuArenaEngine {
           this.spawnGroundDecal(t.x, t.z, 'scorch', 6.0);
           this.spawnBouncingDebris(p, 0x2b1d1b, 6);
           this.pushWaterRipple(t.x, t.z, 1.65);
-          this.damageNearbyProps(p, 5.2, 65.0);
+          this.damageNearbyProps(p, 5.8, 76.0);
           for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.3 && f.pos.y < 5.2) {
               const dir = _vecC.set(f.pos.x - t.x, 0.72, f.pos.z - t.z).normalize();
@@ -7272,6 +7920,12 @@ export class KaijuArenaEngine {
         }
       }
     } else if (ev.kind === 'harbor_storm') {
+      if (!ev.triggered) {
+        const pulse = 0.85 + Math.sin(ev.timer * 22.0) * 0.15;
+        ev.mesh.children.forEach((c) => {
+          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.18 - ev.timer * 0.25, 0.68, 1.18));
+        });
+      }
       if (ev.timer >= 1.65 && !ev.triggered) {
         ev.triggered = true;
         this.sound.playClash();
@@ -7284,6 +7938,7 @@ export class KaijuArenaEngine {
           this.spawnGroundDecal(t.x, t.z, 'crack', 5.4);
           this.spawnBouncingDebris(p, 0x475569, 4);
           this.pushWaterRipple(t.x, t.z, 1.55);
+          this.damageNearbyProps(p, 5.6, 58.0);
           for (const f of this.getLivingFighters()) {
             if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.4 && f.pos.y < 6.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.58, f.pos.z - t.z).normalize();
@@ -7299,6 +7954,13 @@ export class KaijuArenaEngine {
       if (Math.random() < dt * 4.5) {
         this.pushWaterRipple((Math.random() - 0.5) * 32, ev.waveZ, 1.55);
       }
+      if (this.biome) {
+        for (const s of this.biome.structures) {
+          if (s.collapseState === 'intact' && Math.abs(s.pos.z - ev.waveZ) <= 2.8) {
+            this.damageStructure(s, s.pos, 32.0 * dt, _vecC.set(0, 0, 1));
+          }
+        }
+      }
       for (const f of this.getLivingFighters()) {
         if (Math.abs(f.pos.z - ev.waveZ) <= 3.0 && f.pos.y <= 3.6 && f.wallSlamCooldown <= 0) {
           f.wallSlamCooldown = 0.65;
@@ -7308,6 +7970,9 @@ export class KaijuArenaEngine {
       }
     } else if (ev.kind === 'earthquake') {
       this.screenShake = Math.max(this.screenShake, 0.36);
+      if (!ev.triggered) {
+        ev.mesh.scale.setScalar(0.9 + Math.sin(ev.timer * 20.0) * 0.08);
+      }
       if (ev.timer >= 1.5 && !ev.triggered) {
         ev.triggered = true;
         this.sound.playBuildingCollapse();
@@ -7324,7 +7989,7 @@ export class KaijuArenaEngine {
         if (this.biome) {
           for (const s of this.biome.structures) {
             if (s.collapseState === 'intact') {
-              this.damageStructure(s, s.pos, 35.0);
+              this.damageStructure(s, s.pos, 46.0);
             }
           }
         }
@@ -7335,6 +8000,13 @@ export class KaijuArenaEngine {
       if (Math.abs(ev.tornadoPos.x) > 22) ev.tornadoDir.x *= -1;
       if (Math.abs(ev.tornadoPos.z) > 22) ev.tornadoDir.z *= -1;
       ev.mesh.position.copy(ev.tornadoPos);
+      if (this.biome) {
+        for (const s of this.biome.structures) {
+          if (s.collapseState === 'intact' && Math.hypot(s.pos.x - ev.tornadoPos.x, s.pos.z - ev.tornadoPos.z) < 6.4) {
+            this.damageStructure(s, s.pos, 44.0 * dt, ev.tornadoDir);
+          }
+        }
+      }
       for (const f of this.getLivingFighters()) {
         const d = Math.hypot(f.pos.x - ev.tornadoPos.x, f.pos.z - ev.tornadoPos.z);
         if (d < 7.0) {
@@ -7471,6 +8143,7 @@ export class KaijuArenaEngine {
     this.updateStatusZones(dt);
     this.updatePowerUps(dt);
     this.updateArenaEvents(dt);
+    this.updateArenaWeather(realDelta);
     this.visualBudgetTimer -= realDelta;
     if (this.visualBudgetTimer <= 0) {
       this.visualBudgetTimer = 0.35;
@@ -7742,10 +8415,14 @@ export class KaijuArenaEngine {
 
   private updateCamera(realDelta: number): void {
     if (this.phase === 'select') {
-      if ((this.lobbyScreen === 'fighters' || this.selectPreviewTimer > 0) && this.player) {
-        this.selectPreviewTimer = Math.max(0, this.selectPreviewTimer - realDelta);
-        _camTargetPos.set(this.player.pos.x + 2.8, this.player.pos.y + 4.3, this.player.pos.z + 9.8);
-        _camTargetLook.set(this.player.pos.x, this.player.pos.y + 2.0, this.player.pos.z);
+      if (this.lobbyScreen === 'fighters' && this.player) {
+        const dist = 9.4 * this.previewZoom;
+        _camTargetPos.set(
+          this.player.pos.x + 1.4 * this.previewZoom,
+          this.player.pos.y + 3.55 * THREE.MathUtils.lerp(0.92, 1.08, (this.previewZoom - 0.72) / 0.73),
+          this.player.pos.z + dist,
+        );
+        _camTargetLook.set(this.player.pos.x, this.player.pos.y + 2.05, this.player.pos.z);
       } else {
         this.orbitAngle += realDelta * 0.14;
         const r = 34.0;
@@ -7756,20 +8433,50 @@ export class KaijuArenaEngine {
       const champ =
         this.getAllFighters().find((f) => f.id === this.winnerFighterId) ??
         (this.winner === 'enemy' ? this.enemy : this.player);
-      this.victoryOrbitAngle += realDelta * 0.62;
-      const vr = 12.0;
+      this.victoryOrbitAngle += realDelta * 0.72;
+      const vr = 9.8;
       _camTargetPos.set(
         champ.pos.x + Math.sin(this.victoryOrbitAngle) * vr,
-        champ.pos.y + 4.4,
+        champ.pos.y + 3.25 + Math.sin(this.victoryOrbitAngle * 0.6) * 0.55,
         champ.pos.z + Math.cos(this.victoryOrbitAngle) * vr
       );
-      _camTargetLook.set(champ.pos.x, champ.pos.y + 2.2, champ.pos.z);
+      _camTargetLook.set(champ.pos.x, champ.pos.y + 2.15, champ.pos.z);
     } else if (this.introTimer > 0) {
-      const p = 1.0 - THREE.MathUtils.clamp(this.introTimer / 2.65, 0, 1);
-      const angle = THREE.MathUtils.lerp(-1.15, 0.0, p);
-      const radius = THREE.MathUtils.lerp(18.0, 25.0, p);
-      _camTargetPos.set(Math.sin(angle) * radius, THREE.MathUtils.lerp(7.5, 13.5, p), 4.0 + Math.cos(angle) * radius);
-      _camTargetLook.set(0, 2.4, 4.0);
+      const introSpan = this.gameMode === 'challenge' ? 1.85 : 2.65;
+      const p = 1.0 - THREE.MathUtils.clamp(this.introTimer / introSpan, 0, 1);
+      // Smooth dramatic zoom-in sweep from rival across to player, pulling back to combat framing
+      if (p < 0.42) {
+        const t = p / 0.42;
+        const focus = this.enemy ? this.enemy.pos : _camCurrentLook;
+        _camTargetPos.set(
+          focus.x + THREE.MathUtils.lerp(7.5, 4.2, t),
+          focus.y + THREE.MathUtils.lerp(3.2, 4.2, t),
+          focus.z + THREE.MathUtils.lerp(8.5, 11.5, t)
+        );
+        _camTargetLook.set(focus.x, focus.y + 2.25, focus.z);
+      } else if (p < 0.78) {
+        const t = (p - 0.42) / 0.36;
+        const focus = this.player ? this.player.pos : _camCurrentLook;
+        _camTargetPos.set(
+          focus.x + THREE.MathUtils.lerp(-7.2, -3.5, t),
+          focus.y + THREE.MathUtils.lerp(3.1, 4.5, t),
+          focus.z + THREE.MathUtils.lerp(8.2, 12.2, t)
+        );
+        _camTargetLook.set(focus.x, focus.y + 2.2, focus.z);
+      } else {
+        const t = (p - 0.78) / 0.22;
+        const frame = calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W);
+        _camTargetPos.set(
+          THREE.MathUtils.lerp(-3.5 + this.player.pos.x, frame.x, t),
+          THREE.MathUtils.lerp(4.5, frame.y, t),
+          THREE.MathUtils.lerp(12.2 + this.player.pos.z, frame.z, t)
+        );
+        _camTargetLook.set(
+          THREE.MathUtils.lerp(this.player.pos.x, frame.lookX, t),
+          THREE.MathUtils.lerp(this.player.pos.y + 2.2, frame.lookY, t),
+          THREE.MathUtils.lerp(this.player.pos.z, frame.lookZ, t)
+        );
+      }
     } else if (this.finisherSlowMoActive) {
       _camTargetPos.set(this.finisherFocusPos.x + 2.2, Math.max(4.6, this.finisherFocusPos.y + 4.8), this.finisherFocusPos.z + 10.5);
       _camTargetLook.set(this.finisherFocusPos.x, this.finisherFocusPos.y + 1.8, this.finisherFocusPos.z);
@@ -7811,6 +8518,19 @@ export class KaijuArenaEngine {
       this.screenShake = Math.max(0, this.screenShake - realDelta * 3.2);
     }
 
+    const targetFov =
+      this.phase === 'playing' && this.player
+        ? this.player.combatState === CombatState.DODGING
+          ? 53.5
+          : this.player.isSprinting
+            ? 51.5
+            : 48
+        : 48;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, realDelta * 8));
+      this.camera.updateProjectionMatrix();
+    }
+
     this.camera.lookAt(_camCurrentLook);
   }
 
@@ -7822,10 +8542,13 @@ export class KaijuArenaEngine {
       damagePercent: f.damagePercent,
       shieldHealth: f.shieldHealth,
       maxShieldHealth: f.maxShieldHealth,
+      dashEnergy: Math.round(f.dashEnergy),
+      maxDashEnergy: f.maxDashEnergy,
       combatState: f.combatState,
       stocks: f.stocks,
       kos: f.kos,
       comboCount: f.comboCount,
+      airComboCount: f.airComboCount,
       currentMoveLabel: f.currentMoveLabel,
       lastHitLabel: f.lastHitLabel,
       jumpsRemaining: f.jumpsRemaining,
@@ -7942,6 +8665,7 @@ export class KaijuArenaEngine {
             ? 'Dummy'
             : `CPU · ${this.cpuDifficulty === 'easy' ? 'Fácil' : this.cpuDifficulty === 'normal' ? 'Normal' : this.cpuDifficulty === 'hard' ? 'Difícil' : 'Pesadilla'}`,
       muted: this.sound.muted,
+      autoPausedIdle: this.autoPausedIdle,
       webglError: this.webglError,
     });
   }
@@ -8015,6 +8739,12 @@ export class KaijuArenaEngine {
           this.sound.playCountdownTick(step === 0);
           if (step === 0) {
             this.postBanner('¡LUCHA!', '#4ade80');
+            this.sound.playRoar(this.player.species.speciesId, 0.9);
+            window.setTimeout(() => {
+              if (this.phase === 'playing') {
+                this.sound.playRoar(this.enemy.species.speciesId, 0.85);
+              }
+            }, 220);
           }
           this.emitSnapshot();
         }
@@ -8108,6 +8838,29 @@ export class KaijuArenaEngine {
             !sharedKeyboard,
             this.gameMode !== 'local_2p'
           );
+          const hasHumanInput =
+            Math.hypot(p1Frame.moveX, p1Frame.moveZ) > 0.15 ||
+            p1Frame.attackJustPressed ||
+            p1Frame.heavyJustPressed ||
+            p1Frame.specialJustPressed ||
+            p1Frame.grabJustPressed ||
+            p1Frame.dodgeJustPressed ||
+            p1Frame.jumpJustPressed ||
+            p1Frame.guardHeld ||
+            p1Frame.ultimateJustPressed ||
+            p1Frame.tauntJustPressed ||
+            p1Frame.runHeld;
+          if (hasHumanInput) {
+            this.inactivityTimer = 0;
+          } else if (this.gameMode !== 'practice' && this.gameMode !== 'local_2p' && this.introTimer <= 0) {
+            this.inactivityTimer += realDelta;
+            if (this.inactivityTimer >= 60) {
+              this.inactivityTimer = 0;
+              this.autoPausedIdle = true;
+              this.phase = 'paused';
+              this.emitSnapshot();
+            }
+          }
           this.applyActionFrame(this.player, p1Frame);
         }
 
@@ -8128,6 +8881,10 @@ export class KaijuArenaEngine {
 
         this.checkAttackClash();
         for (const f of this.getLivingFighters()) {
+          if (f.respawnInvulnTimer > 0) {
+            f.respawnInvulnTimer = Math.max(0, f.respawnInvulnTimer - realDelta);
+            this.syncFighterInvulnerability(f);
+          }
           this.updateFighterPhysics(f, dt);
         }
         // Sync all anatomical grips only after both fighters have evaluated
@@ -8146,12 +8903,16 @@ export class KaijuArenaEngine {
       }
     } else {
       this.inputManager.endFrame();
-      if (this.phase === 'select') {
+      if (this.phase === 'select' && this.lobbyScreen === 'fighters') {
         this.player.rig.bodyGroup.position.y = Math.sin(this.elapsedClock * 2.5) * 0.08;
         this.enemy.rig.bodyGroup.position.y = Math.sin(this.elapsedClock * 2.5 + 1.4) * 0.08;
-        if (this.selectPreviewTimer > 0) {
-          this.player.rig.root.rotation.y += realDelta * 1.15;
+        if (Math.abs(this.previewAngularVel) > 0.001) {
+          this.previewYawOffset += this.previewAngularVel * realDelta;
+          this.previewAngularVel *= Math.exp(-3.6 * realDelta);
+        } else if (this.previewSpinEnabled) {
+          this.previewYawOffset += realDelta * 0.72;
         }
+        this.player.rig.root.rotation.y = this.player.yaw + this.previewYawOffset;
       } else if (this.phase === 'match_over') {
         const champ = this.winner === 'enemy' ? this.enemy : this.player;
         const bob = Math.sin(this.elapsedClock * 5.2);
@@ -8164,12 +8925,14 @@ export class KaijuArenaEngine {
       }
     }
 
-    this.updateEffects(dt, realDelta);
-    this.updateImpactDebugVisuals(realDelta);
-    this.updateCamera(realDelta);
-    this.renderWaterPlanarReflection();
-
-    this.renderer.render(this.scene, this.camera);
+    const menuActive = this.phase === 'select' && this.lobbyScreen === 'menu';
+    if (!menuActive) {
+      this.updateEffects(dt, realDelta);
+      this.updateImpactDebugVisuals(realDelta);
+      this.updateCamera(realDelta);
+      this.renderWaterPlanarReflection();
+      this.renderer.render(this.scene, this.camera);
+    }
 
     this.snapshotTimer += realDelta;
     if (this.snapshotTimer >= 0.05) {
@@ -8218,6 +8981,13 @@ export class KaijuArenaEngine {
     for (const ef of this.extraFighters) this.disposeFighter(ef);
     this.extraFighters = [];
     if (this.biome) this.biome.dispose();
+    if (this.weatherPoints) {
+      this.scene.remove(this.weatherPoints);
+      this.weatherPoints.geometry.dispose();
+      (this.weatherPoints.material as THREE.Material).dispose();
+      this.weatherPoints = null;
+      this.weatherVel = null;
+    }
     if (this.skyTex) this.skyTex.dispose();
     this.smokeTex.dispose();
     this.glowTex.dispose();
@@ -8236,6 +9006,7 @@ export class KaijuArenaEngine {
     this.sharedDecalGeo.dispose();
     this.sharedAfterimageGeo.dispose();
     this.sharedChunkGeo.dispose();
+    this.sharedStunStarGeo.dispose();
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.domElement.remove();

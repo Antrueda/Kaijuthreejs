@@ -204,6 +204,133 @@ export class SoundEngine {
     src.stop(now + 0.22);
   }
 
+  public playFootstep(
+    speciesId: KaijuSpecies['speciesId'],
+    isSprint: boolean,
+    arenaId: ArenaId = 'city'
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const jitter = 0.92 + Math.random() * 0.16;
+    const weightBaseFreq =
+      speciesId === 'bramble_titan' ? 54 :
+      speciesId === 'pyroclast' ? 58 :
+      speciesId === 'frost_yeti' ? 62 :
+      speciesId === 'mecha_kong' ? 74 :
+      speciesId === 'abyss_kraken' ? 64 : 84;
+    const surfaceFilterFreq =
+      arenaId === 'harbor' ? 1450 :
+      arenaId === 'beach' ? 520 :
+      arenaId === 'farm' ? 600 :
+      arenaId === 'volcano' ? 980 :
+      arenaId === 'mountains' ? 1120 : 880;
+    const vol = this.gainFor('combat', isSprint ? 0.16 : 0.095);
+
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = speciesId === 'mecha_kong' ? 'triangle' : 'sine';
+    thud.frequency.setValueAtTime(weightBaseFreq * (isSprint ? 1.18 : 1.0) * jitter, now);
+    thud.frequency.exponentialRampToValueAtTime(24, now + (isSprint ? 0.11 : 0.085));
+    tg.gain.setValueAtTime(vol * 1.15, now);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + (isSprint ? 0.125 : 0.095));
+    thud.connect(tg).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.14);
+
+    if (this.noiseBuffer) {
+      const crunch = ctx.createBufferSource();
+      crunch.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = arenaId === 'harbor' ? 'bandpass' : 'lowpass';
+      filter.frequency.setValueAtTime(surfaceFilterFreq * jitter, now);
+      filter.frequency.exponentialRampToValueAtTime(160, now + 0.08);
+      if (arenaId === 'harbor') filter.Q.value = 2.0;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(vol * (isSprint ? 0.72 : 0.45), now);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+      crunch.connect(filter).connect(ng).connect(ctx.destination);
+      crunch.start(now);
+      crunch.stop(now + 0.1);
+    }
+  }
+
+  public playDashWind(speciesId: KaijuSpecies['speciesId'], isAir: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const duration = isAir ? 0.24 : 0.28;
+    const baseFreq =
+      speciesId === 'cyber_drake' ? 2100 :
+      speciesId === 'frost_yeti' ? 1650 :
+      speciesId === 'mecha_kong' ? 1400 :
+      speciesId === 'abyss_kraken' ? 880 :
+      speciesId === 'bramble_titan' ? 980 : 760;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(baseFreq * (isAir ? 1.2 : 1.0), now);
+    bp.frequency.exponentialRampToValueAtTime(220, now + duration);
+    bp.Q.value = speciesId === 'cyber_drake' ? 2.6 : 1.5;
+
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.001, now);
+    wg.gain.linearRampToValueAtTime(this.gainFor('combat', isAir ? 0.22 : 0.26), now + 0.035);
+    wg.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+    src.connect(bp).connect(wg).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+
+    const whoosh = ctx.createOscillator();
+    const og = ctx.createGain();
+    whoosh.type = speciesId === 'mecha_kong' || speciesId === 'cyber_drake' ? 'sawtooth' : 'triangle';
+    whoosh.frequency.setValueAtTime(isAir ? 360 : 210, now);
+    whoosh.frequency.exponentialRampToValueAtTime(58, now + duration * 0.85);
+    og.gain.setValueAtTime(this.gainFor('combat', speciesId === 'cyber_drake' ? 0.11 : 0.08), now);
+    og.gain.exponentialRampToValueAtTime(0.0008, now + duration * 0.9);
+    whoosh.connect(og).connect(ctx.destination);
+    whoosh.start(now);
+    whoosh.stop(now + duration);
+  }
+
+  public playAirComboPing(airComboCount: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const semitoneBoost = Math.min(8, Math.max(0, airComboCount - 1));
+    const freq = 440 * Math.pow(2, semitoneBoost / 12);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.24, now + 0.11);
+    gain.gain.setValueAtTime(this.gainFor('ui', 0.11), now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playEventWarning(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [540, 720].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.85, now + i * 0.11 + 0.09);
+      gain.gain.setValueAtTime(this.gainFor('events', 0.16), now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + i * 0.11 + 0.11);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.12);
+    });
+  }
+
   public playHit(intensity = 1, comboPitchBoost = 0): void {
     const ctx = this.ensureContext();
     if (!ctx || this.activeHitVoices >= this.maxHitVoices) return;
@@ -610,41 +737,122 @@ export class SoundEngine {
     this.playWallSlam();
   }
 
-  public playRoar(speciesId: KaijuSpecies['speciesId']): void {
+  public playRoar(speciesId: KaijuSpecies['speciesId'], intensity = 1.0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const clamped = Math.max(0.5, Math.min(1.6, intensity));
+    const dur = speciesId === 'abyss_kraken' || speciesId === 'bramble_titan' ? 0.72 : 0.58;
+    const baseGain = this.gainFor('combat', Math.min(0.32, 0.19 * clamped));
+
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    const formant = ctx.createBiquadFilter();
+    const masterGain = ctx.createGain();
+    formant.type = 'bandpass';
+    formant.Q.value = speciesId === 'mecha_kong' ? 3.2 : speciesId === 'cyber_drake' ? 2.4 : 1.6;
+
     if (speciesId === 'mecha_kong') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.linearRampToValueAtTime(92, now + 0.38);
+      // Metallic gorilla turbine roar
+      oscA.type = 'sawtooth';
+      oscB.type = 'square';
+      oscA.frequency.setValueAtTime(165, now);
+      oscA.frequency.exponentialRampToValueAtTime(86, now + dur);
+      oscB.frequency.setValueAtTime(332, now);
+      oscB.frequency.linearRampToValueAtTime(162, now + dur);
+      formant.frequency.setValueAtTime(620, now);
+      formant.frequency.exponentialRampToValueAtTime(280, now + dur);
     } else if (speciesId === 'cyber_drake') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(340, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.42);
+      // Piercing plasma-draconic screech
+      oscA.type = 'sawtooth';
+      oscB.type = 'triangle';
+      oscA.frequency.setValueAtTime(480, now);
+      oscA.frequency.exponentialRampToValueAtTime(145, now + dur);
+      oscB.frequency.setValueAtTime(720, now);
+      oscB.frequency.exponentialRampToValueAtTime(260, now + dur);
+      formant.frequency.setValueAtTime(1650, now);
+      formant.frequency.exponentialRampToValueAtTime(580, now + dur);
     } else if (speciesId === 'bramble_titan') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(105, now);
-      osc.frequency.linearRampToValueAtTime(64, now + 0.48);
+      // Deep earthen wooden horn bellow
+      oscA.type = 'triangle';
+      oscB.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(92, now);
+      oscA.frequency.linearRampToValueAtTime(56, now + dur);
+      oscB.frequency.setValueAtTime(138, now);
+      oscB.frequency.linearRampToValueAtTime(78, now + dur);
+      formant.frequency.setValueAtTime(340, now);
+      formant.frequency.exponentialRampToValueAtTime(165, now + dur);
     } else if (speciesId === 'frost_yeti') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(210, now);
-      osc.frequency.exponentialRampToValueAtTime(72, now + 0.5);
+      // Glacial alpine howl dropping to a heavy growl
+      oscA.type = 'sawtooth';
+      oscB.type = 'sine';
+      oscA.frequency.setValueAtTime(265, now);
+      oscA.frequency.exponentialRampToValueAtTime(360, now + dur * 0.25);
+      oscA.frequency.exponentialRampToValueAtTime(84, now + dur);
+      oscB.frequency.setValueAtTime(520, now);
+      oscB.frequency.exponentialRampToValueAtTime(160, now + dur);
+      formant.frequency.setValueAtTime(980, now);
+      formant.frequency.exponentialRampToValueAtTime(310, now + dur);
     } else if (speciesId === 'abyss_kraken') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(132, now);
-      osc.frequency.linearRampToValueAtTime(52, now + 0.52);
+      // Sub-aquatic leviathan horn resonance
+      oscA.type = 'triangle';
+      oscB.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(118, now);
+      oscA.frequency.exponentialRampToValueAtTime(44, now + dur);
+      oscB.frequency.setValueAtTime(176, now);
+      oscB.frequency.exponentialRampToValueAtTime(66, now + dur);
+      formant.frequency.setValueAtTime(420, now);
+      formant.frequency.exponentialRampToValueAtTime(125, now + dur);
     } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(125, now);
-      osc.frequency.exponentialRampToValueAtTime(52, now + 0.46);
+      // Pyroclast molten volcanic bellow
+      oscA.type = 'sawtooth';
+      oscB.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(132, now);
+      oscA.frequency.exponentialRampToValueAtTime(48, now + dur);
+      oscB.frequency.setValueAtTime(196, now);
+      oscB.frequency.exponentialRampToValueAtTime(72, now + dur);
+      formant.frequency.setValueAtTime(540, now);
+      formant.frequency.exponentialRampToValueAtTime(190, now + dur);
     }
-    gain.gain.setValueAtTime(this.gainFor('combat', 0.2), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.54);
+
+    masterGain.gain.setValueAtTime(0.001, now);
+    masterGain.gain.linearRampToValueAtTime(baseGain, now + 0.055);
+    masterGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    oscA.connect(formant);
+    oscB.connect(formant);
+    formant.connect(masterGain).connect(ctx.destination);
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + dur + 0.03);
+    oscB.stop(now + dur + 0.03);
+
+    // Subtle sub-bass chest rumble
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(82, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + dur);
+    sg.gain.setValueAtTime(baseGain * 0.72, now);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    sub.connect(sg).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + dur + 0.03);
+
+    // Breath gravel texture
+    if (this.noiseBuffer) {
+      const breath = ctx.createBufferSource();
+      breath.buffer = this.noiseBuffer;
+      const bf = ctx.createBiquadFilter();
+      bf.type = 'bandpass';
+      bf.frequency.setValueAtTime(speciesId === 'frost_yeti' || speciesId === 'cyber_drake' ? 1400 : 680, now);
+      bf.frequency.exponentialRampToValueAtTime(220, now + dur);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(baseGain * 0.52, now);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      breath.connect(bf).connect(ng).connect(ctx.destination);
+      breath.start(now);
+      breath.stop(now + dur + 0.03);
+    }
   }
 }
