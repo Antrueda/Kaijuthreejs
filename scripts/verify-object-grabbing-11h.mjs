@@ -6,8 +6,8 @@ const checks = [
   ['four fingertip contacts are defined', module.includes('V(-0.34, -0.12, 0.18)') && module.includes('V(0.34, -0.12, 0.18)')],
   ['hand grip resolves from animated arm', module.includes('rightArm.localToWorld') && engine.includes('resolveHandGrip(fighter.rig.rightArm')],
   ['pickup validates reach before consuming rubble', engine.includes('isObjectWithinGrabReach(_joltWorldPosition, objectContact') && engine.indexOf('isObjectWithinGrabReach(_joltWorldPosition, objectContact') < engine.indexOf('s.rubbleChunksLeft -= 1', engine.indexOf('private pickupRubble'))],
-  ['held object follows animated hand position and rotation', module.includes('resolveHeldObjectPose') && module.includes('rightArm.getWorldQuaternion') && engine.includes('resolveHeldObjectPose(') && engine.includes('_joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation)')],
-  ['pickup and carry use the same hand-space offset', engine.includes('gripProfile.halfExtents.z + 0.16') && engine.includes('updateClassicRubbleCarryVisual')],
+  ['held object follows production Hand.R position and rotation', module.includes('resolveHeldObjectPoseFromHand') && engine.includes('getRightHandWorldPose') && engine.includes('resolveHeldObjectPoseFromHand(') && engine.includes('_joltLocalQuaternion.copy(_joltWorldQuaternion).invert().multiply(_joltRotation)')],
+  ['pickup and carry use the same short Hand.R offset', engine.includes('Math.min(0.28, gripProfile.halfExtents.z * 0.35)') && engine.includes('updateClassicRubbleCarryVisual') && engine.includes('resolveHeldObjectPoseFromHand')],
   ['classic fallback remains available', engine.includes('updateClassicRubbleCarryVisual') && engine.includes('!this.joltPrototype.isReady')],
   ['existing throw path retains Jolt velocity transfer', engine.includes('physicalObjectPose?.velocity.x') && engine.includes('releaseHeldObject(f.id)')],
 ];

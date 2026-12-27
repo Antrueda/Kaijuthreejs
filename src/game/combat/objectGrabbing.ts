@@ -87,3 +87,17 @@ export function resolveHeldObjectPose(
   positionOut.copy(palmWorld).add(V(0, 0, forwardOffset).applyQuaternion(quaternionOut));
   return { position: positionOut, quaternion: quaternionOut };
 }
+
+
+/** Resolve a carried prop from the actual animated Hand.R bone frame. */
+export function resolveHeldObjectPoseFromHand(
+  handWorldPosition: THREE.Vector3,
+  handWorldQuaternion: THREE.Quaternion,
+  forwardOffset: number,
+  positionOut: THREE.Vector3,
+  quaternionOut: THREE.Quaternion,
+): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
+  quaternionOut.copy(handWorldQuaternion);
+  positionOut.copy(handWorldPosition).add(V(0, 0, forwardOffset).applyQuaternion(quaternionOut));
+  return { position: positionOut, quaternion: quaternionOut };
+}

@@ -473,6 +473,16 @@ export class PyroclastRuntimeController {
     this.previousGrounded = frame.grounded;
   }
 
+  /** Read the animated production Hand.R bone in world space for physical attachments. */
+  public getRightHandWorldPose(positionOut: THREE.Vector3, quaternionOut: THREE.Quaternion): boolean {
+    const hand = this.bones.get('Hand.R');
+    if (!hand) return false;
+    hand.updateWorldMatrix(true, false);
+    hand.getWorldPosition(positionOut);
+    hand.getWorldQuaternion(quaternionOut);
+    return true;
+  }
+
   public dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.visualRoot.children[0] ?? this.visualRoot);

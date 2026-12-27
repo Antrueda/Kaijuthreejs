@@ -14,7 +14,7 @@ import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactP
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
 import { canPerformAirRecovery } from './combat/recovery';
 import { JoltPrototypeBridge, type JoltBodyPose } from './physics/joltPrototype';
-import { getObjectGripProfile, isObjectWithinGrabReach, resolveHandGrip, resolveHeldObjectPose } from './combat/objectGrabbing';
+import { getObjectGripProfile, isObjectWithinGrabReach, resolveHandGrip, resolveHeldObjectPoseFromHand } from './combat/objectGrabbing';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
@@ -782,19 +782,31 @@ export class KaijuArenaEngine {
     fighter.tumbleAngle += pose.angularVelocity.z * 0.012;
   }
 
-  private getJoltHandAnchor(fighter: FighterEntity, out: THREE.Vector3): THREE.Vector3 {
+  private getJoltHandPose(
+    fighter: FighterEntity,
+    positionOut: THREE.Vector3,
+    quaternionOut: THREE.Quaternion,
+  ): void {
     fighter.rig.root.updateMatrixWorld(true);
-    // Both initial production rigs place the right palm/claw near this local
-    // point. Keeping the attachment on the hand avoids a floating torso tether.
-    return resolveHandGrip(fighter.rig.rightArm, fighter.species.speciesId, out);
+    // Pyroclast's visible production model is a separate skinned GLB. Its
+    // actual Hand.R bone is the only reliable attachment frame; rightArm is
+    // merely the procedural Shoulder.R collision pivot and is NOT the hand.
+    if (fighter.pyroclastRuntime?.getRightHandWorldPose(positionOut, quaternionOut)) return;
+    resolveHandGrip(fighter.rig.rightArm, fighter.species.speciesId, positionOut);
+    fighter.rig.rightArm.getWorldQuaternion(quaternionOut);
+  }
+
+  private getJoltHandAnchor(fighter: FighterEntity, out: THREE.Vector3): THREE.Vector3 {
+    this.getJoltHandPose(fighter, out, _joltRotation);
+    return out;
   }
 
   private updateClassicRubbleCarryVisual(fighter: FighterEntity): void {
     if (!fighter.carryingRubble || this.joltPrototype.hasHeldObject(fighter.id)) return;
-    this.getJoltHandAnchor(fighter, _joltWorldPosition);
+    this.getJoltHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
     const gripProfile = getObjectGripProfile(fighter.species.speciesId);
-    resolveHeldObjectPose(
-      fighter.rig.rightArm, _joltWorldPosition, gripProfile.halfExtents.z + 0.16,
+    resolveHeldObjectPoseFromHand(
+      _joltWorldPosition, _joltWorldQuaternion, Math.min(0.28, gripProfile.halfExtents.z * 0.35),
       _joltWorldPosition, _joltRotation,
     );
     fighter.rig.root.updateMatrixWorld(true);
@@ -825,8 +837,7 @@ export class KaijuArenaEngine {
         this.joltPrototype.updateCharacterGrabAnchor(fighter.id, _joltWorldPosition, fighter.yaw, deltaTime);
       }
       if (!fighter.carryingRubble || !this.joltPrototype.hasHeldObject(fighter.id)) continue;
-      this.getJoltHandAnchor(fighter, _joltWorldPosition);
-      fighter.rig.rightArm.getWorldQuaternion(_joltWorldQuaternion);
+      this.getJoltHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion);
       this.joltPrototype.updateHeldObjectAnchor(
         fighter.id, _joltWorldPosition, fighter.yaw, deltaTime, _joltWorldQuaternion,
       );
@@ -3122,7 +3133,7 @@ export class KaijuArenaEngine {
   }
 
   private pickupRubble(f: FighterEntity, s: BuiltStructure): void {
-    this.getJoltHandAnchor(f, _joltWorldPosition);
+    this.getJoltHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
     const gripProfile = getObjectGripProfile(f.species.speciesId);
     const objectContact = _vecA.set(s.pos.x, s.rubbleHeight + 0.5, s.pos.z);
     if (!isObjectWithinGrabReach(_joltWorldPosition, objectContact, f.species.speciesId)) return;
@@ -3131,8 +3142,8 @@ export class KaijuArenaEngine {
     f.rubbleMesh.visible = true;
     // The object's front face meets the palm at the species-specific grip depth.
     const objectWorldPosition = new THREE.Vector3();
-    resolveHeldObjectPose(
-      f.rig.rightArm, _joltWorldPosition, gripProfile.halfExtents.z + 0.16,
+    resolveHeldObjectPoseFromHand(
+      _joltWorldPosition, _joltWorldQuaternion, Math.min(0.28, gripProfile.halfExtents.z * 0.35),
       objectWorldPosition, _joltRotation,
     );
     _joltLocalPosition.copy(objectWorldPosition);

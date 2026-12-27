@@ -35,7 +35,7 @@ check('character grab attaches at the shared world hand point', bridge.includes(
 check('held rubble remains a dynamic body', bridge.includes('new Jolt.BoxShape(halfExtents, 0.05, null)') && bridge.includes('Jolt.EMotionType_Dynamic'));
 check('held rubble attaches at the shared world hand point', bridge.includes('createConstraint(anchorBody, objectBody, anchorPosition)'));
 check('hand anchors follow the animated palm', engine.includes('resolveHandGrip(fighter.rig.rightArm') && engine.includes('updateCharacterGrabAnchor') && engine.includes('updateHeldObjectAnchor'));
-check('rubble follows animated hand position and orientation', engine.includes('resolveHeldObjectPose(') && engine.includes('updateHeldObjectAnchor(') && engine.includes('_joltWorldQuaternion'));
+check('rubble follows production Hand.R position and orientation', engine.includes('getRightHandWorldPose') && engine.includes('resolveHeldObjectPoseFromHand(') && engine.includes('updateHeldObjectAnchor(') && engine.includes('_joltWorldQuaternion'));
 check('physics is stepped only while a tether is active', bridge.includes('get hasActiveInteractions') && bridge.includes('!this.hasActiveInteractions'));
 check('engine skips Jolt updates when there are no active interactions', engine.includes('!this.joltPrototype.hasActiveInteractions'));
 check('fixed-step simulation is capped at one substep', bridge.includes('const FIXED_STEP = 1 / 60') && bridge.includes('const MAX_SUBSTEPS = 1') && bridge.includes('steps < MAX_SUBSTEPS'));

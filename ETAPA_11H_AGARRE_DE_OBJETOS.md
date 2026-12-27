@@ -54,3 +54,8 @@ npm run build
 - La pose de los dedos sigue siendo una referencia de contacto; el cierre geométrico de falanges y la deformación real de la mano quedan como mejora posterior del rig.
 
 La validación estática no sustituye la comprobación visual en navegador: debe revisarse la roca con Pyroclast en reposo, caminando, girando, saltando y lanzando.
+
+
+## Hotfix 11H.2 — Anclaje al hueso real Hand.R
+
+Pyroclast ahora usa la posición y orientación mundiales del hueso `Hand.R` del GLB de producción. El pivote procedural `rightArm` corresponde a `Shoulder.R`, no a la mano; usarlo como palma provocaba el desplazamiento observado. La recogida, el transporte clásico y el ancla Jolt comparten el marco `Hand.R` y un offset corto. Validación visual y compilación pendientes.
