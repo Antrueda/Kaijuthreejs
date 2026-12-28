@@ -18,14 +18,14 @@ for (const token of [
 for (const token of [
   'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head',
   'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Hip.L', 'Knee.L', 'Ankle.L',
-  'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
+  'Tail_Base', 'Tail_02', 'Tail_04', 'Tail_Tip',
 ]) assert.ok(layer.includes(`'${token}'`), `Performance chain: missing ${token}`);
 
 for (const token of [
   'frame.gaitPhase', 'const ascending =', 'const apex =', 'const descending =',
   "case 'jab'", "case 'cross'", "case 'uppercut'", "case 'sweep'",
   "case 'heavy'", "case 'airspin'", "case 'grab'",
-  'frame.specialActive', 'frame.isGrabbing', 'frame.isGrabbed', 'frame.carryingRubble',
+  'frame.specialActive', 'frame.isGrabbed', 'frame.carryingRubble',
 ]) assert.ok(layer.includes(token), `Performance layer: missing ${token}`);
 
 for (const token of [

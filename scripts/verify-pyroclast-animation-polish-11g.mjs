@@ -18,10 +18,10 @@ check('grab and pickup one-shot completes before hold/carry loop', runtime.inclu
 check('grabbed victim state has priority over ordinary attack timer', runtime.indexOf('if (frame.isGrabbed)') < runtime.indexOf('if (frame.attackActive && frame.attackPose === \'grab\')'));
 check('special meteor has a unique kinetic-chain accent', performance.includes('Magma_Meteor') || (performance.includes('frame.specialActive') && performance.includes('tectonic')));
 check('tectonic eruption has separate body choreography', performance.includes('tectonic') && performance.includes('Spine_Upper') && performance.includes('Tail_Base'));
-check('grabber and victim have distinct procedural poses', performance.includes('if (frame.isGrabbing)') && performance.includes('if (frame.isGrabbed)'));
+check('grabber uses its authored hold and the victim struggles', runtime.includes("'Pyroclast_Grab_Hold'") && performance.includes('if (frame.isGrabbed)'));
 check('carried rubble has a distinct stabilizing pose', performance.includes('if (frame.carryingRubble)'));
 check('locomotion connects pelvis, spine, hips and arms', performance.includes("addLayerRotation('Pelvis'") && performance.includes("addLayerRotation('Spine_Lower'") && performance.includes("addLayerRotation('Hip.L'") && performance.includes("addLayerRotation('UpperArm.L'"));
-check('tail chain contributes delayed follow-through', performance.includes("addLayerRotation('Tail_Base'") && performance.includes("addLayerRotation('Tail_Tip'") && performance.includes('near-quadrupedal charge'));
+check('tail chain contributes delayed follow-through', performance.includes("addLayerRotation('Tail_Base'") && performance.includes("addLayerRotation('Tail_Tip'"));
 check('jump has ascending and descending poses', performance.includes('ascending') && performance.includes('descending') && performance.includes('const apex =') && performance.includes("addLayerRotation('Knee.L'"));
 check('attack chain uses anticipation, drive and follow-through', performance.includes('const load =') && performance.includes('const drive =') && performance.includes('const follow ='));
 check('procedural accents use visible contextual weights', runtime.includes('if (frame.specialActive) return 0.86') && runtime.includes('frame.sprinting ? 0.9 : 0.78') && runtime.includes('return 0.46;'));

@@ -1,4 +1,4 @@
-// Plays the real clips of the six kaijus and checks that damage lands when the blow is at the rival.
+// Plays the real clips of the six kaijus: damage lands when the blow is at the rival, loops close, and each stands its own way.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
@@ -9,7 +9,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url));
 const js = ts.transpileModule(read('src/game/combat/strikeTiming.ts').toString(), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { STRIKE_DELAY, SPECIAL_DELAY, HEAVY_CHARGE, planStrikeClip } =
+const { STRIKE_DELAY, GRAB_THROW_DELAY, GRAB_SLAM_DELAY, HEAVY_CHARGE, planStrikeClip } =
   await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 
 const TOLERANCE = 0.03;
@@ -25,13 +25,13 @@ const moves = [
   ['Attack_Tail_Sweep', 0.26, STRIKE_DELAY.sweep, ['Tail_Tip']], ['Attack_Lunge', 0.28, STRIKE_DELAY.lunge, hands],
   ['Attack_Airspin', 0.28, STRIKE_DELAY.airspin, hands], ['Special_Magma_Meteor', 0.34, STRIKE_DELAY.meteor, hands],
   ['Attack_Heavy_Slam', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands],
-  ['Special_Magma_Meteor', 0.4, SPECIAL_DELAY, hands],
+  ['Grab_Throw', 0.52, GRAB_THROW_DELAY, hands], ['Grab_Slam', 0.66, GRAB_SLAM_DELAY, hands],
   // Pyroclast's heavy: the eruption comes when the raised hands slam down and back.
   ['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands, -1],
 ];
 
 // Clips that only one kaiju has replace the shared ones for it.
-const own = { MechaKong: [['Special_Tesla', 0.4, SPECIAL_DELAY, hands], ['Ultimate', 0.72, 0.065, hands]] };
+const own = { MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]] };
 
 /** Skeleton and clips only: Node cannot decode the textures. */
 async function loadRig(file) {
@@ -50,6 +50,8 @@ async function loadRig(file) {
 }
 
 let worst = 0;
+const stances = [];
+const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) => {
   const { scene, animations } = await loadRig(file);
   const out = [];
@@ -78,8 +80,25 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     }
     out.push([suffix, gap]);
   }
+  assert.ok(kaiju === 'MechaKong' || animations.some((c) => c.name.endsWith('Special_Launch')), `${kaiju}: falta su disparo`);
+  const pose = (suffix, at) => {
+    const clip = animations.find((c) => c.name.endsWith(suffix));
+    const mixer = new THREE.AnimationMixer(scene);
+    mixer.clipAction(clip).play();
+    mixer.setTime(at * (clip.duration - 1e-4));
+    scene.updateMatrixWorld(true);
+    return ['Head', ...hands].flatMap((name) =>
+      scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)).getWorldPosition(new THREE.Vector3()).toArray());
+  };
+  for (const loop of ['Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle']) {
+    assert.ok(distance(pose(loop, 0), pose(loop, 1)) < 0.03, `${kaiju} ${loop}: el ciclo da un salto`);
+  }
+  stances.push([kaiju, pose('Idle_Threat', 0)]);
   return [kaiju, out];
 }));
+for (const [a, poseA] of stances) for (const [b, poseB] of stances) {
+  assert.ok(a === b || distance(poseA, poseB) > 0.3, `${a} y ${b} tienen la misma postura`);
+}
 for (const [kaiju, out] of rows) for (const [suffix, gap] of out) {
   worst = Math.max(worst, gap);
   assert.ok(gap <= TOLERANCE, `${kaiju} ${suffix}: el daño y el golpe visible difieren ${gap.toFixed(3)} s`);

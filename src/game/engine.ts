@@ -11,7 +11,7 @@ import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRol
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import { getKaijuMoves, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
-import { HEAVY_CHARGE, SPECIAL_DELAY, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
+import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
@@ -886,6 +886,9 @@ export class KaijuArenaEngine {
     quaternionOut: THREE.Quaternion,
   ): void {
     this.getJoltHandPose(fighter, positionOut, quaternionOut);
+    if (fighter.grabTarget && fighter.species.speciesId !== 'bramble_titan') {
+      (fighter.pyroclastRuntime ?? fighter.productionRuntime)?.getTwoHandWorldPosition(positionOut);
+    }
     _characterGripOffsetWorld.copy(_characterGripPalmOffset).applyQuaternion(quaternionOut);
     positionOut.add(_characterGripOffsetWorld);
   }
@@ -915,7 +918,9 @@ export class KaijuArenaEngine {
       .applyMatrix4(victim.rig.bodyGroup.matrix)
       .multiply(victim.rig.root.scale)
       .applyAxisAngle(_upAxis, victimYaw);
-    victim.pos.copy(_joltWorldPosition).sub(_vecD);
+    // Reel the rival in during the reach instead of teleporting them to the hands.
+    const reel = Math.min(1, (GRAB_HOLD_DURATION - fighter.grabHoldTimer) / 0.2);
+    victim.pos.lerp(_vecC.copy(_joltWorldPosition).sub(_vecD), reel);
 
     const dx = victim.pos.x - fighter.pos.x;
     const dz = victim.pos.z - fighter.pos.z;
@@ -4341,6 +4346,8 @@ export class KaijuArenaEngine {
     f.rig.root.updateMatrixWorld(true);
     this.getCharacterGripHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
     const grabAnchor = _joltWorldPosition;
+    // Always grip at waist height, wherever the idle hands are, so the lift clears the ground.
+    grabAnchor.y = other.pos.y + 1.0;
     // Reuse the live anatomical hurt volumes to choose the actual body surface
     // reached by the grabbing hand. 11I.2 will use this saved contact to pose
     // the victim's corresponding limb/torso attachment.
@@ -4373,21 +4380,6 @@ export class KaijuArenaEngine {
     f.rig.grabArrow.visible = true;
 
     const victimFacingYaw = f.yaw + Math.PI;
-    // Snap the victim root so the selected anatomical surface begins at the
-    // actual palm anchor. The same local contact is maintained in the classic
-    // fallback on every frame, while Jolt can constrain the same world point.
-    other.rig.bodyGroup.updateMatrix();
-    _vecD.copy(f.grabTargetContactLocal)
-      .applyMatrix4(other.rig.bodyGroup.matrix)
-      .multiply(other.rig.root.scale)
-      .applyAxisAngle(_upAxis, victimFacingYaw);
-    other.pos.copy(grabAnchor).sub(_vecD);
-    const otherOnPlateau =
-      Math.abs(other.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(other.pos.z) <= ARENA_HALF_D + 0.55;
-    const otherFloorY = otherOnPlateau ? Math.max(0, other.supportY) : -0.8;
-    if (other.pos.y < otherFloorY) {
-      other.pos.y = otherFloorY;
-    }
     other.yaw = victimFacingYaw;
     other.rig.root.position.copy(other.pos);
     other.rig.root.rotation.y = victimFacingYaw;
@@ -4416,6 +4408,18 @@ export class KaijuArenaEngine {
   }
 
   private releaseGrabThrow(f: FighterEntity): void {
+    if (!f.grabTarget || f.pendingStrike) return;
+    if (Math.hypot(f.grabThrowDirX, f.grabThrowDirZ) >= 0.1) {
+      f.yaw = Math.atan2(f.grabThrowDirX, f.grabThrowDirZ);
+    }
+    f.attackPose = 'finisher';
+    f.attackAnimDuration = 0.52;
+    f.attackAnimTimer = 0.52;
+    f.currentMoveLabel = 'Lanzamiento';
+    this.beginStrike(f, GRAB_THROW_DELAY, 'Grab_Throw', () => this.landGrabThrow(f));
+  }
+
+  private landGrabThrow(f: FighterEntity): void {
     const victim = f.grabTarget;
     if (!victim) return;
 
@@ -4426,29 +4430,15 @@ export class KaijuArenaEngine {
     this.clearGrabContact(f);
     this.clearGrappleMeters(f, victim);
     f.rig.grabArrow.visible = false;
-    f.attackPose = 'finisher';
-    this.beginStrike(f, 0, null, null);
-    f.attackAnimDuration = 0.3;
-    f.attackAnimTimer = 0.3;
-    f.currentMoveLabel = 'Lanzamiento';
 
-    let tx = f.grabThrowDirX;
-    let tz = f.grabThrowDirZ;
-    const hLen = Math.hypot(tx, tz);
-    if (hLen < 0.1) {
-      tx = Math.sin(f.yaw);
-      tz = Math.cos(f.yaw);
-    } else {
-      tx /= hLen;
-      tz /= hLen;
-    }
+    const tx = Math.sin(f.yaw);
+    const tz = Math.cos(f.yaw);
 
     let elev = 0.42;
     if (f.grabUpHeld) elev = 0.88;
     else if (f.grabDownHeld) elev = 0.18;
 
     const throwDir = _vecC.set(tx, elev, tz).normalize();
-    f.yaw = Math.atan2(tx, tz);
     victim.combatState = CombatState.NORMAL;
     victim.respawnInvulnTimer = 0;
     victim.tempInvulnTimer = 0;
@@ -4490,6 +4480,15 @@ export class KaijuArenaEngine {
   }
 
   private performGrappleSlam(f: FighterEntity): void {
+    if (!f.grabTarget || f.pendingStrike) return;
+    f.attackPose = 'heavy';
+    f.attackAnimDuration = 0.66;
+    f.attackAnimTimer = 0.66;
+    f.currentMoveLabel = 'Derribo de agarre';
+    this.beginStrike(f, GRAB_SLAM_DELAY, 'Grab_Slam', () => this.landGrappleSlam(f));
+  }
+
+  private landGrappleSlam(f: FighterEntity): void {
     const victim = f.grabTarget;
     if (!victim) return;
 
@@ -4517,11 +4516,6 @@ export class KaijuArenaEngine {
     this.clearGrabContact(f);
     this.clearGrappleMeters(f, victim);
     f.rig.grabArrow.visible = false;
-    f.attackPose = 'heavy';
-    f.attackAnimDuration = 0.62;
-    this.beginStrike(f, 0, null, null);
-    f.attackAnimTimer = 0.62;
-    f.currentMoveLabel = 'Derribo de agarre';
     victim.combatState = CombatState.NORMAL;
     victim.respawnInvulnTimer = 0;
     victim.tempInvulnTimer = 0;
@@ -4548,7 +4542,8 @@ export class KaijuArenaEngine {
     f.attackAnimDuration = 0.4;
     f.attackAnimTimer = 0.4;
     f.attackPose = 'jab';
-    this.beginStrike(f, SPECIAL_DELAY, getKaijuMoves(f.species.speciesId).specialClip, () => this.launchSpecialProjectile(f));
+    this.beginStrike(f, 0, getKaijuMoves(f.species.speciesId).specialClip, null);
+    this.launchSpecialProjectile(f);
   }
 
   private launchSpecialProjectile(f: FighterEntity): void {

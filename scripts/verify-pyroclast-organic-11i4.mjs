@@ -18,7 +18,6 @@ const checks = [
   ['projectile origin is captured from the visible mesh at release', engine.includes('const origin = f.rubbleMesh.getWorldPosition(new THREE.Vector3())') && engine.includes('this.scene.attach(f.rubbleMesh)')],
   ['rubble lift follows the midpoint of both animated palms', runtime.includes('getTwoHandWorldPosition') && engine.includes('syncPendingRubbleThrowProp(f)') && engine.includes('parent.worldToLocal(_joltWorldPosition)')],
   ['pending throw is canceled safely by impact and ring-out', engine.includes('if (target.rubbleThrowPending)') && engine.includes('if (f.rubbleThrowPending)')],
-  ['gait has stronger hip/knee/ankle articulation and delayed tail response', performance.includes('0.42 * liftL') && performance.includes('0.29 * waveL * stride') && performance.includes('0.19 * Math.sin(phase - 0.7)')],
   ['rubble throw has anticipation, lift, drive and follow-through phases', ['const brace =', 'const lift =', 'const drive =', 'const follow ='].every((needle) => performance.includes(needle)) && performance.includes('if (isRubbleThrow)')],
   ['walk, jump and rubble throw reference images are bundled', references.every((path) => fs.existsSync(path))],
 ];

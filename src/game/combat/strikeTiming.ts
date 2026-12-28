@@ -11,7 +11,9 @@ export const STRIKE_DELAY: Record<StrikePose, number> = {
   sweep: 0.09,
   finisher: 0.12,
 };
-export const SPECIAL_DELAY = 0.12;
+/** A held rival is lifted first, then thrown or smashed when the clip gets there. */
+export const GRAB_THROW_DELAY = 0.16;
+export const GRAB_SLAM_DELAY = 0.26;
 /** The heavy blow winds up during its charge and lands when the charge ends. */
 export const HEAVY_CHARGE = 0.22;
 
@@ -26,6 +28,9 @@ const CLIP_CONTACT: Record<string, number> = {
   Attack_Airspin: 0.4,
   Attack_Heavy_Slam: 0.41,
   Special_Magma_Meteor: 0.32,
+  Special_Launch: 0,
+  Grab_Throw: 0.386,
+  Grab_Slam: 0.366,
   Special_Tesla: 0.32,
   Ultimate: 0.19,
   Special_Tectonic_Eruption: 0.6,

@@ -106,6 +106,7 @@ export class PyroclastRuntimeController {
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly hands = new Map<string, THREE.Object3D>();
   private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   private currentKey = '';
   private currentAction: THREE.AnimationAction | null = null;
@@ -159,6 +160,13 @@ export class PyroclastRuntimeController {
       'Hip.R', 'Knee.R', 'Ankle.R', 'Toe1.R', 'Toe2.R', 'Toe3.R',
       'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
     ];
+    // GLTFLoader drops the dot from node names ("Hand.R" is "HandR" in the scene).
+    // shortcut: the additive layer below still only reaches the central bones; its limb accents were
+    // tuned without ever being visible, so enable them only together with a visual review.
+    for (const name of ['Hand.L', 'Hand.R']) {
+      const hand = clonedScene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
+      if (hand) this.hands.set(name, hand);
+    }
     for (const name of jointNames) {
       const bone = clonedScene.getObjectByName(name);
       if (bone) {
@@ -263,6 +271,18 @@ export class PyroclastRuntimeController {
     this.play(name, false, THREE.MathUtils.clamp(rate, 0.78, 1.72), true);
   }
 
+  private playStrike(frame: PyroclastRuntimeFrame): void {
+    this.jumpTakeoffActive = false;
+    const suffix = frame.attackClip ?? clipNameForAttack(frame.attackPose).replace('Pyroclast_', '');
+    const attackName = `Pyroclast_${suffix}`;
+    if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
+      const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
+      this.play(attackName, false, plan.rate, true, plan.startTime, Math.max(0.045, frame.strikeDelay * 0.6));
+    }
+    this.lastAttackSequence = frame.attackSequence;
+    this.attackProgressPrevious = frame.attackProgress;
+  }
+
   private chooseAction(frame: PyroclastRuntimeFrame): void {
     const justLeftGround = this.previousGrounded && !frame.grounded;
     const justLanded = !this.previousGrounded && frame.grounded;
@@ -303,6 +323,11 @@ export class PyroclastRuntimeController {
       return;
     }
 
+    // A throw or slam starts while the rival is still held.
+    if (frame.attackActive && frame.attackClip?.startsWith('Grab_')) {
+      this.playStrike(frame);
+      return;
+    }
     // Start the reach/pickup action before the sustained grab/carry loop takes over.
     if (frame.attackActive && frame.attackPose === 'grab') {
       const pickup = frame.carryingRubble;
@@ -330,11 +355,8 @@ export class PyroclastRuntimeController {
       return;
     }
 
-    const normalizedMoveLabel = frame.moveLabel.toLowerCase();
-    if (frame.attackActive && (normalizedMoveLabel.includes('lanzamiento') || normalizedMoveLabel.includes('roca lanzada'))) {
-      const throwName = normalizedMoveLabel.includes('roca')
-        ? 'Pyroclast_Rubble_Throw'
-        : 'Pyroclast_Grab_Throw';
+    if (frame.attackActive && frame.moveLabel.toLowerCase().includes('roca lanzada')) {
+      const throwName = 'Pyroclast_Rubble_Throw';
       const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
       if (this.currentKey !== throwName || restarted) this.playOneShotForDuration(throwName, frame.attackDuration);
       this.attackProgressPrevious = frame.attackProgress;
@@ -367,15 +389,7 @@ export class PyroclastRuntimeController {
     }
 
     if (frame.attackActive) {
-      this.jumpTakeoffActive = false;
-      const suffix = frame.attackClip ?? clipNameForAttack(frame.attackPose).replace('Pyroclast_', '');
-      const attackName = `Pyroclast_${suffix}`;
-      if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
-        const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
-        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay * 0.6);
-      }
-      this.lastAttackSequence = frame.attackSequence;
-      this.attackProgressPrevious = frame.attackProgress;
+      this.playStrike(frame);
       return;
     }
     this.attackProgressPrevious = 0;
@@ -557,18 +571,11 @@ export class PyroclastRuntimeController {
         addExpressive('Head', -pitch * 0.5, -twist * 0.28, -roll * 0.22);
         addExpressive('Shoulder.L', -0.24, 0, roll * 0.3);
         addExpressive('Shoulder.R', -0.24, 0, -roll * 0.3);
-      } else if (moving && frame.sprinting) {
-        addExpressive('Spine_Upper', 0.18 + Math.sin(frame.gaitPhase * 2) * 0.06, 0, 0);
-        addExpressive('Head', -0.14, 0, 0);
-        addExpressive('Tail_01', -0.08, Math.sin(t * 7.2) * 0.14, 0);
-        addExpressive('Tail_02', 0, Math.sin(t * 7.2 - 0.7) * 0.18, 0);
       } else if (!moving && !frame.attackActive && !frame.isGrabbing && frame.grounded) {
-        const fidget = Math.max(0, Math.sin(t * 0.58));
-        addExpressive('Spine_Upper', Math.sin(t * 1.9) * 0.035, Math.sin(t * 0.85) * 0.06 * fidget, 0);
-        addExpressive('Neck', 0, Math.sin(t * 1.1) * 0.09 * fidget, 0);
-        addExpressive('Head', -Math.sin(t * 1.9) * 0.025, Math.sin(t * 1.1) * 0.14 * fidget, Math.sin(t * 0.7) * 0.045 * fidget);
-        addExpressive('Shoulder.L', Math.sin(t * 2.2) * 0.05 * fidget, 0, 0);
-        addExpressive('Shoulder.R', -Math.sin(t * 2.2) * 0.05 * fidget, 0, 0);
+        // Irregular glances, so the idle loop does not read as a loop.
+        const headLook = Math.sin(t * 1.1) * 0.14 * Math.max(0, Math.sin(t * 0.58));
+        addExpressive('Neck', 0, headLook * 0.6, 0);
+        addExpressive('Head', 0, headLook, 0);
       }
     }
     // Keep impact squash readable but restrained on the skinned production model.
@@ -585,7 +592,7 @@ export class PyroclastRuntimeController {
 
   /** Return the actual animated Hand.R bone for reach tests and hand-contact queries. */
   public getRightHandBone(): THREE.Object3D | null {
-    return this.bones.get('Hand.R') ?? null;
+    return this.hands.get('Hand.R') ?? null;
   }
 
   /**
@@ -601,7 +608,7 @@ export class PyroclastRuntimeController {
 
   /** Read the animated production Hand.R bone in world space for physical attachments. */
   public getRightHandWorldPose(positionOut: THREE.Vector3, quaternionOut: THREE.Quaternion): boolean {
-    const hand = this.bones.get('Hand.R');
+    const hand = this.hands.get('Hand.R');
     if (!hand) return false;
     hand.updateWorldMatrix(true, false);
     hand.getWorldPosition(positionOut);
@@ -611,8 +618,8 @@ export class PyroclastRuntimeController {
 
   /** World-space midpoint between both animated palms for two-handed prop lifts. */
   public getTwoHandWorldPosition(positionOut: THREE.Vector3): boolean {
-    const left = this.bones.get('Hand.L');
-    const right = this.bones.get('Hand.R');
+    const left = this.hands.get('Hand.L');
+    const right = this.hands.get('Hand.R');
     if (!left || !right) return false;
     left.updateWorldMatrix(true, false);
     right.updateWorldMatrix(true, false);

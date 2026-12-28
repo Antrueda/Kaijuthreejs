@@ -14,7 +14,7 @@ export interface KaijuMoves {
 }
 
 const SHARED: KaijuMoves = {
-  damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Magma_Meteor', ultimateClip: null, magneticReach: 0,
+  damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, magneticReach: 0,
 };
 
 const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {

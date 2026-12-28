@@ -6,8 +6,7 @@ const runtime = fs.readFileSync('src/game/animation/pyroclastRuntime.ts', 'utf8'
 const performance = fs.readFileSync('src/game/animation/pyroclastPerformance.ts', 'utf8');
 const checks = [
   ['victim anatomical contact is stored in bodyGroup-local coordinates on the grab owner', engine.includes('grabTargetContactLocal: THREE.Vector3') && engine.includes('grabTargetContactLocal.set(') && engine.includes('other.rig.bodyGroup.worldToLocal(f.grabTargetContactLocal)')],
-  ['classic grab continuously follows the animated palm and current victim bodyGroup transform', engine.includes('this.getCharacterGripHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion)') && engine.includes('victim.rig.bodyGroup.matrix') && engine.includes('victim.pos.copy(_joltWorldPosition).sub(_vecD)') && engine.includes('victim.rig.root.position.copy(victim.pos)')],
-  ['initial victim placement aligns the selected surface to the palm', engine.includes('other.pos.copy(grabAnchor).sub(_vecD)') && engine.includes('.multiply(other.rig.root.scale)')],
+  ['classic grab continuously follows the animated palm and current victim bodyGroup transform', engine.includes('this.getCharacterGripHandPose(fighter, _joltWorldPosition, _joltWorldQuaternion)') && engine.includes('victim.rig.bodyGroup.matrix') && engine.includes('victim.pos.lerp(_vecC.copy(_joltWorldPosition).sub(_vecD), reel)') && engine.includes('victim.rig.root.position.copy(victim.pos)')],
   ['victim local contact is cleared on release/interruption', engine.includes('f.grabTargetContactLocal.set(0, 0, 0)')],
   ['Pyroclast receives the selected body part and side for asymmetrical grip posing', engine.includes('grabTargetPart: f.grabTargetPart') && engine.includes('grabContactSide: f.grabContactSide')],
   ['Pyroclast receives hit-zone, side and intensity data for visible skeletal recoil', engine.includes('impactReactWeight:') && engine.includes('impactZone: f.impactZone') && engine.includes('impactSide: f.impactSide')],
