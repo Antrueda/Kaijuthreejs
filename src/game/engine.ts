@@ -10,6 +10,7 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
+import { getKaijuMoves, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
 import { HEAVY_CHARGE, SPECIAL_DELAY, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
@@ -18,7 +19,7 @@ import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, set
 import { canPerformAirRecovery } from './combat/recovery';
 import { JoltPrototypeBridge, type JoltBodyPose } from './physics/joltPrototype';
 import { isObjectWithinGrabReach, resolveHandGrip } from './combat/objectGrabbing';
-import { evaluateCharacterGrabCandidate } from './combat/characterGrabbing';
+import { getCharacterGrabProfile, evaluateCharacterGrabCandidate } from './combat/characterGrabbing';
 import { getGrappleEscapeGain, getGrappleGripDrain, getGrappleEscapeThreshold } from './combat/grapple';
 import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
@@ -300,6 +301,8 @@ interface FighterEntity {
   attackAnimTimer: number;
   /** Damage waiting for the blow to reach the rival; lost if the attacker is interrupted. */
   pendingStrike: { timer: number; land: () => void } | null;
+  /** Overloaded rival flying towards this fighter's hands. */
+  magnetTarget: FighterEntity | null;
   /** Changes with every attack, so repeating one restarts its clip. */
   attackSequence: number;
   attackClip: string | null;
@@ -1539,6 +1542,7 @@ export class KaijuArenaEngine {
       meteorActive: false,
       attackAnimTimer: 0,
       pendingStrike: null,
+      magnetTarget: null,
       attackSequence: 0,
       attackClip: null,
       strikeDelay: 0,
@@ -3295,7 +3299,7 @@ export class KaijuArenaEngine {
     f.isInvulnerable = true;
     f.heavyChargeTimer = 0;
     // The scene runs at 0.18 speed and the blast comes 0.36 s later.
-    this.beginStrike(f, 0.065, null, null);
+    this.beginStrike(f, 0.065, getKaijuMoves(f.species.speciesId).ultimateClip, null);
     f.rig.heavyChargeAura.visible = false;
     f.vel.set(0, 0, 0);
     f.attackPose = 'heavy';
@@ -3757,6 +3761,7 @@ export class KaijuArenaEngine {
     f.attackSequence += 1;
     f.attackClip = clip;
     f.strikeDelay = delay;
+    f.magnetTarget = null;
     f.pendingStrike = land ? { timer: delay, land } : null;
   }
 
@@ -3769,7 +3774,7 @@ export class KaijuArenaEngine {
     f.attackAnimDuration = HEAVY_CHARGE + 0.36;
     f.attackAnimTimer = f.attackAnimDuration;
     // releaseHeavyAttack lands the blow when the charge ends.
-    this.beginStrike(f, HEAVY_CHARGE, f.species.speciesId === 'pyroclast' ? 'Special_Tectonic_Eruption' : null, null);
+    this.beginStrike(f, HEAVY_CHARGE, getKaijuMoves(f.species.speciesId).heavyClip, null);
     f.rig.heavyChargeAura.visible = true;
     this.applySquash(f, 1.22, 0.76, 1.22);
     this.sound.playHeavyCharge();
@@ -4070,6 +4075,9 @@ export class KaijuArenaEngine {
       }
     }
 
+    const moves = getKaijuMoves(f.species.speciesId);
+    dmg *= moves.damage;
+    range *= moves.reach;
     f.currentMoveLabel = moveName;
     const strikeDir = launchDir.clone();
     this.beginStrike(f, STRIKE_DELAY[f.attackPose as StrikePose], null, () => {
@@ -4183,6 +4191,7 @@ export class KaijuArenaEngine {
   }
 
   private findCharacterGrabTarget(f: FighterEntity): FighterEntity | null {
+    const { magneticReach } = getKaijuMoves(f.species.speciesId);
     let best: FighterEntity | null = null;
     let bestScore = Infinity;
     for (const candidate of this.getLivingFighters()) {
@@ -4195,7 +4204,7 @@ export class KaijuArenaEngine {
         invulnerable: candidate.isInvulnerable,
         alreadyGrabbed: candidate.combatState === CombatState.GRABBED,
         holdingAnother: Boolean(candidate.grabTarget),
-      });
+      }, candidate.activeStatus === 'shock' ? magneticReach : 0);
       if (!evaluation || evaluation.score >= bestScore) continue;
       best = candidate;
       bestScore = evaluation.score;
@@ -4265,6 +4274,47 @@ export class KaijuArenaEngine {
     }
   }
 
+  /** Mecha-Kong only: an overloaded rival out of normal reach flies to its hands and is grabbed. */
+  private startMagneticPull(f: FighterEntity, target: FighterEntity): void {
+    f.attackAnimDuration = MAGNETIC_PULL_TIME + 0.12;
+    f.attackAnimTimer = f.attackAnimDuration;
+    this.beginStrike(f, MAGNETIC_PULL_TIME, null, () => {
+      f.grabCooldown = 0;
+      this.startGrab(f);
+    });
+    f.magnetTarget = target;
+    f.currentMoveLabel = 'Agarre magnético';
+    target.pendingStrike = null;
+    target.guardHeld = false;
+    target.activeRagdoll = createActiveRagdollState();
+    target.activeRagdollJoltTimer = 0;
+    this.joltPrototype.releaseActiveRagdoll(target.id);
+    target.combatState = CombatState.HITSTUN;
+    target.stateTimer = MAGNETIC_PULL_TIME + 0.1;
+    this.sound.playHeavyCharge();
+    this.spawnShockRing(_vecA.set(f.pos.x, f.pos.y + 1.4, f.pos.z), 0x38bdf8, 4.2, MAGNETIC_PULL_TIME);
+    this.spawnFloatingDamage(_vecA.set(target.pos.x, target.pos.y + 2.6, target.pos.z), '¡IMÁN!', '#7ce8ff');
+  }
+
+  private updateMagneticPull(f: FighterEntity, target: FighterEntity, dt: number): void {
+    if (target.eliminated || target.combatState !== CombatState.HITSTUN) {
+      f.magnetTarget = null;
+      return;
+    }
+    // Reach 2.4 in front of the hands when the pull ends, whatever the starting distance.
+    const step = Math.min(1, dt / Math.max(dt, f.pendingStrike?.timer ?? 0));
+    const dx = f.pos.x - target.pos.x;
+    const dz = f.pos.z - target.pos.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const travel = (Math.max(0, distance - 2.4) / distance) * step;
+    target.pos.x += dx * travel;
+    target.pos.z += dz * travel;
+    target.pos.y = THREE.MathUtils.lerp(target.pos.y, f.pos.y + 0.35, step);
+    target.vel.set(0, 0, 0);
+    f.yaw = Math.atan2(-dx, -dz);
+    this.spawnBurst(_vecA.set(target.pos.x, target.pos.y + 1.5, target.pos.z), 0x7ce8ff, 2, 4, false);
+  }
+
   private startGrab(f: FighterEntity): void {
     if (f.grabCooldown > 0 || f.grabTarget) return;
     f.grabCooldown = 1.35;
@@ -4277,6 +4327,13 @@ export class KaijuArenaEngine {
     if (!other) {
       this.sound.playDodge();
       f.currentMoveLabel = 'Fuera de alcance';
+      return;
+    }
+    if (
+      other.combatState === CombatState.LAUNCHED ||
+      Math.hypot(other.pos.x - f.pos.x, other.pos.z - f.pos.z) > getCharacterGrabProfile(f.species.speciesId).reach
+    ) {
+      this.startMagneticPull(f, other);
       return;
     }
 
@@ -4491,7 +4548,7 @@ export class KaijuArenaEngine {
     f.attackAnimDuration = 0.4;
     f.attackAnimTimer = 0.4;
     f.attackPose = 'jab';
-    this.beginStrike(f, SPECIAL_DELAY, 'Special_Magma_Meteor', () => this.launchSpecialProjectile(f));
+    this.beginStrike(f, SPECIAL_DELAY, getKaijuMoves(f.species.speciesId).specialClip, () => this.launchSpecialProjectile(f));
   }
 
   private launchSpecialProjectile(f: FighterEntity): void {
@@ -5826,6 +5883,8 @@ export class KaijuArenaEngine {
         this.performComboOrDirectionalAttack(ai, useUpper, !useUpper && roll > 0.36, false);
       } else if (dist <= 4.8 && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
         this.startHeavyAttack(ai);
+      } else if (dist > 4.8 && target.activeStatus === 'shock' && this.findCharacterGrabTarget(ai) === target) {
+        this.startGrab(ai);
       } else if (dist > 6.0 && dist < 13.5 && ai.dashEnergy >= 45 && roll < 0.42 + smartRatio * 0.22) {
         // Gap-closing directional dash
         this.performDodge(ai, dirX, dirZ, false);
@@ -5992,6 +6051,7 @@ export class KaijuArenaEngine {
     f.attackAnimTimer = Math.max(0, f.attackAnimTimer - dt);
     if (f.attackAnimTimer <= 0) f.attackClip = null;
     if (f.pendingStrike) {
+      if (f.magnetTarget) this.updateMagneticPull(f, f.magnetTarget, dt);
       f.pendingStrike.timer -= dt;
       if (f.combatState !== CombatState.NORMAL || f.attackAnimTimer <= 0) {
         f.pendingStrike = null;

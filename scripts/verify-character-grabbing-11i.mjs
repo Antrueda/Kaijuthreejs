@@ -10,7 +10,7 @@ const checks = [
   ['species-specific acquisition profiles exist for all six Kaijus', ['pyroclast','mecha_kong','bramble_titan','cyber_drake','frost_yeti','abyss_kraken'].every((id) => module.includes(`${id}:`))],
   ['acquisition rejects eliminated, invulnerable, already-grabbed and occupied targets', module.includes('candidate.eliminated || candidate.invulnerable || candidate.alreadyGrabbed || candidate.holdingAnother')],
   ['dodging, grabbed, launched and ledge-hanging states are excluded', ['DODGING','GRABBED','LAUNCHED','HANGING_ON_LEDGE'].every((state) => module.includes(`'${state}'`))],
-  ['horizontal reach and vertical separation are both bounded', module.includes('horizontalDistance > profile.reach') && module.includes('Math.abs(dy) > profile.maxVerticalDelta')],
+  ['horizontal reach and vertical separation are both bounded', module.includes('horizontalDistance > Math.max(profile.reach, magneticReach)') && module.includes('Math.abs(dy) > profile.maxVerticalDelta')],
   ['grab acquisition requires the attacker to face the candidate', module.includes('facingDot < profile.minFacingDot') && module.includes('Math.sin(attackerYaw)') && module.includes('Math.cos(attackerYaw)')],
   ['candidate selection still applies game-mode hostility/team rules', engine.includes('private findCharacterGrabTarget') && engine.includes('if (!this.isHostile(f, candidate)) continue;')],
   ['startGrab no longer falls back to an arbitrary nearest enemy', engine.includes('const other = this.findCharacterGrabTarget(f);') && !engine.slice(engine.indexOf('private startGrab'), engine.indexOf('private releaseGrabThrow')).includes('findNearestEnemy(f)')],
@@ -18,6 +18,7 @@ const checks = [
   ['victim facing is resolved from the attacker direction', engine.includes('const victimFacingYaw = f.yaw + Math.PI')],
   ['anatomical contact is persisted in victim bodyGroup-local space', engine.includes('grabTargetContactLocal') && engine.includes('other.rig.bodyGroup.updateWorldMatrix(true, false)') && engine.includes('other.rig.bodyGroup.worldToLocal(f.grabTargetContactLocal)')],
   ['anatomical grab contact metadata is cleared on release and interruption', engine.includes('private clearGrabContact') && engine.includes('this.clearGrabContact(f)') && engine.includes('this.clearGrabContact(grabOwner)')],
+  ['only Mecha-Kong pulls, and only overloaded rivals', engine.includes("candidate.activeStatus === 'shock' ? magneticReach : 0") && (fs.readFileSync('src/game/combat/kaijuMoves.ts', 'utf8').match(/magneticReach: [1-9]/g) ?? []).length === 1],
   ['Jolt remains optional with classic grab fallback', engine.includes('const joltGrabStarted = false;') && engine.includes('if (!joltGrabStarted) other.vel.set(0, 0, 0)')],
 ];
 const failed = checks.filter(([, pass]) => !pass);
@@ -47,6 +48,9 @@ try {
     ['dodging target is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, combatState: 'DODGING' }) === null],
     ['large vertical separation is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, position: vector(0, 3, 2) }) === null],
     ['species reach profile is respected', Boolean(logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'frost_yeti', { ...target, position: vector(0, 0, 3.7) }))],
+    ['magnetic grab catches a far, launched target', Boolean(logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'mecha_kong', { ...target, position: vector(0, 1, 12), combatState: 'LAUNCHED' }, 14))],
+    ['magnetic grab respects its own limit and dodges', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'mecha_kong', { ...target, position: vector(0, 0, 14.5) }, 14) === null && logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'mecha_kong', { ...target, combatState: 'DODGING' }, 14) === null],
+    ['launched target without magnetism is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'mecha_kong', { ...target, combatState: 'LAUNCHED' }) === null],
   ];
   const runtimeFailed = runtimeChecks.filter(([, pass]) => !pass);
   console.log(`Character grabbing 11I.1 runtime geometry: ${runtimeChecks.length - runtimeFailed.length}/${runtimeChecks.length} comprobaciones funcionales superadas.`);
