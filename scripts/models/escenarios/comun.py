@@ -150,10 +150,11 @@ def acabar(o, heridas, suciedad=True):
     bmesh.ops.dissolve_degenerate(bm, dist=.002, edges=bm.edges); bm.normal_update()
     for f in bm.faces:
         n = f.normal; k = max(range(3), key=lambda i: abs(n[i])); m = f.material_index
+        propia = m in (VENTANA, FONDO) or any(q[uv].uv.length_squared for q in f.loops)   # antes del bucle, que va escribiendo la uv
         for l in f.loops:
             p = l.vert.co
             if m == ESCOMBRO: l[col] = POLVO
-            if m not in (VENTANA, FONDO) and not any(q[uv].uv.length_squared for q in f.loops):
+            if not propia:
                 T = TILE[m]; l[uv].uv = ((p.y if k == 0 else p.x)/T, (p.z if k < 2 else p.y)/T)
             if m == NEON: continue
             if m == METAL and sum(l[col][:3]) < .01: l[col] = OXIDO   # canto de chapa cortada
