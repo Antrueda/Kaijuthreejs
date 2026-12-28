@@ -15,6 +15,13 @@ for (const arena of arenas) {
   const names = new Set(gltf.nodes.map((node) => node.name));
   const wanted = ['suelo', 'fondo', ...models.flatMap((m) => ['_0', '_1', '_2', '_escombros'].map((s) => m + s))];
   assert.deepEqual(wanted.filter((name) => !names.has(name)), [], `${url}: faltan piezas`);
+  // Un corte fallido en Blender puede borrar casi todo el edificio dañado.
+  const triangles = (name) => {
+    const node = gltf.nodes.find((n) => n.name === name);
+    const meshes = [node, ...(node.children ?? []).map((c) => gltf.nodes[c])].filter((n) => n.mesh !== undefined);
+    return meshes.flatMap((n) => gltf.meshes[n.mesh].primitives).reduce((sum, p) => sum + gltf.accessors[p.indices].count / 3, 0);
+  };
+  for (const m of models) for (const s of ['_1', '_2']) assert.ok(triangles(m + s) > triangles(`${m}_0`) * 0.5, `${url}: ${m}${s} está casi vacío`);
   assert.ok(glb.length < 9e6, `${url} pesa demasiado`);
   checked += 1;
 }

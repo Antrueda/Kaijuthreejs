@@ -3,10 +3,10 @@ Uso de cada escenario: python3 <escenario>.py -- <carpeta de texturas> <salida.g
 import bpy, bmesh, math, os, random, sys
 from mathutils import Vector, Matrix, noise
 TEX, OUT_GLB, OUT_BLEND = sys.argv[-3:]
-FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO, ROCA, NIEVE, TABLON, CORTEZA, PINO = range(18)
+FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO, ROCA, NIEVE, TABLON, CORTEZA, PINO, ARENA, PAJA = range(20)
 POLVO = (.62, .6, .6, 1.)                                    # tinte de los escombros; cada escenario puede cambiarlo
-TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1, ROCA: 4.5, NIEVE: 5.0, TABLON: 2.2, CORTEZA: 1.2, PINO: 1}
-MATS = [None]*18
+TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1, ROCA: 4.5, NIEVE: 5.0, TABLON: 2.2, CORTEZA: 1.2, PINO: 1, ARENA: 7.0, PAJA: 1.8}
+MATS = [None]*20
 
 def preparar(materiales):
     """Escena vacia y solo los materiales que usa el escenario: {id: argumentos de material()}."""
@@ -137,11 +137,14 @@ def cortar(o, cutters, tope=99):
     bmesh.ops.delete(sep, geom=[v for v in sep.verts if v.index not in ids], context='VERTS'); bmesh.ops.delete(bm, geom=fuera+borrar, context='VERTS')
     resto = o.copy(); resto.data = o.data.copy(); bpy.context.scene.collection.objects.link(resto)
     bm.to_mesh(o.data); sep.to_mesh(resto.data); bm.free(); sep.free()
-    for c in cutters:
-        md = o.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = c; md.solver = 'EXACT'; md.use_self = True
-        md.material_mode = 'INDEX'
-    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
-    o.modifiers.clear(); old = o.data; o.data = me; bpy.data.meshes.remove(old)
+    for propio in (True, False):                                # a veces el booleano exacto se come la pieza entera: se repite sin use_self
+        for c in cutters:
+            md = o.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = c; md.solver = 'EXACT'; md.use_self = propio
+            md.material_mode = 'INDEX'
+        dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); o.modifiers.clear()
+        if len(me.polygons) > .5*len(o.data.polygons): break
+    else: raise RuntimeError(f'{o.name}: el corte borro la pieza')
+    old = o.data; o.data = me; bpy.data.meshes.remove(old)
     for c in cutters: d = c.data; bpy.data.objects.remove(c); bpy.data.meshes.remove(d)
     unir(o, resto)
 
@@ -189,6 +192,14 @@ def monticulo(m, R, Hr, seed, mat, c):
             q = [vs[i, a], vs[i+1, a], vs[i+1, (a+1) % 20], vs[i, (a+1) % 20]]
             m.cara(q if i else [vs[0, 0], q[1], q[2]], mat, c)
 
+def letrero(m, txt, M, c, tam):
+    cu = bpy.data.curves.new('t', 'FONT'); cu.body = txt; cu.align_x = 'CENTER'; cu.align_y = 'CENTER'; cu.size = tam; cu.extrude = .02; cu.resolution_u = 2
+    o = bpy.data.objects.new('t', cu); bpy.context.scene.collection.objects.link(o); me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
+    me.transform(M @ Matrix.Rotation(math.pi/2, 4, 'X')); n0 = len(m.bm.faces); m.bm.from_mesh(me); m.bm.faces.ensure_lookup_table()
+    for f in m.bm.faces[n0:]:
+        f.material_index = NEON
+        for l in f.loops: l[m.col] = c
+
 def varillas(o, heridas, rng, n):
     """Ferralla doblada que sale de los cortes."""
     me = o.data; caras = [p for p in me.polygons if p.material_index == ESCOMBRO and p.area > .004]
@@ -206,4 +217,4 @@ def exportar(SPECS):
         n, _, e = o.name.rpartition('_')
         if n in SPECS: s = SPECS[n]; o.location = (s['x'], -s['z'] + 70*{'0': 0, '1': 1, '2': 2, 'escombros': 3}[e], 0)
     if OUT_BLEND: bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND, compress=True)
-    INFO = {o.name: sum(len(p.vertices)-2 for p in o.data.polygons) for o in bpy.data.objects}; print(INFO, sum(INFO.values()))
+    INFO = {o.name: sum(len(p.vertices)-2 for p in o.data.polygons) for o in bpy.data.objects if o.data}; print(INFO, sum(INFO.values()))
