@@ -10,7 +10,7 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
-import { getKaijuMoves, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
+import { getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
@@ -100,6 +100,7 @@ const KILL_CAM_REAL_DURATION = 0.68;
 
 // Pre-allocated math helpers (zero GC inside tick)
 const _vecA = new THREE.Vector3();
+const _boltCore = new THREE.Color(0xffffff);
 const _vecB = new THREE.Vector3();
 const _vecC = new THREE.Vector3();
 const _vecD = new THREE.Vector3();
@@ -2601,6 +2602,56 @@ export class KaijuArenaEngine {
     });
   }
 
+  /** One jagged flash between two points; draw a new one every frame or two for a live ray. */
+  private spawnBolt(from: THREE.Vector3, to: THREE.Vector3, colorHex: number, width = 0.1, jitter = 0.5): void {
+    const axis = to.clone().sub(from);
+    const side = this.camera.position.clone().sub(from).cross(axis).normalize();
+    const lift = side.clone().cross(axis).normalize();
+    const segments = Math.max(4, Math.min(16, Math.round(axis.length() * 1.6)));
+    const outer = new THREE.Color(colorHex);
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const point = new THREE.Vector3();
+    // Two coloured strands and a thin white core on the first one.
+    for (const [strand, halfWidth] of [[0, width], [1, width * 0.45], [0, width * 0.22]]) {
+      const base = positions.length / 3;
+      const color = positions.length > 0 && strand === 0 ? _boltCore : outer;
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const sway = Math.sin(t * Math.PI) * jitter;
+        const phase = this.elapsedClock * 61 + strand * 2.4;
+        point.copy(axis).multiplyScalar(t)
+          .addScaledVector(side, Math.sin(i * 12.99 + phase) * sway)
+          .addScaledVector(lift, Math.sin(i * 7.23 + phase * 1.7) * sway);
+        for (const sign of [-1, 1]) {
+          positions.push(point.x + side.x * halfWidth * sign, point.y + side.y * halfWidth * sign, point.z + side.z * halfWidth * sign);
+          colors.push(color.r, color.g, color.b);
+        }
+        if (i > 0) {
+          const k = base + i * 2;
+          indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    mesh.position.copy(from);
+    mesh.layers.set(EFFECTS_LAYER);
+    this.scene.add(mesh);
+    this.trailArcs.push({ mesh, life: 0, maxLife: 0.045, maxScale: 1, spinSpeed: 0 });
+  }
+
   private clearTrailArcs(): void {
     for (const tr of this.trailArcs) {
       this.scene.remove(tr.mesh);
@@ -4281,9 +4332,10 @@ export class KaijuArenaEngine {
 
   /** Mecha-Kong only: an overloaded rival out of normal reach flies to its hands and is grabbed. */
   private startMagneticPull(f: FighterEntity, target: FighterEntity): void {
+    f.attackPose = 'heavy';
     f.attackAnimDuration = MAGNETIC_PULL_TIME + 0.12;
     f.attackAnimTimer = f.attackAnimDuration;
-    this.beginStrike(f, MAGNETIC_PULL_TIME, null, () => {
+    this.beginStrike(f, MAGNETIC_PULL_TIME, 'Grab_Reach', () => {
       f.grabCooldown = 0;
       this.startGrab(f);
     });
@@ -4306,18 +4358,35 @@ export class KaijuArenaEngine {
       f.magnetTarget = null;
       return;
     }
+    const remaining = f.pendingStrike?.timer ?? 0;
+    // The ray locks on first, so both players see who is being pulled; then the rival flies in.
+    const locking = remaining > MAGNETIC_FLIGHT_TIME;
     // Reach 2.4 in front of the hands when the pull ends, whatever the starting distance.
-    const step = Math.min(1, dt / Math.max(dt, f.pendingStrike?.timer ?? 0));
+    const step = locking ? 0 : Math.min(1, dt / Math.max(dt, remaining));
     const dx = f.pos.x - target.pos.x;
     const dz = f.pos.z - target.pos.z;
     const distance = Math.hypot(dx, dz) || 1;
     const travel = (Math.max(0, distance - 2.4) / distance) * step;
     target.pos.x += dx * travel;
     target.pos.z += dz * travel;
-    target.pos.y = THREE.MathUtils.lerp(target.pos.y, f.pos.y + 0.35, step);
+    target.pos.y = locking
+      ? target.pos.y + dt * 2.2
+      : THREE.MathUtils.lerp(target.pos.y, f.pos.y + 0.35, step);
     target.vel.set(0, 0, 0);
     f.yaw = Math.atan2(-dx, -dz);
-    this.spawnBurst(_vecA.set(target.pos.x, target.pos.y + 1.5, target.pos.z), 0x7ce8ff, 2, 4, false);
+    const chest = new THREE.Vector3(target.pos.x, target.pos.y + 1.6, target.pos.z);
+    this.getCharacterGripHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
+    const right = _joltWorldPosition.clone();
+    // Mirror the right hand across the facing plane to get the left one.
+    const offset = (right.x - f.pos.x) * Math.cos(f.yaw) - (right.z - f.pos.z) * Math.sin(f.yaw);
+    const left = right.clone();
+    left.x -= 2 * offset * Math.cos(f.yaw);
+    left.z += 2 * offset * Math.sin(f.yaw);
+    this.spawnBolt(right, chest, 0x0a7cff, 0.13, 0.32);
+    this.spawnBolt(left, chest, 0x1ea0ff, 0.1, 0.45);
+    this.spawnBurst(chest, 0x7ce8ff, 2, 5, false);
+    // Sparks run along the ray towards the hands.
+    this.spawnBurst(right.lerp(chest, Math.random()), 0x38bdf8, 1, 2, false);
   }
 
   private startGrab(f: FighterEntity): void {
@@ -6076,6 +6145,15 @@ export class KaijuArenaEngine {
           this.afterimageCooldownP2 = 0.065;
           this.spawnAfterimage(f, f.combatState === CombatState.DODGING ? 0xbae6fd : undefined);
         }
+      }
+    }
+
+    // An overloaded rival leans sparks towards any Mecha-Kong that could pull it in.
+    if (f.activeStatus === 'shock' && Math.random() < dt * 14) {
+      const kong = this.getLivingFighters().find((other) => other.combatState === CombatState.NORMAL && this.findCharacterGrabTarget(other) === f);
+      if (kong && getKaijuMoves(kong.species.speciesId).magneticReach > 0) {
+        const chest = new THREE.Vector3(f.pos.x, f.pos.y + 1.6, f.pos.z);
+        this.spawnBolt(chest, _vecA.set(kong.pos.x, kong.pos.y + 1.6, kong.pos.z).sub(chest).clampLength(0, 2.6).add(chest), 0x38bdf8, 0.05, 0.4);
       }
     }
 
@@ -8383,7 +8461,7 @@ export class KaijuArenaEngine {
       }
       const t = tr.life / tr.maxLife;
       tr.mesh.rotation.z += tr.spinSpeed * realDelta;
-      tr.mesh.scale.setScalar(THREE.MathUtils.lerp(tr.maxScale * 0.65, tr.maxScale * 1.15, t));
+      if (tr.spinSpeed) tr.mesh.scale.setScalar(THREE.MathUtils.lerp(tr.maxScale * 0.65, tr.maxScale * 1.15, t));
       (tr.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
     }
 

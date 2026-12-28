@@ -29,5 +29,7 @@ export function getKaijuMoves(speciesId: KaijuSpecies['speciesId']): KaijuMoves 
   return { ...SHARED, ...OWN[speciesId] };
 }
 
-/** Seconds that an overloaded rival takes to reach Mecha-Kong's hands. */
-export const MAGNETIC_PULL_TIME = 0.22;
+/** Seconds from the grab button until an overloaded rival is in Mecha-Kong's hands. */
+export const MAGNETIC_PULL_TIME = 0.42;
+/** The rival flies during this last part; before it, the ray only locks on. */
+export const MAGNETIC_FLIGHT_TIME = 0.24;
