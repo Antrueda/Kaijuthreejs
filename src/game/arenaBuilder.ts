@@ -921,6 +921,7 @@ export function buildArenaBiome(
       light.position.set(-side * 15, 22.8, 0);
       crane.add(mast, boom, light);
       root.add(crane);
+      replacedByModel.push(crane);
       beaconMeshes.push(light);
     }
 
@@ -932,6 +933,7 @@ export function buildArenaBiome(
       const cap1 = new THREE.Mesh(track(new THREE.BoxGeometry(0.8, 0.25, 0.8)), cyanGlow);
       cap1.position.set(i, 1.88, 28.6);
       root.add(b1, cap1);
+      replacedByModel.push(b1, cap1);
     }
 
     animatedCallbacks.push((time) => {

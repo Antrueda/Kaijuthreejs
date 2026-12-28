@@ -59,7 +59,7 @@ export async function attachArenaModel(
       child.castShadow = castShadow;
       child.receiveShadow = true;
       const material = child.material as THREE.MeshStandardMaterial;
-      if (material.name === 'Ventana' && !reflectiveMaterials.includes(material)) {
+      if ((material.name === 'Ventana' || material.name === 'Charco') && !reflectiveMaterials.includes(material)) {
         material.envMap = envMap;
         reflectiveMaterials.push(material);
       }

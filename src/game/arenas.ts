@@ -150,12 +150,13 @@ export const ARENAS: ArenaDefinition[] = [
     hemiGround: 0x101827,
     hemiIntensity: 0.92,
     rimColor: 0x22d3ee,
+    modelUrl: '/assets/arenas/puerto.glb',
     structures: [
-      { x: -15.5, z: -13.5, shape: 'box', style: 'crane_tower', width: 5.2, depth: 4.8, height: 13.4, maxHealth: 115, reflective: true },
-      { x: 15.5, z: -13.5, shape: 'box', style: 'crane_tower', width: 5.2, depth: 4.8, height: 13.4, maxHealth: 115, reflective: true },
-      { x: 0, z: -15.2, shape: 'box', style: 'harbor_warehouse', width: 8.4, depth: 5.2, height: 6.0, maxHealth: 100 },
-      { x: -16.8, z: 11.2, shape: 'box', style: 'container_stack', width: 6.2, depth: 4.2, height: 5.8, maxHealth: 85, reflective: true },
-      { x: 16.8, z: 11.2, shape: 'box', style: 'container_stack', width: 6.2, depth: 4.2, height: 5.8, maxHealth: 85, reflective: true },
+      { x: -15.5, z: -13.5, shape: 'box', style: 'crane_tower', width: 5.2, depth: 4.8, height: 13.4, maxHealth: 115, reflective: true, model: 'grua_roja' },
+      { x: 15.5, z: -13.5, shape: 'box', style: 'crane_tower', width: 5.2, depth: 4.8, height: 13.4, maxHealth: 115, reflective: true, model: 'grua_azul' },
+      { x: 0, z: -15.2, shape: 'box', style: 'harbor_warehouse', width: 8.4, depth: 5.2, height: 6.0, maxHealth: 100, model: 'almacen' },
+      { x: -16.8, z: 11.2, shape: 'box', style: 'container_stack', width: 6.2, depth: 4.2, height: 5.8, maxHealth: 85, reflective: true, model: 'contenedores_a' },
+      { x: 16.8, z: 11.2, shape: 'box', style: 'container_stack', width: 6.2, depth: 4.2, height: 5.8, maxHealth: 85, reflective: true, model: 'contenedores_b' },
     ],
     hazards: [
       { x: -9.5, z: 4.5, blastRadius: 9.2, blastDamage: 23.0 },
