@@ -1749,6 +1749,8 @@ const specs = [
 ];
 
 for (const spec of specs) {
+  // The shipped Mecha-Kong is modelled in Blender; regenerating it here would overwrite it.
+  if (spec.speciesId === 'mecha_kong') continue;
   const outDir = resolve(ROOT, `public/assets/kaiju/${spec.speciesId}`);
   const texBufs = spec.texGen(resolve(outDir, 'textures'));
   buildSpeciesGlb({

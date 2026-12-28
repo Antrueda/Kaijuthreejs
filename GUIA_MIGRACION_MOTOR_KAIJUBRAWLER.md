@@ -142,7 +142,7 @@ energy = (max(0, knockbackSpeed) * 0.72 + max(0, damage) * 0.38) / (stability * 
 | Especie | Archivo GLB activo | Canales PBR | Detalles |
 | :--- | :--- | :--- | :--- |
 | **Pyroclast (11F)** | `pyroclast/pyroclast_stage11f_11i4_flexible.glb` | `obsidian_*`, `basalt_*` (`basecolor`, `normal`, `roughness`, `emissive`) | Piel volcánica de obsidiana, placas basálticas, venas de magma emisivo. |
-| **Mecha-Kong (13A)** | `mecha_kong/mecha_kong_runtime.glb` (~1.20 MB) | `gunmetal_*` (MR + normal + emissive), `chassis_*` (MR + normal) | Armadura metálica cepillada, reactor pectoral arc, pilones Tesla, conductos en antebrazo, marcha/rugido golpeando el pecho. |
+| **Mecha-Kong (v2, Blender)** | `mecha_kong/mecha_kong_runtime.glb` (~8.4 MB) | Incrustadas en el GLB (base, normal, oclusión/rugosidad/metal y emisión, 2048 px) | Armadura con remaches, visor, gema frontal, tubos luminosos y reactor pectoral. Mismo esqueleto de 40 huesos y 31 clips que la versión 13A. |
 | **Yeti Glacial (13B)** | `frost_yeti/frost_yeti_runtime.glb` (~1.49 MB) | `fur_*` (MR + normal), `ice_*` (MR + normal + emissive) | Manto denso de pelaje nevado direccional, piel alpina, espinas/guanteletes de cristal glacial, balanceo ártico y aullido. |
 | **Bramble Titan (13C)** | `bramble_titan/bramble_titan_runtime.glb` (~1.12 MB) | `bark_*` (MR + normal), `moss_*` (MR + normal + emissive) | Corteza surcada antigua, hombreras de musgo, lianas enrolladas, esporas esmeralda emisivas, paso de coloso enraizado. |
 | **Cyber-Drake (13D)** | `cyber_drake/cyber_drake_runtime.glb` (~0.67 MB) | `titanium_*` (MR + normal + emissive), `plasma_*` (MR + normal + emissive, doubleSided) | Casco de titanio perlado, alas de plasma barridas animadas con `Shoulder.L/R`, propulsores y postureo de wyvern. |
