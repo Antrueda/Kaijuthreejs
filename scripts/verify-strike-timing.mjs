@@ -31,7 +31,13 @@ const moves = [
 ];
 
 // Clips that only one kaiju has replace the shared ones for it.
-const own = { MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]] };
+const whips = ['Back1_5_R', 'Back1_5_L', 'Back2_5_R', 'Back2_5_L'];
+const own = {
+  MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]],
+  AbyssKraken: [['Ultimate', 0.72, 0.065, hands]],
+};
+/** Kraken strikes with its tentacles instead of its hands. */
+const strikers = (kaiju, suffix, limbs) => (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix) ? whips : limbs);
 
 /** Skeleton and clips only: Node cannot decode the textures. */
 async function loadRig(file) {
@@ -58,7 +64,7 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
   for (const [suffix, duration, delay, limbs, side = 1] of [...moves, ...(own[kaiju] ?? [])]) {
     const clip = animations.find((c) => c.name.endsWith(suffix));
     assert.ok(clip, `${kaiju}: falta la animación ${suffix}`);
-    const bones = limbs.map((name) => scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)));
+    const bones = strikers(kaiju, suffix, limbs).map((name) => scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)));
     const mixer = new THREE.AnimationMixer(scene);
     mixer.clipAction(clip).play();
     const p = new THREE.Vector3();

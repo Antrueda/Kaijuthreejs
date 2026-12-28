@@ -226,16 +226,6 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
     forwardAxis: '+Z',
     rigged: true,
     runtimeIntegrated: true,
-    textureSet: [
-      '/assets/kaiju/abyss_kraken/textures/chitin_basecolor.png',
-      '/assets/kaiju/abyss_kraken/textures/chitin_normal.png',
-      '/assets/kaiju/abyss_kraken/textures/chitin_roughness.png',
-      '/assets/kaiju/abyss_kraken/textures/chitin_emissive.png',
-      '/assets/kaiju/abyss_kraken/textures/biolum_basecolor.png',
-      '/assets/kaiju/abyss_kraken/textures/biolum_normal.png',
-      '/assets/kaiju/abyss_kraken/textures/biolum_roughness.png',
-      '/assets/kaiju/abyss_kraken/textures/biolum_emissive.png',
-    ],
     boneNames: [
       'AbyssKraken_Root', 'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head', 'Jaw',
       'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Finger1.L', 'Finger2.L', 'Finger3.L',
@@ -244,7 +234,7 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
       'Hip.R', 'Knee.R', 'Ankle.R', 'Toe1.R', 'Toe2.R', 'Toe3.R',
       'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
     ],
-    weightingNotes: 'Wet iridescent indigo chitin, 4 curved chest tentacles, suction-cup torus whips, and twin bifurcated tails; fluid undulating clips.',
+    weightingNotes: 'Muscle body with smooth weights under rigid chitin plates; 14 tentacles on 50 extra bones (Back1-2, Face1-3, Arm1-2, each side) that every clip animates.',
     animationClips: [
       'AbyssKraken_Idle_Threat', 'AbyssKraken_Gait_Heavy_Walk', 'AbyssKraken_Gait_Sprint',
       'AbyssKraken_Roar_Threat', 'AbyssKraken_Attack_Heavy_Slam', 'AbyssKraken_Attack_Claw_Cross',

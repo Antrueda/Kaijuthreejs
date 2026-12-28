@@ -158,7 +158,7 @@ export const SKINS: KaijuSkin[] = [
     name: 'Abismo Clásico',
     bodyTint: '#ffffff',
     accentHex: '#38bdf8',
-    emissiveHex: '#a855f7',
+    emissiveHex: '#5eead4',
     unlockRequirementLabel: 'Disponible desde el inicio',
     unlockedByDefault: true,
   },
