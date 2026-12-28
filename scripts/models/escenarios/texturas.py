@@ -1,6 +1,6 @@
 """Pinta el atlas de 16 ventanas (color + emision). Uso: python3 ventanas.py <carpeta de texturas>"""
-import sys, random
-from PIL import Image, ImageDraw, ImageFilter
+import os, sys, random
+from PIL import Image, ImageOps, ImageDraw, ImageFilter
 out = sys.argv[1]; C = 256; random.seed(7)
 col = Image.new('RGB', (C*4, C*4)); emi = Image.new('RGB', (C*4, C*4))
 LIT = {2: (255, 196, 120), 5: (190, 215, 255), 8: (255, 214, 150), 11: (255, 170, 95), 14: (205, 225, 255)}
@@ -44,3 +44,9 @@ for i in range(n):
         d.rectangle(q, fill=(s, s+7, s+16))
         if on: k = random.uniform(.5, 1); f = random.choice([(255, 200, 130), (255, 220, 170), (200, 218, 255)]); f = tuple(int(v*k) for v in f); d.rectangle(q, fill=f); e.rectangle(q, fill=f)
 col.save(f'{out}/fondo_color.png'); emi.save(f'{out}/fondo_emision.png')
+# Chapas en gris claro, para darles color por vertice (puerto)
+for src, dst in (('box_profile_metal_sheet', 'chapa'), ('blue_metal_plate', 'pintura')):
+    if not os.path.exists(f'{out}/{src}_Diffuse.jpg'): continue
+    g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
+    g.point(lambda v: int(120 + v*.42)).convert('RGB').save(f'{out}/{dst}_Diffuse.jpg', quality=92)
+    for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)

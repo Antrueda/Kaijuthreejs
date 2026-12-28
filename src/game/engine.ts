@@ -25,6 +25,7 @@ import { getGrappleEscapeGain, getGrappleGripDrain, getGrappleEscapeThreshold } 
 import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
+import { STEP_UP, findPlatformHit, findPlatformSupport, findPlatformWall, stepPlatforms, type PlatformState } from './platforms';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
 import { applySkinToRig, buildKaijuRig, KaijuRig } from './kaijuModels';
 import { CHARACTER_PROFILES } from './movelist';
@@ -234,6 +235,10 @@ interface FighterEntity {
   yaw: number;
   isOnFloor: boolean;
   supportY: number;
+  /** Platform underfoot; it carries the fighter when it moves. */
+  platform: PlatformState | null;
+  /** Pushed against the side of a platform this frame. */
+  platformBlocked: boolean;
   combatState: CombatState;
   damagePercent: number;
   weight: number;
@@ -617,6 +622,7 @@ export class KaijuArenaEngine {
   private cubeRenderTarget!: THREE.WebGLCubeRenderTarget;
   private cubeCamera!: THREE.CubeCamera;
   private reflectionFace = -1;
+  private platformTime = 0;
   private envRefreshTimer = 0;
 
   private frameId = 0;
@@ -940,7 +946,8 @@ export class KaijuArenaEngine {
 
     const victimOnPlateau =
       Math.abs(victim.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(victim.pos.z) <= ARENA_HALF_D + 0.55;
-    const floorY = victimOnPlateau ? Math.max(0, victim.supportY) : -0.8;
+    const victimPlatform = findPlatformSupport(this.biome?.platforms ?? [], victim.pos);
+    const floorY = victimPlatform ? victimPlatform.y : victimOnPlateau ? Math.max(0, victim.supportY) : -0.8;
     if (victim.pos.y < floorY) {
       victim.pos.y = floorY;
     }
@@ -1017,7 +1024,15 @@ export class KaijuArenaEngine {
         fighter.activeRagdollJoltTimer = Math.max(0, fighter.activeRagdollJoltTimer - deltaTime);
         const ragdollPose = this.joltPrototype.readActiveRagdollPose(fighter.id);
         if (ragdollPose) {
+          const previousY = fighter.pos.y;
           this.syncJoltPoseToFighter(fighter, ragdollPose);
+          const platform = findPlatformHit(this.biome?.platforms ?? [], fighter.pos, previousY);
+          if (platform) {
+            // Jolt only knows the flat floor, so the classic physics finishes the fall here.
+            this.joltPrototype.releaseActiveRagdoll(fighter.id);
+            if (previousY >= platform.y - STEP_UP) fighter.pos.y = platform.y;
+            continue;
+          }
           fighter.activeRagdollPose = stepActiveRagdoll(fighter.activeRagdoll, {
             dt: deltaTime,
             grounded: fighter.pos.y <= 0.08,
@@ -1498,6 +1513,8 @@ export class KaijuArenaEngine {
       yaw,
       isOnFloor: true,
       supportY: 0,
+      platform: null,
+      platformBlocked: false,
       combatState: CombatState.NORMAL,
       damagePercent: 0,
       weight: species.baseWeight + bonusWeight + (isBoss ? 32 : 0),
@@ -3067,6 +3084,9 @@ export class KaijuArenaEngine {
   }
 
   private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: StatusZoneKind): void {
+    // Zones lie on the fixed platform under `pos`; a moving one would leave them in the air.
+    const platform = findPlatformSupport(this.biome?.platforms ?? [], pos);
+    const y = platform && !platform.spec.move ? platform.y : 0;
     const isLava = kind === 'lava';
     const isInk = kind === 'ink';
     const radius = isLava ? 3.8 : 4.2;
@@ -3081,11 +3101,11 @@ export class KaijuArenaEngine {
     const mesh = new THREE.Mesh(this.sharedZoneGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.scale.setScalar(radius);
-    mesh.position.set(pos.x, Math.max(0.08, pos.y + 0.06), pos.z);
+    mesh.position.set(pos.x, y + 0.08, pos.z);
     this.scene.add(mesh);
     this.statusZones.push({
       mesh,
-      pos: new THREE.Vector3(pos.x, Math.max(0, pos.y), pos.z),
+      pos: new THREE.Vector3(pos.x, y, pos.z),
       radius,
       owner,
       kind,
@@ -3093,12 +3113,12 @@ export class KaijuArenaEngine {
       maxLife: duration,
       damageTickTimer: 0.2,
     });
-    this.spawnBurst(_vecA.set(pos.x, pos.y + 0.4, pos.z), isLava ? 0xff6b00 : isInk ? 0xa855f7 : 0x4dff6b, 10, 7, false);
+    this.spawnBurst(_vecA.set(pos.x, y + 0.4, pos.z), isLava ? 0xff6b00 : isInk ? 0xa855f7 : 0x4dff6b, 10, 7, false);
     if (isLava) {
-      this.spawnHeatHaze(_vecA.set(pos.x, pos.y + 0.2, pos.z), 6.2, duration, 0xff7b29, 0.85);
-      this.spawnSmokePlume(_vecA.set(pos.x, pos.y + 0.4, pos.z), 0x4b5563, 4, 1.2, 4.2, 2.4, 1.4);
+      this.spawnHeatHaze(_vecA.set(pos.x, y + 0.2, pos.z), 6.2, duration, 0xff7b29, 0.85);
+      this.spawnSmokePlume(_vecA.set(pos.x, y + 0.4, pos.z), 0x4b5563, 4, 1.2, 4.2, 2.4, 1.4);
     } else {
-      this.spawnSmokePlume(_vecA.set(pos.x, pos.y + 0.4, pos.z), isInk ? 0x1e1b4b : 0x4ade80, 5, 1.4, 4.6, 1.6, 1.7);
+      this.spawnSmokePlume(_vecA.set(pos.x, y + 0.4, pos.z), isInk ? 0x1e1b4b : 0x4ade80, 5, 1.4, 4.6, 1.6, 1.7);
     }
   }
 
@@ -3422,7 +3442,7 @@ export class KaijuArenaEngine {
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * Math.PI * 2 + f.yaw;
         this.spawnStatusZone(
-          _vecA.set(f.pos.x + Math.sin(ang) * 5.2, 0, f.pos.z + Math.cos(ang) * 5.2),
+          _vecA.set(f.pos.x + Math.sin(ang) * 5.2, f.pos.y, f.pos.z + Math.cos(ang) * 5.2),
           f,
           'lava'
         );
@@ -3465,7 +3485,7 @@ export class KaijuArenaEngine {
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * Math.PI * 2 + f.yaw;
         this.spawnStatusZone(
-          _vecA.set(f.pos.x + Math.sin(ang) * 5.0, 0, f.pos.z + Math.cos(ang) * 5.0),
+          _vecA.set(f.pos.x + Math.sin(ang) * 5.0, f.pos.y, f.pos.z + Math.cos(ang) * 5.0),
           f,
           'spores'
         );
@@ -3508,7 +3528,7 @@ export class KaijuArenaEngine {
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * Math.PI * 2 + f.yaw;
         this.spawnStatusZone(
-          _vecA.set(f.pos.x + Math.sin(ang) * 4.8, 0, f.pos.z + Math.cos(ang) * 4.8),
+          _vecA.set(f.pos.x + Math.sin(ang) * 4.8, f.pos.y, f.pos.z + Math.cos(ang) * 4.8),
           f,
           'ink'
         );
@@ -3921,7 +3941,7 @@ export class KaijuArenaEngine {
       const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.4, f.pos.y + 1.2, f.pos.z + fwdZ * 3.4);
       this.spawnShockRing(hitPos, 0x33e64d, 5.8, 0.34);
       this.spawnBurst(hitPos, 0x33e64d, 14, 9, false);
-      this.spawnStatusZone(_vecB.set(hitPos.x, 0, hitPos.z), f, 'spores');
+      this.spawnStatusZone(_vecB.set(hitPos.x, hitPos.y, hitPos.z), f, 'spores');
       for (const other of this.getHostilesInRange(f, hitPos, 4.5, 1.35)) {
         const dir = _vecC.set(fwdX * 0.85, 0.56, fwdZ * 0.85).normalize();
         this.applyKaijuHit(other, 18.5, 18.5, 1.3 * kbBoost, dir, f, 'Azote de Raíces', 1.35, this.resolveFighterContact(hitPos, other));
@@ -5959,7 +5979,12 @@ export class KaijuArenaEngine {
       return;
     }
 
-    const offEdge = Math.abs(ai.pos.x) > ARENA_HALF_W - 2.6 || Math.abs(ai.pos.z) > ARENA_HALF_D - 2.6;
+    const nearEdge = Math.abs(ai.pos.x) > ARENA_HALF_W - 2.6 || Math.abs(ai.pos.z) > ARENA_HALF_D - 2.6;
+    // Beyond the edge is fine while a platform holds the CPU, or when jumping to a rival who stands on one.
+    const footing = findPlatformSupport(this.biome?.platforms ?? [], ai.pos);
+    const goal = target.platform && target.isOnFloor ? target.platform : null;
+    const crossing = goal !== null && ai.jumpsRemaining > 0 && ai.pos.y > -1;
+    const offEdge = nearEdge && !footing && !crossing;
     let moveX = target.pos.x - ai.pos.x;
     let moveZ = target.pos.z - ai.pos.z;
     const dist = Math.hypot(moveX, moveZ);
@@ -5967,6 +5992,21 @@ export class KaijuArenaEngine {
     if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.42) {
       this.performDodge(ai, moveX / Math.max(0.1, dist), moveZ / Math.max(0.1, dist), true);
       return;
+    }
+
+    const recentering = footing !== null && nearEdge && dist <= 3.2 && target.pos.y > ai.pos.y - STEP_UP;
+    if (recentering) {
+      moveX = footing.x - ai.pos.x;
+      moveZ = footing.z - ai.pos.z;
+    }
+    const climbing = goal !== null && goal.y > ai.pos.y + STEP_UP && dist < 11;
+    const gapAhead = crossing && nearEdge && !footing;
+    if (!offEdge && (climbing || gapAhead || ai.platformBlocked) && (ai.isOnFloor ? Math.random() < 0.08 : ai.jumpsRemaining > 0 && ai.vel.y < 0.5)) {
+      ai.jumpsRemaining = ai.isOnFloor ? MAX_JUMPS - 1 : ai.jumpsRemaining - 1;
+      ai.vel.y = ai.jumpVelocity;
+      ai.isOnFloor = false;
+      ai.jumpSequence += 1;
+      this.sound.playJump();
     }
 
     if (offEdge) {
@@ -5998,7 +6038,7 @@ export class KaijuArenaEngine {
     while (diff < -Math.PI) diff += Math.PI * 2;
     ai.yaw += diff * 0.18;
 
-    if (dist > 3.2 || offEdge) {
+    if (dist > 3.2 || offEdge || recentering) {
       ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
       ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
     } else {
@@ -6147,21 +6187,9 @@ export class KaijuArenaEngine {
           f.wallSlamCooldown <= 0 && f.combatState === CombatState.DODGING && intoSpeed >= 9.0;
 
         if (isWallSlam) {
-          f.wallSlamCooldown = 0.28;
           const impactDmg = THREE.MathUtils.clamp(intoSpeed * 2.1, 20, 58);
           this.damageStructure(s, _vecA.set(f.pos.x, f.pos.y + 1.4, f.pos.z), impactDmg, _vecC.set(-nx, 0, -nz));
-          f.damagePercent = Math.min(999, f.damagePercent + 6.0);
-          f.lastHitLabel = 'Impacto Muro';
-          f.hitFlashTimer = 0.16;
-          this.spawnFloatingDamage(f.pos, 'MURO +6%', '#fbbf24');
-          f.vel.x = nx * Math.max(7.5, intoSpeed * 0.58);
-          f.vel.z = nz * Math.max(7.5, intoSpeed * 0.58);
-          f.vel.y = Math.max(f.vel.y, 4.5);
-          this.applySquash(f, 0.72, 1.18, 1.24);
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
-          this.sound.playWallSlam();
-          this.screenShake = Math.max(this.screenShake, 0.58);
-          this.spawnShockRing(_vecA.set(pushX, f.pos.y + 0.8, pushZ), 0xffaa44, 4.2, 0.26);
+          this.bounceOffWall(f, nx, nz, intoSpeed);
           this.postBanner('¡IMPACTO CONTRA EDIFICIO!', '#fbbf24');
         } else if (isRamImpact) {
           f.wallSlamCooldown = 0.35;
@@ -6177,6 +6205,41 @@ export class KaijuArenaEngine {
     }
 
     return supportY;
+  }
+
+  private bounceOffWall(f: FighterEntity, nx: number, nz: number, intoSpeed: number): void {
+    f.wallSlamCooldown = 0.28;
+    f.damagePercent = Math.min(999, f.damagePercent + 6.0);
+    f.lastHitLabel = 'Impacto Muro';
+    f.hitFlashTimer = 0.16;
+    this.spawnFloatingDamage(f.pos, 'MURO +6%', '#fbbf24');
+    f.vel.x = nx * Math.max(7.5, intoSpeed * 0.58);
+    f.vel.z = nz * Math.max(7.5, intoSpeed * 0.58);
+    f.vel.y = Math.max(f.vel.y, 4.5);
+    this.applySquash(f, 0.72, 1.18, 1.24);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+    this.sound.playWallSlam();
+    this.screenShake = Math.max(this.screenShake, 0.58);
+    this.spawnShockRing(_vecA.set(f.pos.x, f.pos.y + 0.8, f.pos.z), 0xffaa44, 4.2, 0.26);
+  }
+
+  /** Blocks the sides of solid platforms and returns the one that can hold the fighter. */
+  private resolvePlatformCollisions(f: FighterEntity): PlatformState | null {
+    const platforms = this.biome?.platforms ?? [];
+    const wall = findPlatformWall(platforms, f.pos);
+    f.platformBlocked = wall !== null;
+    if (wall) {
+      f.pos.x = wall.x;
+      f.pos.z = wall.z;
+      const intoSpeed = -(f.vel.x * wall.nx + f.vel.z * wall.nz);
+      if (f.wallSlamCooldown <= 0 && intoSpeed >= 6.5 && (f.combatState === CombatState.LAUNCHED || f.combatState === CombatState.HITSTUN)) {
+        this.bounceOffWall(f, wall.nx, wall.nz, intoSpeed);
+      } else if (intoSpeed > 0) {
+        f.vel.x += wall.nx * intoSpeed;
+        f.vel.z += wall.nz * intoSpeed;
+      }
+    }
+    return f.vel.y <= 0.5 ? findPlatformSupport(platforms, f.pos) : null;
   }
 
   private updateFighterPhysics(f: FighterEntity, dt: number): void {
@@ -6404,6 +6467,12 @@ export class KaijuArenaEngine {
 
     let roofSupportY = -999;
     let onPlateau = false;
+    if (f.platform && f.isOnFloor && f.combatState !== CombatState.GRABBED) {
+      f.pos.x += f.platform.dx;
+      f.pos.y += f.platform.dy;
+      f.pos.z += f.platform.dz;
+      roofSupportY = f.platform.y;
+    }
     if (f.combatState === CombatState.HANGING_ON_LEDGE) {
       f.ledgeHangTimer -= dt;
       f.vel.set(0, 0, 0);
@@ -6423,6 +6492,9 @@ export class KaijuArenaEngine {
       f.pos.addScaledVector(f.vel, dt);
 
       roofSupportY = this.resolveStructureCollisions(f);
+      const platform = this.resolvePlatformCollisions(f);
+      f.platform = platform && platform.y > roofSupportY ? platform : null;
+      if (f.platform) roofSupportY = f.platform.y;
       onPlateau = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55;
       const targetGround = roofSupportY > -10 ? roofSupportY : onPlateau ? 0 : -999;
 
@@ -6462,6 +6534,7 @@ export class KaijuArenaEngine {
       // Real ledge grabbing on all 4 edges of the 60x60 plateau
       if (
         !f.isOnFloor &&
+        !f.platform &&
         f.ledgeCooldown <= 0 &&
         f.vel.y < 1.5 &&
         f.pos.y >= -4.2 &&
@@ -6501,7 +6574,8 @@ export class KaijuArenaEngine {
         }
       }
 
-      if (Math.abs(f.pos.x) > BLAST_HALF_W || Math.abs(f.pos.y) > BLAST_HALF_H || Math.abs(f.pos.z) > BLAST_HALF_D) {
+      const [blastW, blastD] = this.selectedArena.blast ?? [BLAST_HALF_W, BLAST_HALF_D];
+      if (Math.abs(f.pos.x) > blastW || Math.abs(f.pos.y) > BLAST_HALF_H || Math.abs(f.pos.z) > blastD) {
         this.handleRingOut(f);
       }
     } else {
@@ -7536,7 +7610,20 @@ export class KaijuArenaEngine {
 
       let remove = p.life <= 0 || p.pos.length() > 82;
 
-      // Ground splash spawns Pyroclast lava, Bramble Titan spore zone, or rubble burst
+      const platform = remove ? null : findPlatformHit(this.biome?.platforms ?? [], p.pos, p.pos.y - p.vel.y * dt);
+      if (platform) {
+        remove = true;
+        this.spawnBurst(p.pos, 0x8b95a5, 10, 8, true);
+        if (p.isRubble) this.damageNearbyProps(p.pos, 3.8, 65.0, p.vel);
+        else if (p.pos.y > platform.y - 0.8 && !platform.spec.move) {
+          _vecA.set(p.pos.x, platform.y, p.pos.z);
+          if (p.speciesId === 'pyroclast') this.spawnStatusZone(_vecA, p.shooter, 'lava');
+          else if (p.speciesId === 'bramble_titan') this.spawnStatusZone(_vecA, p.shooter, 'spores');
+          else if (p.speciesId === 'abyss_kraken') this.spawnStatusZone(_vecA, p.shooter, 'ink');
+        }
+      }
+
+      // Ground splash spawns Pyroclast lava, Bramble Titan spores, Kraken ink, or rubble burst
       if (!remove && p.pos.y <= 0.4 && Math.abs(p.pos.x) <= ARENA_HALF_W && Math.abs(p.pos.z) <= ARENA_HALF_D) {
         if (p.isRubble) {
           this.spawnBurst(_vecA.set(p.pos.x, 0.6, p.pos.z), 0x8b95a5, 14, 10, true);
@@ -7544,10 +7631,10 @@ export class KaijuArenaEngine {
           this.damageNearbyProps(p.pos, 3.8, 65.0, p.vel);
           remove = true;
         } else if (p.speciesId === 'pyroclast') {
-          this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'lava');
+          this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'lava');
           remove = true;
         } else if (p.speciesId === 'bramble_titan' || p.speciesId === 'abyss_kraken') {
-          this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
+          this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, p.speciesId === 'abyss_kraken' ? 'ink' : 'spores');
           remove = true;
         }
       }
@@ -7630,17 +7717,17 @@ export class KaijuArenaEngine {
             this.damageNearbyProps(p.pos, 4.2, 80.0, hitDir);
           } else if (p.speciesId === 'pyroclast') {
             this.applyStatusEffect(f, 'burn', 2.8, p.shooter);
-            this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'lava');
+            this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'lava');
           } else if (p.speciesId === 'mecha_kong') {
             this.applyStatusEffect(f, 'shock', 0.9, p.shooter);
           } else if (p.speciesId === 'frost_yeti') {
             this.applyStatusEffect(f, 'freeze', 2.2, p.shooter);
           } else if (p.speciesId === 'bramble_titan') {
             this.applyStatusEffect(f, 'poison', 3.0, p.shooter);
-            this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
+            this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'spores');
           } else if (p.speciesId === 'abyss_kraken') {
             this.applyStatusEffect(f, 'ink', 3.0, p.shooter);
-            this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'ink');
+            this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'ink');
           }
 
           if (p.shooter.isPlayer && this.selectedMutation.effectType === MutationEffectType.EXPLOSIVE_THROWS) {
@@ -7665,9 +7752,9 @@ export class KaijuArenaEngine {
               this.spawnBurst(p.pos, 0x8b95a5, 16, 12, true);
               this.spawnShockRing(p.pos, 0xf59e0b, 4.8, 0.3);
             } else {
-              if (p.speciesId === 'pyroclast') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'lava');
-              if (p.speciesId === 'bramble_titan') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
-              if (p.speciesId === 'abyss_kraken') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'ink');
+              if (p.speciesId === 'pyroclast') this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'lava');
+              if (p.speciesId === 'bramble_titan') this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'spores');
+              if (p.speciesId === 'abyss_kraken') this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'ink');
             }
             remove = true;
             break;
@@ -7718,7 +7805,7 @@ export class KaijuArenaEngine {
       if (z.damageTickTimer <= 0) {
         z.damageTickTimer = 0.5;
         for (const f of this.getLivingFighters()) {
-          if (!this.isHostile(z.owner, f) || f.pos.y > 2.2) continue;
+          if (!this.isHostile(z.owner, f) || f.pos.y > z.pos.y + 2.2 || f.pos.y < z.pos.y - 1) continue;
           if (Math.hypot(f.pos.x - z.pos.x, f.pos.z - z.pos.z) <= z.radius) {
             if (z.kind !== 'ink') {
               this.applyStatusEffect(f, z.kind === 'lava' ? 'burn' : 'poison', z.kind === 'lava' ? 1.8 : 2.0);
@@ -7796,8 +7883,15 @@ export class KaijuArenaEngine {
             : kind === 'reflect_shield'
               ? 0xe879f9
               : 0x38bdf8;
-    const x = (Math.random() - 0.5) * 34;
-    const z = (Math.random() - 0.5) * 34;
+    const spot = new THREE.Vector3();
+    let support: PlatformState | null = null;
+    for (let tries = 0; tries < 8; tries++) {
+      spot.set((Math.random() - 0.5) * 34, BLAST_HALF_H, (Math.random() - 0.5) * 34);
+      support = findPlatformSupport(this.biome?.platforms ?? [], spot);
+      if (!support?.spec.move) break;
+    }
+    const { x, z } = spot;
+    const y = (support?.y ?? 0) + 1.55;
     const group = new THREE.Group();
     const core = new THREE.Mesh(
       kind === 'orbital_laser' || kind === 'reflect_shield'
@@ -7817,9 +7911,9 @@ export class KaijuArenaEngine {
     );
     ring.rotation.x = Math.PI / 2;
     group.add(core, ring);
-    group.position.set(x, 1.55, z);
+    group.position.set(x, y, z);
     this.scene.add(group);
-    this.powerUps.push({ group, pos: new THREE.Vector3(x, 1.55, z), kind, life: 16.0 });
+    this.powerUps.push({ group, pos: new THREE.Vector3(x, y, z), kind, life: 16.0 });
     this.spawnShockRing(_vecA.set(x, 0.12, z), color, 3.8, 0.32);
   }
 
@@ -7864,7 +7958,7 @@ export class KaijuArenaEngine {
       const pu = this.powerUps[i];
       pu.life -= dt;
       pu.group.rotation.y += dt * 2.4;
-      pu.group.position.y = 1.55 + Math.sin(this.elapsedClock * 3.8 + i) * 0.25;
+      pu.group.position.y = pu.pos.y + Math.sin(this.elapsedClock * 3.8 + i) * 0.25;
 
       let consumed = pu.life <= 0;
       if (!consumed) {
@@ -9252,6 +9346,8 @@ export class KaijuArenaEngine {
         }
 
         this.checkAttackClash();
+        this.platformTime += dt;
+        if (this.biome) stepPlatforms(this.biome.platforms, this.platformTime);
         for (const f of this.getLivingFighters()) {
           if (f.respawnInvulnTimer > 0) {
             f.respawnInvulnTimer = Math.max(0, f.respawnInvulnTimer - realDelta);
