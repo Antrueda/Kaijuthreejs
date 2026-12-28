@@ -113,6 +113,9 @@ const GRAB_THROW_MIN_HOLD = 0.24;
 const KILL_CAM_SLOW_SCALE = 0.16;
 const KILL_CAM_REAL_DURATION = 0.68;
 
+/** Turns a fraction or chance tuned per frame at 60 FPS into the one for `dt`, so play feels the same at any frame rate. */
+const at60 = (perFrame: number, dt: number): number => 1 - (1 - perFrame) ** (dt * 60);
+
 // Pre-allocated math helpers (zero GC inside tick)
 const _vecA = new THREE.Vector3();
 const _boltCore = new THREE.Color(0xffffff);
@@ -285,7 +288,6 @@ interface FighterEntity {
   tempInvulnTimer: number;
   stateTimer: number;
   guardHeld: boolean;
-  parryToShieldTimer: number;
   // Status effects
   activeStatus: StatusEffectType | null;
   statusTimer: number;
@@ -1708,7 +1710,6 @@ export class KaijuArenaEngine {
       tempInvulnTimer: 0,
       stateTimer: 0,
       guardHeld: false,
-      parryToShieldTimer: 0,
       activeStatus: null,
       statusTimer: 0,
       statusTickTimer: 0,
@@ -5987,10 +5988,9 @@ export class KaijuArenaEngine {
       if (f.isOnFloor && f.combatState === CombatState.NORMAL && f.shieldHealth >= 15.0) {
         f.combatState = CombatState.PARRYING;
         f.stateTimer = 0.18;
-        f.parryToShieldTimer = 0.18;
       }
     }
-    if (frame.guardJustReleased) {
+    if (f.guardHeld && !frame.guardHeld) {
       f.guardHeld = false;
       if (f.combatState === CombatState.SHIELDING) f.combatState = CombatState.NORMAL;
     }
@@ -6142,7 +6142,7 @@ export class KaijuArenaEngine {
       // Preserve the dash momentum instead of overwriting it with the walk lerp.
       f.isSprinting = false;
       const progress = 1 - THREE.MathUtils.clamp(f.dodgeTimer / Math.max(0.05, f.dodgeDuration), 0, 1);
-      const decay = progress > 0.65 ? 0.84 : 0.96;
+      const decay = (progress > 0.65 ? 0.84 : 0.96) ** (dt * 60);
       f.vel.x *= decay;
       f.vel.z *= decay;
       if (f.dodgeDirection === 'forward') {
@@ -6150,7 +6150,7 @@ export class KaijuArenaEngine {
         let dYaw = dashYaw - f.yaw;
         while (dYaw > Math.PI) dYaw -= Math.PI * 2;
         while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-        f.yaw += dYaw * 0.36;
+        f.yaw += dYaw * at60(0.36, dt);
       }
     } else if (f.combatState === CombatState.NORMAL) {
       const slowMult =
@@ -6164,7 +6164,7 @@ export class KaijuArenaEngine {
         // Pyroclast keeps a weighty walk with a dramatic explosive sprint burst.
         const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.62 : 1.48;
         const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
-        const accel = f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl;
+        const accel = at60(f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl, dt);
         const kitMultiplier = (f.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * f.overdrive) * (f.coolingTimer > 0 ? COOLING_SPEED : 1);
         const targetSpeed = f.walkSpeed * speedMultiplier * slowMult * kitMultiplier;
         f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
@@ -6173,10 +6173,11 @@ export class KaijuArenaEngine {
         let diff = targetYaw - f.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        f.yaw += diff * 0.34;
+        f.yaw += diff * at60(0.34, dt);
       } else if (f.isOnFloor) {
-        f.vel.x = Math.abs(f.vel.x) < f.walkSpeed * 0.22 ? 0 : f.vel.x - Math.sign(f.vel.x) * f.walkSpeed * 0.24;
-        f.vel.z = Math.abs(f.vel.z) < f.walkSpeed * 0.22 ? 0 : f.vel.z - Math.sign(f.vel.z) * f.walkSpeed * 0.24;
+        const brake = f.walkSpeed * 14.4 * dt;
+        f.vel.x -= THREE.MathUtils.clamp(f.vel.x, -brake, brake);
+        f.vel.z -= THREE.MathUtils.clamp(f.vel.z, -brake, brake);
       }
 
       if (frame.jumpJustPressed && f.heavyChargeTimer <= 0 && f.snareTimer <= 0 && (f.jumpsRemaining > 0 || f.hasJumpCancel)) {
@@ -6242,8 +6243,8 @@ export class KaijuArenaEngine {
     if (this.gameMode === 'practice') {
       if (this.practiceBehavior === 'idle') {
         if (ai.isOnFloor && ai.combatState === CombatState.NORMAL) {
-          ai.vel.x *= 0.82;
-          ai.vel.z *= 0.82;
+          ai.vel.x *= 0.82 ** (dt * 60);
+          ai.vel.z *= 0.82 ** (dt * 60);
         }
         return;
       }
@@ -6278,9 +6279,9 @@ export class KaijuArenaEngine {
     ai.aiTimer -= dt;
     if (ai.aiShieldTimer > 0) {
       ai.aiShieldTimer -= dt;
-      if (ai.aiShieldTimer <= 0 && ai.combatState === CombatState.SHIELDING) {
+      if (ai.aiShieldTimer <= 0) {
         ai.guardHeld = false;
-        ai.combatState = CombatState.NORMAL;
+        if (ai.combatState === CombatState.SHIELDING) ai.combatState = CombatState.NORMAL;
       }
     }
     if (ai.combatState === CombatState.HANGING_ON_LEDGE) {
@@ -6314,7 +6315,6 @@ export class KaijuArenaEngine {
         ai.guardHeld = true;
         ai.combatState = CombatState.PARRYING;
         ai.stateTimer = 0.18;
-        ai.parryToShieldTimer = 0.18;
         ai.aiShieldTimer = 0.55;
       }
       return;
@@ -6347,14 +6347,14 @@ export class KaijuArenaEngine {
             return;
           }
         }
-      } else if (ev.kind === 'earthquake' && !ev.triggered && ev.timer >= 0.95 && ai.isOnFloor && Math.random() < smartRatio * 0.7) {
+      } else if (ev.kind === 'earthquake' && !ev.triggered && ev.timer >= 0.95 && ai.isOnFloor && Math.random() < at60(smartRatio * 0.7, dt)) {
         ai.vel.y = ai.jumpVelocity * 1.05;
         ai.isOnFloor = false;
         ai.jumpSequence += 1;
         ai.jumpsRemaining = MAX_JUMPS - 1;
         this.sound.playJump();
         return;
-      } else if (ev.kind === 'wave' && Math.abs(ai.pos.z - ev.waveZ) < 6.5 && ev.waveZ < ai.pos.z && ai.isOnFloor && Math.random() < smartRatio * 0.65) {
+      } else if (ev.kind === 'wave' && Math.abs(ai.pos.z - ev.waveZ) < 6.5 && ev.waveZ < ai.pos.z && ai.isOnFloor && Math.random() < at60(smartRatio * 0.65, dt)) {
         ai.vel.y = ai.jumpVelocity * 1.12;
         ai.isOnFloor = false;
         ai.jumpSequence += 1;
@@ -6365,7 +6365,7 @@ export class KaijuArenaEngine {
     }
 
     // 2) Proactive combo extensions: Uppercut jump-cancel & dash-cancel follow-up
-    if (ai.hasJumpCancel && Math.random() < smartRatio * 0.8) {
+    if (ai.hasJumpCancel && Math.random() < at60(smartRatio * 0.8, dt)) {
       ai.hasJumpCancel = false;
       ai.attackCooldown = 0;
       ai.attackAnimTimer = 0;
@@ -6390,7 +6390,7 @@ export class KaijuArenaEngine {
     // Glides back to the arena, over a gap, or towards a rival who is still far.
     ai.jumpHeld = offEdge || crossing || dist > 6;
 
-    if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.42) {
+    if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < at60(smartRatio * 0.42, dt)) {
       this.performDodge(ai, moveX / Math.max(0.1, dist), moveZ / Math.max(0.1, dist), true);
       return;
     }
@@ -6402,7 +6402,7 @@ export class KaijuArenaEngine {
     }
     const climbing = goal !== null && goal.y > ai.pos.y + STEP_UP && dist < 11;
     const gapAhead = crossing && nearEdge && !footing;
-    if (!offEdge && (climbing || gapAhead || ai.platformBlocked) && (ai.isOnFloor ? Math.random() < 0.08 : ai.jumpsRemaining > 0 && ai.vel.y < 0.5)) {
+    if (!offEdge && (climbing || gapAhead || ai.platformBlocked) && (ai.isOnFloor ? Math.random() < at60(0.08, dt) : ai.jumpsRemaining > 0 && ai.vel.y < 0.5)) {
       ai.jumpsRemaining = ai.isOnFloor ? MAX_JUMPS - 1 : ai.jumpsRemaining - 1;
       ai.vel.y = ai.jumpVelocity;
       ai.isOnFloor = false;
@@ -6420,7 +6420,7 @@ export class KaijuArenaEngine {
         ai.vel.y = ai.jumpVelocity * 0.94;
         ai.jumpSequence += 1;
         this.spawnShockRing(ai.pos, 0xe2e8f0, 2.4, 0.2);
-      } else if (ai.isOnFloor && Math.random() < 0.06) {
+      } else if (ai.isOnFloor && Math.random() < at60(0.06, dt)) {
         ai.vel.y = ai.jumpVelocity;
         ai.isOnFloor = false;
         ai.jumpSequence += 1;
@@ -6438,29 +6438,28 @@ export class KaijuArenaEngine {
     let diff = targetYaw - ai.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    ai.yaw += diff * 0.18;
+    ai.yaw += diff * at60(0.18, dt);
 
     const moves = getKaijuMoves(ai.species.speciesId);
     if (moves.rootReach > 0 && dist > 7 && ai.damagePercent > 25 && ai.isOnFloor && !offEdge && !goal) {
       // Takes root to heal while the rival keeps away.
-      ai.vel.x *= 0.7;
-      ai.vel.z *= 0.7;
+      ai.vel.x *= 0.7 ** (dt * 60);
+      ai.vel.z *= 0.7 ** (dt * 60);
     } else if (dist > 3.2 || offEdge || recentering) {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, at60(0.2, dt));
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, at60(0.2, dt));
     } else {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, at60(0.16, dt));
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, at60(0.16, dt));
     }
 
     // 3) Parry or side-dash incoming hostile projectiles
     for (const p of this.projectiles) {
       if (p.shooter === ai) continue;
       if (p.pos.distanceTo(ai.pos) < 6.0 && ai.isOnFloor) {
-        if (Math.random() < cfg.parryChance) {
+        if (Math.random() < at60(cfg.parryChance, dt)) {
           ai.combatState = CombatState.PARRYING;
           ai.stateTimer = 0.2;
-          ai.parryToShieldTimer = 0.2;
           return;
         }
         if (ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.35 * dt * 6) {
@@ -6507,7 +6506,6 @@ export class KaijuArenaEngine {
         ai.guardHeld = true;
         ai.combatState = CombatState.PARRYING;
         ai.stateTimer = 0.18;
-        ai.parryToShieldTimer = 0.18;
         ai.aiShieldTimer = 0.55;
       } else if (dist > 4.5 && ai.isOnFloor) {
         ai.vel.y = ai.jumpVelocity;
@@ -6844,8 +6842,8 @@ export class KaijuArenaEngine {
         bracing: f.grabBraceHeld,
       }) * dt);
       // The victim surface is re-synced after the current visible animation pose.
-      f.vel.x *= 0.78;
-      f.vel.z *= 0.78;
+      f.vel.x *= 0.78 ** (dt * 60);
+      f.vel.z *= 0.78 ** (dt * 60);
       f.rig.grabArrow.visible = true;
       f.rig.grabArrow.rotation.y = Math.atan2(f.grabThrowDirX, f.grabThrowDirZ) - f.yaw;
       if (victim.grappleEscapeProgress >= getGrappleEscapeThreshold(victim.species.speciesId) || f.grabGripStrength <= 0) {
@@ -6909,20 +6907,20 @@ export class KaijuArenaEngine {
           f.tempInvulnTimer = 0;
         }
         if (f.combatState === CombatState.SHIELD_BROKEN) f.shieldHealth = f.maxShieldHealth * 0.5;
-        if (f.combatState !== CombatState.SHIELDING && f.combatState !== CombatState.GRABBED) {
+        if (f.combatState === CombatState.PARRYING && f.guardHeld && f.isOnFloor) {
+          f.combatState = CombatState.SHIELDING;
+        } else if (f.combatState !== CombatState.SHIELDING && f.combatState !== CombatState.GRABBED) {
           f.combatState = CombatState.NORMAL;
         }
       }
     }
     this.syncFighterInvulnerability(f);
 
-    if (f.guardHeld && f.combatState === CombatState.PARRYING) {
-      f.parryToShieldTimer -= dt;
-      if (f.parryToShieldTimer <= 0 && f.isOnFloor) f.combatState = CombatState.SHIELDING;
-    }
-
     if (f.combatState === CombatState.SHIELDING) {
       f.shieldHealth = Math.max(0, f.shieldHealth - 11.0 * dt);
+      // Plants its feet instead of sliding on the speed it carried.
+      f.vel.x *= 0.8 ** (dt * 60);
+      f.vel.z *= 0.8 ** (dt * 60);
       if (f.shieldHealth <= 0) this.triggerShieldBreak(f);
     } else if (f.combatState !== CombatState.SHIELD_BROKEN) {
       f.shieldHealth = Math.min(f.maxShieldHealth, f.shieldHealth + 14.0 * dt);
@@ -9753,8 +9751,11 @@ export class KaijuArenaEngine {
         this.getAllFighters().forEach((f, idx) => {
           f.rig.bodyGroup.position.y = Math.sin(this.elapsedClock * 3.0 + idx * 1.1) * 0.08;
         });
+        this.inputManager.endFrame();
       } else if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - realDelta);
+        // The fighters are frozen, not the player: presses wait for the next live frame.
+        this.inputManager.holdFrame();
       } else {
         this.matchTime += realDelta;
         if (this.suddenDeathActive) {
@@ -9896,9 +9897,8 @@ export class KaijuArenaEngine {
         for (const f of this.getLivingFighters()) this.syncClassicCharacterGrip(f);
         this.stepJoltInteractions(dt);
         this.updateProjectiles(dt);
+        this.inputManager.endFrame();
       }
-
-      this.inputManager.endFrame();
 
       this.envRefreshTimer += realDelta;
       if (!this.isSoftwareGl && this.envRefreshTimer >= 1.8) {
