@@ -113,6 +113,27 @@ export interface ArenaStructureSpec {
   model?: string;
 }
 
+export type PlatformStyle =
+  | 'wood' | 'rock' | 'snow' | 'basalt' | 'hay' | 'metal' | 'concrete' | 'container' | 'boat' | 'basket' | 'wagon';
+
+export interface ArenaPlatformSpec {
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  /** Height of the walkable top. */
+  top: number;
+  style: PlatformStyle;
+  /** Jumped through from below and open underneath. Otherwise the sides are solid all the way down. */
+  thin?: boolean;
+  /** Height of the drawn body below the top. Default: down to the floor. */
+  drop?: number;
+  /** Swings `x`, `y`, `z` metres to each side of the spot; `orbit` turns x and y into a wheel. */
+  move?: { x?: number; y?: number; z?: number; period: number; phase?: number; orbit?: boolean };
+  /** Node in the arena's modelUrl for a moving platform. Still ones are all in its `plataformas` node. */
+  model?: string;
+}
+
 export interface ArenaHazardSpec {
   x: number;
   z: number;
@@ -138,6 +159,9 @@ export interface ArenaDefinition {
   modelUrl?: string;
   structures: ArenaStructureSpec[];
   hazards: ArenaHazardSpec[];
+  platforms: ArenaPlatformSpec[];
+  /** Ring-out distance from the centre in x and z. Default 42. */
+  blast?: [number, number];
 }
 
 export interface KaijuSpecies {
