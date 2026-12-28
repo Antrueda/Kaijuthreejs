@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildArenaBiome, BuiltBiome, BuiltStructure } from './arenaBuilder';
+import { showDamageStage } from './arenaModels';
 import { ARENAS, getArenaById } from './arenas';
 import { SoundEngine } from './audio';
 import { calculateKnockbackSpeed } from './combat/knockback';
@@ -1231,6 +1232,13 @@ export class KaijuArenaEngine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.biome = buildArenaBiome(this.selectedArena, maxAniso, this.getActiveEnvMap());
     this.scene.add(this.biome.root);
+    const biome = this.biome;
+    biome.modelReady?.then(
+      () => {
+        if (this.biome === biome) this.refreshDynamicReflections();
+      },
+      (error: unknown) => console.warn('Arena models failed to load; keeping the simple buildings.', error)
+    );
     this.rebuildArenaWeather(arenaId);
 
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -4902,6 +4910,7 @@ export class KaijuArenaEngine {
     const nextLevel: 0 | 1 | 2 = hpRatio <= 0.34 ? 2 : hpRatio <= 0.67 ? 1 : 0;
     if (nextLevel > s.damageLevel && s.health > 0) {
       s.damageLevel = nextLevel;
+      showDamageStage(s);
       const mat = s.bodyMesh.material as THREE.MeshStandardMaterial;
       mat.map = s.textures[nextLevel];
       mat.normalMap = s.normalMaps[nextLevel];
