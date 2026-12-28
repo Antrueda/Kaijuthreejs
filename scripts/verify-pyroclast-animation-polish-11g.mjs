@@ -27,7 +27,7 @@ check('attack chain uses anticipation, drive and follow-through', performance.in
 check('procedural accents use visible contextual weights', runtime.includes('if (frame.specialActive) return 0.86') && runtime.includes('frame.sprinting ? 0.9 : 0.78') && runtime.includes('return 0.46;'));
 check('overlay strength is damped across state transitions', runtime.includes('THREE.MathUtils.damp(') && runtime.includes('this.overlayStrength'));
 check('grab, grabbed-victim, carry, impact and special poses receive distinct stronger overlay weights', /if \(frame\.isGrabbing\) return 0\.94/.test(runtime) && /if \(frame\.isGrabbed\) return 0\.92/.test(runtime) && /if \(frame\.impactReactWeight > 0\.03\) return 0\.9/.test(runtime) && /if \(frame\.carryingRubble\) return 0\.78/.test(runtime) && /if \(frame\.specialActive\) return 0\.86/.test(runtime));
-check('runtime uses the 11I.4 flexible derivative while preserving the authored 11F source', runtime.includes('pyroclast_stage11f_11i4_flexible.glb') && fs.existsSync(path.join(root, 'public/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb')));
+check('runtime uses the 11I.4 flexible derivative while preserving the authored 11F source', runtime.includes('pyroclast_optimized.glb') && fs.existsSync(path.join(root, 'public/assets/kaiju/pyroclast/pyroclast_stage11f_coherent_runtime.glb')));
 
 const failed = checks.filter(([, pass]) => !pass);
 console.log(`Pyroclast animation polish: ${checks.length - failed.length}/${checks.length} comprobaciones superadas.`);

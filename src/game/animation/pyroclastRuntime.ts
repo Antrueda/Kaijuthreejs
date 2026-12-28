@@ -54,7 +54,7 @@ export interface PyroclastRuntimeFrame {
 }
 
 let sharedGltfPromise: Promise<GLTF> | null = null;
-const ASSET_URL = '/assets/kaiju/pyroclast/pyroclast_stage11f_11i4_flexible.glb';
+const ASSET_URL = '/assets/kaiju/pyroclast/pyroclast_optimized.glb';
 const clampProgress = (value: number): number => THREE.MathUtils.clamp(value, 0, 1);
 
 function loadSharedGltf(): Promise<GLTF> {

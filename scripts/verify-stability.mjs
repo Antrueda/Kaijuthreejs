@@ -6,7 +6,7 @@ const engine = readFileSync(new URL('../src/game/engine.ts', import.meta.url), '
 const checks = [
   ['monitor de rendimiento adaptativo', /updateAdaptiveQuality\(realDelta\)/],
   ['reducción progresiva de calidad', /slowFrameDuration >= 2\.5/],
-  ['recuperación gradual de calidad', /stableFrameDuration >= 8/],
+  ['recuperación gradual de calidad', /stableFrameDuration >= this\.qualityRestoreDelay/],
   ['límites de partículas', /trim\(this\.particles, 220/],
   ['límite de proyectiles', /trim\(this\.projectiles, 72/],
   ['límite de zonas de estado', /trim\(this\.statusZones, 36/],
