@@ -10,7 +10,6 @@ export interface PlayerActionFrame {
   rightHeld: boolean;
   guardHeld: boolean;
   guardJustPressed: boolean;
-  guardJustReleased: boolean;
   jumpJustPressed: boolean;
   jumpHeld: boolean;
   attackJustPressed: boolean;
@@ -34,7 +33,6 @@ export function emptyActionFrame(): PlayerActionFrame {
     rightHeld: false,
     guardHeld: false,
     guardJustPressed: false,
-    guardJustReleased: false,
     jumpJustPressed: false,
     jumpHeld: false,
     attackJustPressed: false,
@@ -172,13 +170,22 @@ export interface TouchInputState {
 
 const DEADZONE = 0.22;
 
+function readButtons(gp: Gamepad): boolean[] {
+  const buttons: boolean[] = [];
+  for (let i = 0; i < Math.max(16, gp.buttons.length); i++) {
+    buttons[i] = Boolean(gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45);
+  }
+  return buttons;
+}
+
 export class UnifiedInputManager {
   private keys = new Set<string>();
   private keyJustPressed = new Set<string>();
-  private keyJustReleased = new Set<string>();
   private mouseJustPressed = new Set<'attack' | 'special'>();
   private gamepadEdges = new Map<number, ButtonEdgeState>();
   private gamepadFrameCache = new Map<number, GamepadFrameCache>();
+  /** Buttons pressed during frozen frames, by pad. */
+  private heldPadPresses = new Map<number, Set<number>>();
   private touch: TouchInputState = {
     moveX: 0,
     moveZ: 0,
@@ -187,7 +194,7 @@ export class UnifiedInputManager {
     jumpHeld: false,
     queued: new Set(),
   };
-  private prevTouchGuard = false;
+  private touchGuardJustPressed = false;
   private onPauseRequested: () => void;
   private onGamepadsChanged: (pads: DetectedGamepad[]) => void;
   private lastPadSignature = '';
@@ -240,7 +247,6 @@ export class UnifiedInputManager {
 
     const onKeyUp = (e: KeyboardEvent) => {
       this.keys.delete(e.code);
-      this.keyJustReleased.add(e.code);
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -276,6 +282,7 @@ export class UnifiedInputManager {
   }
 
   public setTouchGuard(held: boolean): void {
+    if (held && !this.touch.guardHeld) this.touchGuardJustPressed = true;
     this.touch.guardHeld = held;
   }
 
@@ -343,7 +350,6 @@ export class UnifiedInputManager {
       const b1 = this.keyBindings.p1;
       frame.guardHeld = this.keys.has(b1.guard);
       frame.guardJustPressed = this.keyJustPressed.has(b1.guard);
-      frame.guardJustReleased = this.keyJustReleased.has(b1.guard);
       frame.jumpJustPressed = this.keyJustPressed.has(b1.jump);
       frame.jumpHeld = this.keys.has(b1.jump);
       frame.attackJustPressed =
@@ -372,7 +378,6 @@ export class UnifiedInputManager {
       const b2 = this.keyBindings.p2;
       frame.guardHeld = this.keys.has(b2.guard) || this.keys.has('KeyM');
       frame.guardJustPressed = this.keyJustPressed.has(b2.guard) || this.keyJustPressed.has('KeyM');
-      frame.guardJustReleased = this.keyJustReleased.has(b2.guard) || this.keyJustReleased.has('KeyM');
       frame.jumpJustPressed = this.keyJustPressed.has(b2.jump) || this.keyJustPressed.has('Numpad0');
       frame.jumpHeld = this.keys.has(b2.jump) || this.keys.has('Numpad0');
       frame.attackJustPressed = this.keyJustPressed.has(b2.attack) || this.keyJustPressed.has('KeyI');
@@ -403,8 +408,7 @@ export class UnifiedInputManager {
       if (this.touch.guardHeld) frame.guardHeld = true;
       if (this.touch.runHeld) frame.runHeld = true;
       if (this.touch.jumpHeld) frame.jumpHeld = true;
-      if (this.touch.guardHeld && !this.prevTouchGuard) frame.guardJustPressed = true;
-      if (!this.touch.guardHeld && this.prevTouchGuard) frame.guardJustReleased = true;
+      if (this.touchGuardJustPressed) frame.guardJustPressed = true;
 
       if (this.touch.queued.has('attack')) frame.attackJustPressed = true;
       if (this.touch.queued.has('heavy')) frame.heavyJustPressed = true;
@@ -427,10 +431,8 @@ export class UnifiedInputManager {
 
     let cached = this.gamepadFrameCache.get(padIndex);
     if (!cached) {
-      const btn = (i: number) => Boolean(gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45);
       const prevButtons = this.gamepadEdges.get(padIndex)?.prevButtons ?? [];
-      const curButtons: boolean[] = [];
-      for (let i = 0; i < Math.max(16, gp.buttons.length); i++) curButtons[i] = btn(i);
+      const curButtons = readButtons(gp);
       cached = { prevButtons, curButtons, pauseTriggered: false };
       this.gamepadFrameCache.set(padIndex, cached);
       this.gamepadEdges.set(padIndex, { prevButtons: curButtons });
@@ -438,8 +440,8 @@ export class UnifiedInputManager {
     const prev = cached.prevButtons;
     const cur = cached.curButtons;
 
-    const just = (i: number) => Boolean(cur[i] && !prev[i]);
-    const released = (i: number) => Boolean(!cur[i] && prev[i]);
+    const held = this.heldPadPresses.get(padIndex);
+    const just = (i: number) => Boolean((cur[i] && !prev[i]) || held?.has(i));
 
     const ax = Math.abs(gp.axes[0] ?? 0) > DEADZONE ? gp.axes[0] : 0;
     const ay = Math.abs(gp.axes[1] ?? 0) > DEADZONE ? gp.axes[1] : 0;
@@ -478,7 +480,6 @@ export class UnifiedInputManager {
     frame.dodgeJustPressed = just(5);
     frame.guardHeld = cur[6] || cur[7];
     frame.guardJustPressed = just(6) || just(7);
-    frame.guardJustReleased = (released(6) && !cur[7]) || (released(7) && !cur[6]);
     frame.runHeld = Boolean(cur[10]);
     frame.ultimateJustPressed = just(11);
     frame.tauntJustPressed = just(8);
@@ -489,12 +490,26 @@ export class UnifiedInputManager {
     }
   }
 
+  /** Instead of endFrame while the fight is frozen: keeps every press for the next frame that is read. */
+  public holdFrame(): void {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    for (const gp of navigator.getGamepads()) {
+      const prev = gp?.connected && this.gamepadEdges.get(gp.index)?.prevButtons;
+      if (!gp || !prev) continue;
+      const cur = readButtons(gp);
+      const held = this.heldPadPresses.get(gp.index) ?? new Set<number>();
+      cur.forEach((down, i) => { if (down && !prev[i]) held.add(i); });
+      this.heldPadPresses.set(gp.index, held);
+      this.gamepadEdges.set(gp.index, { prevButtons: cur });
+    }
+  }
+
   public endFrame(): void {
     this.keyJustPressed.clear();
-    this.keyJustReleased.clear();
     this.mouseJustPressed.clear();
     this.gamepadFrameCache.clear();
     this.touch.queued.clear();
-    this.prevTouchGuard = this.touch.guardHeld;
+    this.touchGuardJustPressed = false;
+    this.heldPadPresses.clear();
   }
 }
