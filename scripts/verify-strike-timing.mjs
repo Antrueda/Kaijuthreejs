@@ -35,9 +35,13 @@ const whips = ['Back1_5_R', 'Back1_5_L', 'Back2_5_R', 'Back2_5_L'];
 const own = {
   MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]],
   AbyssKraken: [['Ultimate', 0.72, 0.065, hands]],
+  FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
 };
-/** Kraken strikes with its tentacles instead of its hands. */
-const strikers = (kaiju, suffix, limbs) => (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix) ? whips : limbs);
+/** Kraken strikes with its tentacles instead of its hands; the Yeti has no tail and sweeps with an arm. */
+const strikers = (kaiju, suffix, limbs) => {
+  if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix)) return whips;
+  return kaiju === 'FrostYeti' && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
+};
 
 /** Skeleton and clips only: Node cannot decode the textures. */
 async function loadRig(file) {

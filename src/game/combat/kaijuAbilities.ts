@@ -50,7 +50,7 @@ export const KAIJU_ABILITY_PROFILES: Record<KaijuSpecies['speciesId'], KaijuAbil
     specialName: 'Lanza de Hielo', specialCooldown: 1.12,
     combatRole: 'Control y defensa', ultimateStyle: 'Tormenta glacial',
     projectileSpeed: 28, verticalSpeed: 0.3, gravityScale: 0.05,
-    damage: 12, knockback: 13, shieldMult: 1.4, radius: 0.82, lifetime: 2.8, projectileCount: 1,
+    damage: 10, knockback: 11, shieldMult: 1.4, radius: 0.82, lifetime: 2.8, projectileCount: 1,
   },
   abyss_kraken: {
     specialName: 'Orbe de Tinta Abisal', specialCooldown: 1.2,
