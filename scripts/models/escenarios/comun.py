@@ -137,11 +137,14 @@ def cortar(o, cutters, tope=99):
     bmesh.ops.delete(sep, geom=[v for v in sep.verts if v.index not in ids], context='VERTS'); bmesh.ops.delete(bm, geom=fuera+borrar, context='VERTS')
     resto = o.copy(); resto.data = o.data.copy(); bpy.context.scene.collection.objects.link(resto)
     bm.to_mesh(o.data); sep.to_mesh(resto.data); bm.free(); sep.free()
-    for c in cutters:
-        md = o.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = c; md.solver = 'EXACT'; md.use_self = True
-        md.material_mode = 'INDEX'
-    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
-    o.modifiers.clear(); old = o.data; o.data = me; bpy.data.meshes.remove(old)
+    for propio in (True, False):                                # a veces el booleano exacto se come la pieza entera: se repite sin use_self
+        for c in cutters:
+            md = o.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = c; md.solver = 'EXACT'; md.use_self = propio
+            md.material_mode = 'INDEX'
+        dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); o.modifiers.clear()
+        if len(me.polygons) > .5*len(o.data.polygons): break
+    else: raise RuntimeError(f'{o.name}: el corte borro la pieza')
+    old = o.data; o.data = me; bpy.data.meshes.remove(old)
     for c in cutters: d = c.data; bpy.data.objects.remove(c); bpy.data.meshes.remove(d)
     unir(o, resto)
 
