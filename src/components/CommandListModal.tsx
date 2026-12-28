@@ -286,7 +286,7 @@ export function CommandListModal({ initialSpeciesId, onClose }: CommandListModal
                   { action: 'Esquiva / Esquiva aérea', keyLabel: gpLabels.dodge },
                   { action: 'Parada (0.18 s) / Escudo', keyLabel: gpLabels.guard },
                   { action: 'Definitiva de Furia (100%)', keyLabel: gpLabels.ultimate },
-                  { action: 'Rugido / Provocación (+18% Furia)', keyLabel: selectedVendor === 'playstation' ? 'Share' : selectedVendor === 'nintendo' ? '-' : 'View' },
+                  { action: 'Rugido / Provocación (+9% Furia)', keyLabel: selectedVendor === 'playstation' ? 'Share' : selectedVendor === 'nintendo' ? '-' : 'View' },
                   { action: 'Pausa', keyLabel: 'Start / Options / +' },
                 ].map((row) => (
                   <div key={row.action} className="flex items-center justify-between gap-3 px-3.5 py-2.5">

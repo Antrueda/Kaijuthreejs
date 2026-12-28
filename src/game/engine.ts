@@ -103,6 +103,9 @@ const GRAVITY = 9.8 * 2.2; // 21.56 m/s^2
 const ARENA_HALF_W = 30.0;
 const ARENA_HALF_D = 30.0;
 const BLAST_HALF_W = 42.0;
+/** Fury gained per point of damage: an ultimate about every 30 s of fighting. */
+const FURY_PER_DAMAGE_DEALT = 0.42;
+const FURY_PER_DAMAGE_TAKEN = 0.3;
 const BLAST_HALF_H = 28.0;
 const BLAST_HALF_D = 42.0;
 const STARTING_STOCKS = 3;
@@ -3251,10 +3254,10 @@ export class KaijuArenaEngine {
     f.attackPose = 'taunt';
     f.vel.x *= 0.2;
     f.vel.z *= 0.2;
-    this.addFury(f, 18);
+    this.addFury(f, 9);
     this.sound.playRoar(f.species.speciesId);
     this.spawnShockRing(f.pos, new THREE.Color(f.species.accentColor).getHex(), 5.6, 0.48);
-    this.spawnFloatingDamage(f.pos, '¡RUGIDO +18%!', f.species.accentColor);
+    this.spawnFloatingDamage(f.pos, '¡RUGIDO +9%!', f.species.accentColor);
     if (f.isPlayer) {
       this.progress.tauntsUsed += 1;
       saveProgress(this.progress);
@@ -3295,8 +3298,8 @@ export class KaijuArenaEngine {
     e.isOnFloor = false;
     p.combatState = CombatState.NORMAL;
     e.combatState = CombatState.NORMAL;
-    this.addFury(p, 12);
-    this.addFury(e, 12);
+    this.addFury(p, 6);
+    this.addFury(e, 6);
 
     this.sound.playClash();
     this.spawnShockRing(this.clashMidPos, 0xffe066, 8.8, 0.45);
@@ -3673,9 +3676,10 @@ export class KaijuArenaEngine {
     this.spawnShockRing(f.pos, new THREE.Color(f.species.primaryColor).getHex(), 9.2, 0.55);
     this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), new THREE.Color(f.species.accentColor).getHex(), 20, 14, false);
     this.postBanner(`¡${profile.ultimateName.toUpperCase()}!`, f.species.accentColor);
-    if (getKaijuMoves(f.species.speciesId).frost) {
+    const { frost, ultimateReach: reach } = getKaijuMoves(f.species.speciesId);
+    if (frost) {
       // Rivals caught without guard freeze before the blast.
-      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         if (other.isInvulnerable || other.combatState === CombatState.SHIELDING || other.combatState === CombatState.PARRYING || other.combatState === CombatState.GRABBED) continue;
         other.frostImmuneTimer = 0;
         other.frostLayers = FROST_LAYERS - 1;
@@ -3685,6 +3689,7 @@ export class KaijuArenaEngine {
   }
 
   private executeUltimateEffect(f: FighterEntity): void {
+    const reach = getKaijuMoves(f.species.speciesId).ultimateReach;
     const fwdX = Math.sin(f.yaw);
     const fwdZ = Math.cos(f.yaw);
     const kbBoost = f.isPlayer && this.selectedMutation.effectType === MutationEffectType.BOOST_KNOCKBACK
@@ -3702,7 +3707,7 @@ export class KaijuArenaEngine {
     this.spawnBouncingDebris(f.pos, f.species.speciesId === 'pyroclast' ? 0x3f261e : 0x64748b, 7);
 
     if (f.species.speciesId === 'pyroclast') {
-      this.spawnShockRing(f.pos, 0xff4500, 15.0, 0.65);
+      this.spawnShockRing(f.pos, 0xff4500, reach, 0.65);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.5, f.pos.z), 0xff590d, 30, 18, false);
       this.spawnSmokePlume(f.pos, 0x374151, 10, 2.2, 7.6, 3.6, 1.8);
       this.spawnHeatHaze(f.pos, 9.5, 2.4, 0xff6a1a, 1.1);
@@ -3716,8 +3721,8 @@ export class KaijuArenaEngine {
           'lava'
         );
       }
-      this.damageNearbyProps(f.pos, 13.5, 180.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
+      this.damageNearbyProps(f.pos, reach, 180.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3727,12 +3732,12 @@ export class KaijuArenaEngine {
         this.registerComboHit(f);
       }
     } else if (f.species.speciesId === 'mecha_kong') {
-      this.spawnShockRing(f.pos, 0x38bdf8, 15.5, 0.62);
+      this.spawnShockRing(f.pos, 0x38bdf8, reach, 0.62);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), 0x7ce8ff, 30, 17, false);
       this.spawnSpeciesParticles(f.pos, 'mecha_kong', 18);
       this.pushWaterRipple(f.pos.x, f.pos.z, 1.8);
-      this.damageNearbyProps(f.pos, 12.0, 150.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      for (const other of this.getHostilesInRange(f, f.pos, 14.0)) {
+      this.damageNearbyProps(f.pos, reach, 150.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.55, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3742,7 +3747,7 @@ export class KaijuArenaEngine {
         this.registerComboHit(f);
       }
     } else if (f.species.speciesId === 'bramble_titan') {
-      this.spawnShockRing(f.pos, 0x33e64d, 14.0, 0.62);
+      this.spawnShockRing(f.pos, 0x33e64d, reach, 0.62);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.4, f.pos.z), 0x4dff6b, 26, 14, false);
       this.spawnSmokePlume(f.pos, 0x22c55e, 10, 2.0, 6.4, 1.9, 1.7);
       this.spawnSpeciesParticles(f.pos, 'bramble_titan', 16);
@@ -3763,11 +3768,11 @@ export class KaijuArenaEngine {
       for (let i = 0; i < 16; i++) {
         const outer = i >= 6;
         const ang = f.yaw + (outer ? (i - 6) / 10 : i / 6) * Math.PI * 2 + Math.sin(i * 4.7) * 0.2;
-        const reach = outer ? 9.6 : 4.6;
-        this.spawnRootSpike(f.pos.x + Math.sin(ang) * reach, f.pos.y, f.pos.z + Math.cos(ang) * reach, outer ? 1.9 : 1.5, outer ? 0.12 : 0);
+        const ring = outer ? reach - 0.8 : 4.6;
+        this.spawnRootSpike(f.pos.x + Math.sin(ang) * ring, f.pos.y, f.pos.z + Math.cos(ang) * ring, outer ? 1.9 : 1.5, outer ? 0.12 : 0);
       }
-      this.damageNearbyProps(f.pos, 11.5, 140.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      for (const other of this.getHostilesInRange(f, f.pos, 13.5)) {
+      this.damageNearbyProps(f.pos, reach, 140.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.62, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3778,13 +3783,13 @@ export class KaijuArenaEngine {
       }
     } else if (f.species.speciesId === 'frost_yeti') {
       // Era Glacial: the howl already froze the rivals (triggerUltimate); now the blast shatters them.
-      this.spawnShockRing(f.pos, 0x7dd3fc, 16.0, 0.68);
+      this.spawnShockRing(f.pos, 0x7dd3fc, reach, 0.68);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), 0xe0f2fe, 32, 18, false);
       this.spawnSmokePlume(f.pos, 0xbae6fd, 12, 2.2, 7.6, 2.1, 1.8);
       this.spawnSpeciesParticles(f.pos, 'frost_yeti', 20);
       this.pushWaterRipple(f.pos.x, f.pos.z, 2.0);
-      this.damageNearbyProps(f.pos, 13.0, 165.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
+      this.damageNearbyProps(f.pos, reach, 165.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3794,8 +3799,8 @@ export class KaijuArenaEngine {
       }
     } else if (f.species.speciesId === 'abyss_kraken') {
       // Furia del Abismo: the whirlpool already dragged rivals in (updateWhirlpool); now it bursts.
-      this.spawnShockRing(f.pos, 0xc084fc, 15.5, 0.65);
-      this.spawnShockRing(f.pos, 0x38bdf8, 10.5, 0.45);
+      this.spawnShockRing(f.pos, 0xc084fc, reach, 0.65);
+      this.spawnShockRing(f.pos, 0x38bdf8, reach * 0.7, 0.45);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.6, f.pos.z), 0xc084fc, 30, 16, false);
       this.spawnSmokePlume(f.pos, 0x6b21a8, 10, 2.0, 7.0, 2.2, 1.8);
       this.spawnSpeciesParticles(f.pos, 'abyss_kraken', 18);
@@ -3808,8 +3813,8 @@ export class KaijuArenaEngine {
           'ink'
         );
       }
-      this.damageNearbyProps(f.pos, 12.5, 155.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      for (const other of this.getHostilesInRange(f, f.pos, 15.5)) {
+      this.damageNearbyProps(f.pos, reach, 155.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3820,10 +3825,10 @@ export class KaijuArenaEngine {
       }
     } else {
       // Cyber-Drake: sonic boom around the takeoff point + 5-orb plasma fan + forward burst
-      this.spawnShockRing(f.pos, 0x1af2ff, 11.0, 0.52);
+      this.spawnShockRing(f.pos, 0x1af2ff, reach, 0.52);
       f.vel.set(fwdX * 14.0, 4.5, fwdZ * 14.0);
       f.isOnFloor = false;
-      for (const other of this.getHostilesInRange(f, f.pos, 13.5)) {
+      for (const other of this.getHostilesInRange(f, f.pos, reach)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3850,7 +3855,8 @@ export class KaijuArenaEngine {
           shooter: f,
           speciesId: 'cyber_drake',
           deflectCount: 0,
-          life: 2.8,
+          // The orbs die out just past the blast instead of crossing the arena.
+          life: reach / 30.0,
         });
       }
     }
@@ -4774,7 +4780,7 @@ export class KaijuArenaEngine {
     victim.grappleEscapeProgress = 0;
     victim.vel.set(Math.sin(owner.yaw) * 4.8, 1.1, Math.cos(owner.yaw) * 4.8);
     victim.activeRagdoll.balance = Math.max(45, victim.activeRagdoll.balance);
-    this.addFury(victim, 8);
+    this.addFury(victim, 4);
     this.sound.playDodge();
     this.spawnShockRing(victim.pos, parseInt(victim.species.accentColor.replace('#', ''), 16), 3.8, 0.24);
     this.spawnFloatingDamage(victim.pos, '¡ESCAPE!', '#4ade80');
@@ -4898,7 +4904,7 @@ export class KaijuArenaEngine {
   /** Kraken's ultimate: rivals circle inwards while the scene is slowed down, before the burst. */
   private updateWhirlpool(f: FighterEntity, realDelta: number): void {
     const step = Math.min(1, realDelta * 5);
-    for (const other of this.getHostilesInRange(f, f.pos, 15.5)) {
+    for (const other of this.getHostilesInRange(f, f.pos, getKaijuMoves(f.species.speciesId).ultimateReach)) {
       if (other.combatState === CombatState.GRABBED) continue;
       this.reelIn(f, other, step, 3.2);
       const angle = Math.atan2(other.pos.x - f.pos.x, other.pos.z - f.pos.z) + realDelta * 2.6;
@@ -5068,7 +5074,7 @@ export class KaijuArenaEngine {
       this.progress.grabThrows += 1;
       saveProgress(this.progress);
     }
-    this.addFury(f, 12);
+    this.addFury(f, 6);
 
     const explosive = f.isPlayer && this.selectedMutation.effectType === MutationEffectType.EXPLOSIVE_THROWS;
     if (explosive) {
@@ -5309,7 +5315,7 @@ export class KaijuArenaEngine {
       // Award Fury to nearest fighter for demolishing a structure
       const dP = Math.hypot(this.player.pos.x - s.pos.x, this.player.pos.z - s.pos.z);
       const dE = Math.hypot(this.enemy.pos.x - s.pos.x, this.enemy.pos.z - s.pos.z);
-      this.addFury(dP <= dE ? this.player : this.enemy, 18);
+      this.addFury(dP <= dE ? this.player : this.enemy, 9);
 
       this.screenShake = Math.max(this.screenShake, 0.88);
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
@@ -5559,7 +5565,7 @@ export class KaijuArenaEngine {
         this.progress.successfulParries += 1;
         saveProgress(this.progress);
       }
-      this.addFury(target, 14);
+      this.addFury(target, 7);
       if (
         target.isPlayer &&
         this.selectedMutation.effectType === MutationEffectType.PARRY_SHOCKWAVE &&
@@ -5738,10 +5744,10 @@ export class KaijuArenaEngine {
     }
 
     if (attacker && !this.ultimateActive) {
-      this.addFury(attacker, effectiveDamage * 0.9);
+      this.addFury(attacker, effectiveDamage * FURY_PER_DAMAGE_DEALT);
     }
     if (!this.ultimateActive) {
-      this.addFury(target, effectiveDamage * 0.65);
+      this.addFury(target, effectiveDamage * FURY_PER_DAMAGE_TAKEN);
     }
 
     this.spawnFloatingDamage(
@@ -6320,7 +6326,7 @@ export class KaijuArenaEngine {
       return;
     }
 
-    if (ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && target.pos.distanceTo(ai.pos) <= 14.0) {
+    if (ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && target.pos.distanceTo(ai.pos) <= getKaijuMoves(ai.species.speciesId).ultimateReach - 1) {
       this.triggerUltimate(ai);
       return;
     }
@@ -9478,8 +9484,9 @@ export class KaijuArenaEngine {
       _camTargetLook.copy(this.clashMidPos);
     } else if (this.ultimateActive && this.ultimateCaster) {
       const c = this.ultimateCaster;
-      _camTargetPos.set(c.pos.x + Math.sin(c.yaw) * 4.5 + 3.2, c.pos.y + 4.4, c.pos.z + Math.cos(c.yaw) * 4.5 + 8.5);
-      _camTargetLook.set(c.pos.x, c.pos.y + 2.0, c.pos.z);
+      // Far enough to show the whole blast, from the usual side, aimed low so the HUD cards do not cover it.
+      _camTargetPos.set(c.pos.x + 2.5, c.pos.y + 10.5, c.pos.z + 19.0);
+      _camTargetLook.set(c.pos.x, c.pos.y, c.pos.z + 2.5);
     } else if (this.koSlowMoActive) {
       _camTargetPos.set(this.koSlowMoPos.x * 0.72, Math.max(5.5, this.koSlowMoPos.y + 7.5), this.koSlowMoPos.z * 0.72 + 16.0);
       _camTargetLook.copy(this.koSlowMoPos);

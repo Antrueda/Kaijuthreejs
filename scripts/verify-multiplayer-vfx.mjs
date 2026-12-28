@@ -6,7 +6,7 @@ const audio = readFileSync(new URL('../src/game/audio.ts', import.meta.url), 'ut
 const visualQuality = readFileSync(new URL('../src/game/render/visualQuality.ts', import.meta.url), 'utf8');
 const checks = [
   ['los aliados no reciben daño en 2v2', /if \(attacker && !this\.isHostile\(attacker, target\)\) return/],
-  ['definitivas, golpes fuertes y rompe-combos alcanzan a todos los rivales', /getHostilesInRange\(f, f\.pos, 9\.5\)[\s\S]*getHostilesInRange\(f, f\.pos, 14\.5\)[\s\S]*getHostilesInRange\(f, hitPos, 4\.1, 1\.35\)/],
+  ['definitivas, golpes fuertes y rompe-combos alcanzan a todos los rivales', /getHostilesInRange\(f, f\.pos, 9\.5\)[\s\S]*getHostilesInRange\(f, f\.pos, reach\)[\s\S]*getHostilesInRange\(f, hitPos, 4\.1, 1\.35\)/],
   ['2v2 distingue visualmente al equipo azul', /fighter\.teamId === 0 \? 0x38bdf8 : 0xfb923c/],
   ['los impactos fuertes muestran el color del equipo', /this\.gameMode === 'team_2v2' && kbSpeed >= 15\.0/],
   ['la cámara final encuadra a los supervivientes', /this\.killCamVariant === 'final'[\s\S]{0,220}getLivingFighters\(\)/],
