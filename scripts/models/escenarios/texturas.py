@@ -50,3 +50,9 @@ for src, dst in (('box_profile_metal_sheet', 'chapa'), ('blue_metal_plate', 'pin
     g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
     g.point(lambda v: int(120 + v*.42)).convert('RGB').save(f'{out}/{dst}_Diffuse.jpg', quality=92)
     for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)
+# Roca gris y nieve limpia (cumbre)
+for src, dst, a, b in (('rock_face_03', 'roca', 34, .62), ('snow_02', 'nieve', 120, .53)):
+    if not os.path.exists(f'{out}/{src}_Diffuse.jpg'): continue
+    g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
+    Image.merge('RGB', [g.point(lambda v, k=k: min(255, int((a + v*b)*k))) for k in (.95, .99, 1.06)]).save(f'{out}/{dst}_Diffuse.jpg', quality=92)
+    for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)

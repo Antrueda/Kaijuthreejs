@@ -93,6 +93,7 @@ export const ARENAS: ArenaDefinition[] = [
     name: 'Cumbre Alpina',
     subtitle: 'Riscos, pinos y nieve · 60×60 m',
     accentColor: '#93c5fd',
+    modelUrl: '/assets/arenas/cumbre.glb',
     fogColor: 0x9fb8cf,
     fogDensity: 0.0072,
     sunColor: 0xffe9cf,
@@ -103,11 +104,11 @@ export const ARENAS: ArenaDefinition[] = [
     hemiIntensity: 1.0,
     rimColor: 0xaad4ff,
     structures: [
-      { x: 0, z: -15.5, shape: 'cylinder', style: 'alpine_pillar', width: 5.6, depth: 5.6, height: 11.0, maxHealth: 125 },
-      { x: -17.0, z: -10.5, shape: 'box', style: 'mountain_lodge', width: 6.4, depth: 5.2, height: 5.0, maxHealth: 85 },
-      { x: 16.8, z: -12.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.6, depth: 4.6, height: 8.0, maxHealth: 105 },
-      { x: -15.0, z: 12.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.2, depth: 4.2, height: 5.2, maxHealth: 95 },
-      { x: 15.8, z: 11.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.0, depth: 4.0, height: 6.4, maxHealth: 95 },
+      { x: 0, z: -15.5, shape: 'cylinder', style: 'alpine_pillar', width: 5.6, depth: 5.6, height: 11.0, maxHealth: 125, model: 'risco_alto' },
+      { x: -17.0, z: -10.5, shape: 'box', style: 'mountain_lodge', width: 6.4, depth: 5.2, height: 5.0, maxHealth: 85, model: 'refugio' },
+      { x: 16.8, z: -12.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.6, depth: 4.6, height: 8.0, maxHealth: 105, model: 'risco_derecho' },
+      { x: -15.0, z: 12.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.2, depth: 4.2, height: 5.2, maxHealth: 95, model: 'risco_bajo' },
+      { x: 15.8, z: 11.0, shape: 'cylinder', style: 'alpine_pillar', width: 4.0, depth: 4.0, height: 6.4, maxHealth: 95, model: 'risco_frontal' },
     ],
     hazards: [
       { x: -9.0, z: 2.5, blastRadius: 9.5, blastDamage: 24.0 },
@@ -118,7 +119,7 @@ export const ARENAS: ArenaDefinition[] = [
       { x: 0, z: -4, width: 15, depth: 12, top: 1.0, style: 'rock' },
       { x: 0, z: -4, width: 11.4, depth: 8.6, top: 2.0, style: 'snow', drop: 1 },
       // Teleférico por detrás de los riscos
-      { x: 0, z: -21.5, width: 5, depth: 3.6, top: 6.2, thin: true, drop: 0.5, style: 'basket', move: { x: 17, y: 1.2, period: 17 } },
+      { x: 0, z: -21.5, width: 5, depth: 3.6, top: 6.2, thin: true, drop: 0.5, style: 'basket', model: 'cabina', move: { x: 17, y: 1.2, period: 17 } },
       { x: -22.5, z: -17, width: 4.4, depth: 4.4, top: 3.2, style: 'snow' },
       // Picos sueltos fuera del mapa, unidos por puentes de cuerda
       { x: 31.8, z: -1, width: 5.6, depth: 2.6, top: 1.0, thin: true, drop: 0.25, style: 'wood' },
