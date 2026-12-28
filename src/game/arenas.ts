@@ -139,6 +139,7 @@ export const ARENAS: ArenaDefinition[] = [
     name: 'Valle Agrícola',
     subtitle: 'Granero, silo y lago · 60×60 m',
     accentColor: '#4ade80',
+    modelUrl: '/assets/arenas/valle.glb',
     fogColor: 0xc2c8a8,
     fogDensity: 0.0054,
     sunColor: 0xffd58a,
@@ -149,11 +150,11 @@ export const ARENAS: ArenaDefinition[] = [
     hemiIntensity: 1.0,
     rimColor: 0xfde68a,
     structures: [
-      { x: -7.5, z: -15.0, shape: 'box', style: 'barn', width: 7.4, depth: 5.8, height: 6.2, maxHealth: 100 },
-      { x: 2.2, z: -15.0, shape: 'cylinder', style: 'silo', width: 4.2, depth: 4.2, height: 11.8, maxHealth: 120, reflective: true },
-      { x: 17.5, z: -10.5, shape: 'box', style: 'hay_shed', width: 5.6, depth: 4.6, height: 4.2, maxHealth: 70 },
-      { x: -17.5, z: 11.2, shape: 'cylinder', style: 'silo', width: 3.8, depth: 3.8, height: 7.6, maxHealth: 100, reflective: true },
-      { x: 16.5, z: 12.2, shape: 'box', style: 'hay_shed', width: 5.0, depth: 4.2, height: 3.8, maxHealth: 65 },
+      { x: -7.5, z: -15.0, shape: 'box', style: 'barn', width: 7.4, depth: 5.8, height: 6.2, maxHealth: 100, model: 'granero' },
+      { x: 2.2, z: -15.0, shape: 'cylinder', style: 'silo', width: 4.2, depth: 4.2, height: 11.8, maxHealth: 120, reflective: true, model: 'silo_alto' },
+      { x: 17.5, z: -10.5, shape: 'box', style: 'hay_shed', width: 5.6, depth: 4.6, height: 4.2, maxHealth: 70, model: 'henil' },
+      { x: -17.5, z: 11.2, shape: 'cylinder', style: 'silo', width: 3.8, depth: 3.8, height: 7.6, maxHealth: 100, reflective: true, model: 'silo_bajo' },
+      { x: 16.5, z: 12.2, shape: 'box', style: 'hay_shed', width: 5.0, depth: 4.2, height: 3.8, maxHealth: 65, model: 'gallinero' },
     ],
     hazards: [
       { x: -10.5, z: 4.5, blastRadius: 9.0, blastDamage: 22.0 },
@@ -165,15 +166,24 @@ export const ARENAS: ArenaDefinition[] = [
       { x: -13.6, z: -15, width: 3.4, depth: 4.6, top: 3.4, style: 'hay' },
       { x: 12.4, z: -10.5, width: 3.2, depth: 3.8, top: 2.1, style: 'hay' },
       // Carreta que cruza el patio
-      { x: 0, z: -7, width: 5.4, depth: 3, top: 1.7, style: 'wagon', move: { x: 9, period: 15 } },
+      { x: 0, z: -7, width: 5.4, depth: 3, top: 1.7, style: 'wagon', model: 'carreta', move: { x: 9, period: 15 } },
       // Cestas en las aspas del molino
-      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, orbit: true } },
-      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.25, orbit: true } },
-      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.5, orbit: true } },
-      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.75, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', model: 'cesta', move: { x: 5.6, y: 5.6, period: 20, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', model: 'cesta', move: { x: 5.6, y: 5.6, period: 20, phase: 0.25, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', model: 'cesta', move: { x: 5.6, y: 5.6, period: 20, phase: 0.5, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', model: 'cesta', move: { x: 5.6, y: 5.6, period: 20, phase: 0.75, orbit: true } },
+      // Torre del molino: se sube desde las cestas
+      { x: -25, z: -25.4, width: 3.6, depth: 3.6, top: 11.6, style: 'wood' },
+      // Depósito de agua, a un salto del henil, y globo que sube y baja detrás
+      { x: 24.5, z: -19, width: 4.6, depth: 4.6, top: 5.4, style: 'wood' },
+      { x: 36, z: -16, width: 4.6, depth: 4.6, top: 5.2, thin: true, drop: 1.5, style: 'basket', model: 'globo', move: { y: 4, period: 17 } },
+      // Bancales de lavanda fuera del mapa
+      { x: -35.25, z: 6, width: 10.5, depth: 12, top: 0.8, style: 'rock', drop: 5.4 },
+      { x: -38, z: 6, width: 5, depth: 12, top: 3, style: 'rock', drop: 2.7 },
       // Pasarela sobre el estanque
       { x: -1, z: 21.5, width: 4, depth: 13, top: 0.9, style: 'wood', drop: 0.9 },
     ],
+    blast: [48, 42],
   },
   {
     id: 'volcano',

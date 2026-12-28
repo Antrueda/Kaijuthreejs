@@ -31,13 +31,6 @@ def musgo(m, n0=0, umbral=.62):
             c = l[m.col]; v = rgb(.75, 1.05, .45) if f.normal.z > umbral+.12*noise.noise(p*.9) else c; l[m.col] = (v[0]*k, v[1]*k, v[2]*k, 1)
 rocas.cubrir = musgo
 
-def mata(m, x, y, z, rng, n=9, h=.7, c=(.16, .34, .07)):
-    """Hierba de playa: hojas de dos caras."""
-    for i in range(n):
-        a = rng.uniform(0, 6.283); L = h*rng.uniform(.6, 1.2); u = Vector((math.cos(a), math.sin(a), 0)); s = u.cross(Vector((0, 0, 1)))*.045; b = Vector((x, y, z))+u*rng.uniform(0, .14)
-        p, q = b+u*L*.25+Vector((0, 0, L*.6)), b+u*L*.6+Vector((0, 0, L*.85)); k = shade(c, rng.uniform(.7, 1.4))
-        for d in (s, -s): m.cara([m.bm.verts.new(v) for v in (b+d, b-d, p-d*.8, p+d*.8)], PINO, k); m.cara([m.bm.verts.new(v) for v in (p+d*.8, p-d*.8, q)], PINO, k)
-
 def remate_roca(cima, H, seed, nv):
     m = Malla(); rng = random.Random(seed*3+nv)
     for i in range([16, 11, 5][nv]): p = cima[rng.randrange(len(cima))]*rng.uniform(.3, .85); mata(m, p.x, p.y, H, rng, 7, .55)
@@ -45,14 +38,6 @@ def remate_roca(cima, H, seed, nv):
 rocas.remate = remate_roca
 
 # ---------- faro ----------
-def torno(m, perfil, mat, color, n=32, M=None):
-    """Solido de revolucion cerrado; perfil = [(radio, z)], color(i) por tramo."""
-    A = []
-    for r, z in perfil: A.append([m.bm.verts.new((M or Matrix()) @ Vector((r*math.cos(i/n*6.28319), r*math.sin(i/n*6.28319), z))) for i in range(n)])
-    for j, (a, b) in enumerate(zip(A, A[1:])):
-        for i in range(n): e = (i+1) % n; m.cara((a[i], a[e], b[e], b[i]), mat, color(j))
-    m.cara(A[0][::-1], mat, color(0)); m.cara(A[-1], mat, color(len(A)-2))
-
 RT = lambda z: 2.18-.62*(z/10.4)**.85                         # radio de la torre
 def faro(nv):
     m = Malla()
@@ -75,11 +60,6 @@ def faro(nv):
         m.caja((-w/2, -e-.14, z+.06), (w/2, -e+.3, z+h), TABLON if c else NEON, c or (CALIDO if a in (.35, 2.6) else rgb(.05, .09, .13)), 1, None, M)
     for i in range(3): m.caja((-.8, -2.6-.28*(3-i), 0), (.8, -2.3, .13*(i+1)), ROCA, PIEDRA, 2)
     return m
-
-def cascotes(m, rng, Rr, Hr, n, colores, mat=FACHADA):
-    for i in range(n):
-        a = rng.uniform(0, 6.283); r = Rr*rng.uniform(.1, 1.2)**.8; s = rng.uniform(.25, .95); z = Hr*max(0, 1-(r/(Rr*1.12))**2.2)
-        m.casco((r*math.cos(a), r*math.sin(a), z+s*.12), (s*1.4, s*1.1, s*.6), mat, rng.choice(colores), rng, R(rng.uniform(0, 6.28), 4, 'Z') @ R(rng.uniform(-.6, .6), 4, 'X'), 12)
 
 def hacer_faro():
     # hacia el centro de la arena: +x, -y
@@ -109,21 +89,6 @@ def techo_paja(m, W, D, alero, cumb, rng):
                 for f in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)): m.cara([q[i] for i in f], PAJA, c)
     m.tubo([(-W/2-.1, 0, cumb+.02), (0, 0, cumb+.05), (W/2+.1, 0, cumb+.02)], .16, PAJA, shade(ARENILLA, .8), 8)
 
-def pared(m, L, E, z0, z1, hue, M, color, rng):
-    """Tablas horizontales con huecos (x, z0, z1, ancho) y marco blanco."""
-    mat = PINTURA if color == TURQUESA else TABLON
-    n = round((z1-z0)/.24)
-    for i in range(n):
-        a, b = [z0+(z1-z0)*k/n for k in (i, i+1)]; xs = [-L/2, L/2]
-        for x, h0, h1, w in hue:
-            if h0-.05 < (a+b)/2 < h1+.05: xs += [x-w/2, x+w/2]
-        xs.sort()
-        for p, q in zip(xs[::2], xs[1::2]):
-            if q-p > .05: m.caja((p, -E-.05, a+.012), (q, -E+.07, b-.012), mat, shade(color, rng.uniform(.8, 1.15)), max(1, round((q-p)/1.2)), None, M)
-    for x, h0, h1, w in hue:
-        for p, q in (((x-w/2-.07, h0-.07), (x-w/2+.03, h1+.07)), ((x+w/2-.03, h0-.07), (x+w/2+.07, h1+.07)), ((x-w/2, h1-.02), (x+w/2, h1+.07)), ((x-w/2, h0-.07), (x+w/2, h0+.02))):
-            m.caja((p[0], -E-.1, p[1]), (q[0], -E+.1, q[1]), PINTURA, BLANCO, 1, None, M)
-
 def tabla_surf(m, M, c, c2):
     """Tabla de 2 m de pie, de canto redondeado."""
     n = 18; A = []
@@ -141,7 +106,7 @@ def casa(tipo, rng):
     m.caja((-W/2+.5, -D/2+.5, ZT), (W/2-.5, D/2-.5, alero-.1), TABLON, rgb(.1, .075, .06), 3)
     frente = [(-.55, 1.35, 2.55, 3.1), (1.95, ZT+.05, 2.45, .95)] if bar else [(-1.0, 1.25, 2.3, 1.3), (1.05, ZT+.05, 2.35, 1.0)]
     for lado in range(4):
-        L, E = (W, D/2) if lado % 2 == 0 else (D, W/2); pared(m, L, E, ZT, alero, frente if lado == 0 else [(0, 1.25, 2.3, 1.1)], R(lado*math.pi/2, 4, 'Z'), col, rng)
+        L, E = (W, D/2) if lado % 2 == 0 else (D, W/2); pared(m, L, E, ZT, alero, frente if lado == 0 else [(0, 1.25, 2.3, 1.1)], R(lado*math.pi/2, 4, 'Z'), col, rng, TABLON if bar else PINTURA, BLANCO)
     for x in (-1, 1):
         for y in (-1, 1): m.caja((x*W/2-.1, y*D/2-.1, ZT), (x*W/2+.1, y*D/2+.1, alero+.05), PINTURA, BLANCO, 3)
     for s in (0, 1):                                            # hastiales
@@ -167,11 +132,6 @@ def casa(tipo, rng):
         tabla_surf(m, T((W/2+.16, .2, ZT-.05)) @ R(-math.pi/2, 4, 'Z') @ R(.1, 4, 'X'), rgb(.1, .5, .75), AMARILLO)
     for i in range(2): m.caja((1.3 if bar else .5, -st['d']/2-.3*(2-i), 0), (2.6 if bar else 1.6, -st['d']/2+.05, .15*(i+1)), TABLON, OSCURA, 2)
     return m
-
-def tablones(m, rng, n, radio, Hr, colores):
-    for i in range(n):
-        a = rng.uniform(0, 6.283); r = radio*rng.uniform(.15 if Hr else .95, 1.2); L = rng.uniform(.6, 2.) if Hr else rng.uniform(.4, .9); z = Hr*max(0, 1-(r/(radio*1.12))**2.2)+.1
-        M = T((r*math.cos(a), r*math.sin(a), z)) @ R(rng.uniform(0, 6.28), 4, 'Z') @ R(rng.uniform(-.5, .5) if Hr else rng.uniform(-.1, .1), 4, 'Y'); m.caja((-L/2, -.12, -.035), (L/2, .12, .035), TABLON, shade(rng.choice(colores), rng.uniform(.65, 1.1)), 2, None, M)
 
 def caseta(tipo, lado):
     st = SPECS[tipo]; w, d, h = st['w']/2, st['d']/2, st['h']; col = (CLARA, OSCURA) if tipo == 'chiringuito' else (TURQUESA, BLANCO, OSCURA)

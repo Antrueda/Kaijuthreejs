@@ -3,10 +3,10 @@ Uso de cada escenario: python3 <escenario>.py -- <carpeta de texturas> <salida.g
 import bpy, bmesh, math, os, random, sys
 from mathutils import Vector, Matrix, noise
 TEX, OUT_GLB, OUT_BLEND = sys.argv[-3:]
-FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO, ROCA, NIEVE, TABLON, CORTEZA, PINO, ARENA, PAJA = range(20)
+FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO, ROCA, NIEVE, TABLON, CORTEZA, PINO, ARENA, PAJA, HIERBA, SURCO = range(22)
 POLVO = (.62, .6, .6, 1.)                                    # tinte de los escombros; cada escenario puede cambiarlo
-TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1, ROCA: 4.5, NIEVE: 5.0, TABLON: 2.2, CORTEZA: 1.2, PINO: 1, ARENA: 7.0, PAJA: 1.8}
-MATS = [None]*20
+TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1, ROCA: 4.5, NIEVE: 5.0, TABLON: 2.2, CORTEZA: 1.2, PINO: 1, ARENA: 7.0, PAJA: 1.8, HIERBA: 5.0, SURCO: 6.0}
+MATS = [None]*22
 
 def preparar(materiales):
     """Escena vacia y solo los materiales que usa el escenario: {id: argumentos de material()}."""
