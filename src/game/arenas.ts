@@ -190,6 +190,7 @@ export const ARENAS: ArenaDefinition[] = [
     name: 'Caldera Volcánica',
     subtitle: 'Lava, obsidiana y erupciones · 60×60 m',
     accentColor: '#ff5a1f',
+    modelUrl: '/assets/arenas/volcan.glb',
     fogColor: 0x3b1712,
     fogDensity: 0.0074,
     sunColor: 0xff8c42,
@@ -200,11 +201,11 @@ export const ARENAS: ArenaDefinition[] = [
     hemiIntensity: 0.95,
     rimColor: 0xff4500,
     structures: [
-      { x: 0, z: -15.5, shape: 'cylinder', style: 'obsidian_spire', width: 5.4, depth: 5.4, height: 13.0, maxHealth: 125, reflective: true },
-      { x: -16.5, z: -11.5, shape: 'cylinder', style: 'volcano_vent', width: 4.8, depth: 4.8, height: 6.4, maxHealth: 95 },
-      { x: 16.5, z: -11.5, shape: 'cylinder', style: 'volcano_vent', width: 4.8, depth: 4.8, height: 6.8, maxHealth: 95 },
-      { x: -15.5, z: 12.0, shape: 'cylinder', style: 'obsidian_spire', width: 4.2, depth: 4.2, height: 7.4, maxHealth: 105, reflective: true },
-      { x: 15.8, z: 11.8, shape: 'cylinder', style: 'obsidian_spire', width: 4.2, depth: 4.2, height: 8.2, maxHealth: 105, reflective: true },
+      { x: 0, z: -15.5, shape: 'cylinder', style: 'obsidian_spire', width: 5.4, depth: 5.4, height: 13.0, maxHealth: 125, reflective: true, model: 'aguja' },
+      { x: -16.5, z: -11.5, shape: 'cylinder', style: 'volcano_vent', width: 4.8, depth: 4.8, height: 6.4, maxHealth: 95, model: 'chimenea_izq' },
+      { x: 16.5, z: -11.5, shape: 'cylinder', style: 'volcano_vent', width: 4.8, depth: 4.8, height: 6.8, maxHealth: 95, model: 'chimenea_der' },
+      { x: -15.5, z: 12.0, shape: 'cylinder', style: 'obsidian_spire', width: 4.2, depth: 4.2, height: 7.4, maxHealth: 105, reflective: true, model: 'organo' },
+      { x: 15.8, z: 11.8, shape: 'cylinder', style: 'obsidian_spire', width: 4.2, depth: 4.2, height: 8.2, maxHealth: 105, reflective: true, model: 'garra' },
     ],
     hazards: [
       { x: -8.5, z: 5.5, blastRadius: 9.8, blastDamage: 25.0 },
@@ -213,15 +214,21 @@ export const ARENAS: ArenaDefinition[] = [
     ],
     platforms: [
       // Columnas de basalto que suben y bajan
-      { x: -4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9 } },
-      { x: 4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9, phase: 0.33 } },
-      { x: 0, z: 7.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9, phase: 0.66 } },
+      { x: -4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', model: 'columna', drop: 5, move: { y: 1.6, period: 9 } },
+      { x: 4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', model: 'columna', drop: 5, move: { y: 1.6, period: 9, phase: 0.33 } },
+      { x: 0, z: 7.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', model: 'columna', drop: 5, move: { y: 1.6, period: 9, phase: 0.66 } },
       // Puentes de roca entre las chimeneas y la aguja
       { x: -8.4, z: -14, width: 9.4, depth: 3, top: 4.2, thin: true, drop: 0.9, style: 'basalt' },
       { x: 8.4, z: -14, width: 9.4, depth: 3, top: 4.2, thin: true, drop: 0.9, style: 'basalt' },
+      // Escalones de basalto por fuera de las chimeneas
+      { x: -22, z: -15, width: 3.6, depth: 3.6, top: 3, style: 'basalt' },
+      { x: 22, z: -15, width: 3.6, depth: 3.6, top: 3, style: 'basalt' },
+      // Esqueleto de un titán sobre la lava: el espinazo es un puente y el cráneo, su mirador
+      { x: 0, z: -36, width: 26, depth: 3, top: 4.2, thin: true, drop: 0.9, style: 'rock' },
+      { x: 16, z: -36, width: 6, depth: 4.6, top: 5.4, style: 'rock', drop: 9 },
       // Balsas de roca a la deriva en la lava
-      { x: -36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', drop: 5.2, move: { z: 14, period: 19 } },
-      { x: 36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', drop: 5.2, move: { z: 14, period: 19, phase: 0.5 } },
+      { x: -36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', model: 'balsa', drop: 5.2, move: { z: 14, period: 19 } },
+      { x: 36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', model: 'balsa', drop: 5.2, move: { z: 14, period: 19, phase: 0.5 } },
     ],
   },
   {

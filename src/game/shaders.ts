@@ -107,6 +107,8 @@ export interface CausticWaterOptions {
   waveAmp?: number;
   causticScale?: number;
   opacity?: number;
+  /** What the surface mirrors at grazing angles. Default: pale daylight. */
+  skyColor?: THREE.ColorRepresentation;
   reflectionTexture?: THREE.Texture | null;
   hasPlanarReflection?: boolean;
 }
@@ -131,6 +133,7 @@ export function createCausticWaterMaterial(opts: CausticWaterOptions): THREE.Sha
       uWaveAmp: { value: opts.waveAmp ?? 0.24 },
       uCausticScale: { value: opts.causticScale ?? 0.16 },
       uOpacity: { value: opts.opacity ?? 1.0 },
+      uSkyColor: { value: opts.skyColor === undefined ? new THREE.Vector3(0.86, 0.93, 1.0) : new THREE.Color(opts.skyColor) },
       uReflectionMap: { value: opts.reflectionTexture ?? null },
       uHasPlanar: { value: opts.hasPlanarReflection ? 1.0 : 0.0 },
       uTextureMatrix: { value: new THREE.Matrix4() },
@@ -181,6 +184,7 @@ export function createCausticWaterMaterial(opts: CausticWaterOptions): THREE.Sha
       uniform vec3 uSunDir;
       uniform float uCausticScale;
       uniform float uOpacity;
+      uniform vec3 uSkyColor;
       uniform sampler2D uReflectionMap;
       uniform float uHasPlanar;
       uniform vec4 uRipples[8];
@@ -245,7 +249,7 @@ export function createCausticWaterMaterial(opts: CausticWaterOptions): THREE.Sha
         base += uCausticColor * caustics * 0.42;
 
         // Planar reflection sampling with wave + ripple distortion
-        vec3 reflColor = mix(uShallowColor * 1.25, vec3(0.86, 0.93, 1.0), fresnel);
+        vec3 reflColor = mix(uShallowColor * 1.25, uSkyColor, fresnel);
         if (uHasPlanar > 0.5 && vReflCoord.w > 0.001) {
           vec2 projUv = vReflCoord.xy / vReflCoord.w;
           projUv += vec2(nx, nz) * 0.09;

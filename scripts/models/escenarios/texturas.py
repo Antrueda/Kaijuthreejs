@@ -56,8 +56,8 @@ for src, dst, a, b in (('rock_face_03', 'roca', 34, .62), ('snow_02', 'nieve', 1
     g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
     Image.merge('RGB', [g.point(lambda v, k=k: min(255, int((a + v*b)*k))) for k in (.95, .99, 1.06)]).save(f'{out}/{dst}_Diffuse.jpg', quality=92)
     for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)
-# Arena, paja, hierba y surcos, calculados: ruido repetible con ondas o con fibras
-if not os.path.exists(f'{out}/surco_Diffuse.jpg'):
+# Arena, paja, hierba, surcos y basalto, calculados: ruido repetible con ondas o con fibras
+if not os.path.exists(f'{out}/basalto_Diffuse.jpg'):
     import numpy as np
     n = 1024; rng = np.random.default_rng(3); f = np.fft.fftfreq(n)*n; fx, fy = np.meshgrid(f, f)
     def ruido(kx, ky, p):                                    # espectro de potencia estirado: siempre repite sin costura
@@ -74,3 +74,10 @@ if not os.path.exists(f'{out}/surco_Diffuse.jpg'):
     h = np.max([briznas(a) for a in (.2, .9, 1.6, 2.4)], axis=0); h = (h-h.mean())/h.std()   # hierba y surcos salen casi grises: el color lo da el vertice
     guardar('hierba', h, .5+h*.2+ruido(6, 6, 1.6)*.08, 1.0, (92, 96, 70), (236, 240, 205), 235)
     s = np.sin(2*np.pi*5*(y[:, None]+ruido(4, 4, 2)*.003)); t = ruido(45, 45, 1); guardar('surco', s*3+t*.7, .5+s*.2+t*.13, .9, (84, 76, 70), (236, 228, 218), 240)
+    d1 = np.full((n, n), 9.); d2 = d1.copy(); nivel = d1*0; X, Y = np.meshgrid(y, y)   # basalto: losas de Voronoi con grietas
+    X, Y = X+ruido(9, 9, 2)*.004, Y+ruido(9, 9, 2)*.004
+    for i in range(9):
+        for j in range(9):
+            px, py, h = (i+rng.uniform(.08, .92))/9, (j+rng.uniform(.08, .92))/9, rng.standard_normal()
+            d = np.hypot((X-px+.5) % 1-.5, (Y-py+.5) % 1-.5); cerca = d < d1; d2 = np.where(cerca, d1, np.minimum(d2, d)); nivel = np.where(cerca, h, nivel); d1 = np.where(cerca, d, d1)
+    borde = np.clip((d2-d1)*55, 0, 1)**.6; t = ruido(30, 30, 1); guardar('basalto', borde*9+t*.8, .08+borde*(.42+nivel*.09+ruido(5, 5, 1.6)*.08+t*.1), .9, (34, 32, 34), (196, 186, 182), 215)

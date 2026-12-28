@@ -879,6 +879,7 @@ export function buildArenaBiome(
         waveAmp: 0.28,
         causticScale: 0.14,
         opacity: 1.0,
+        skyColor: 0xff7a2e,
       })
     );
     const lavaGeo = track(new THREE.PlaneGeometry(520, 520, 48, 48));
@@ -900,10 +901,12 @@ export function buildArenaBiome(
       peak.scale.set(24, h, 24);
       peak.position.set(Math.cos(a) * r, -10 + h * 0.5, Math.sin(a) * r);
       root.add(peak);
+      replacedByModel.push(peak);
       if (i % 4 === 0) {
         const cap = new THREE.Mesh(track(new THREE.CylinderGeometry(2.6, 5.2, 2.2, 8)), glowMat);
         cap.position.set(Math.cos(a) * r, -10 + h + 0.2, Math.sin(a) * r);
         root.add(cap);
+        replacedByModel.push(cap);
       }
     }
     // Glowing lava pools along perimeter corners
@@ -919,6 +922,7 @@ export function buildArenaBiome(
       pool.rotation.x = -Math.PI / 2;
       pool.position.set(px, 0.05, pz);
       root.add(pool);
+      replacedByModel.push(pool);
     });
   } else if (arena.id === 'harbor') {
     // Deep reflective night harbor sea
