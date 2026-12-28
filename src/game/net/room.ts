@@ -5,6 +5,16 @@ import { ROSTER } from '../roster';
 import type { ArenaId, KaijuSpecies, MatchRules } from '../types';
 import { delayForPing } from './lockstep';
 
+const ICE_SERVERS: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+// PeerJS's own relays no longer exist. Without one, networks that block direct connections cannot play.
+// Its password ends up readable in the published page, so it must belong to a free, capped account.
+if (import.meta.env.VITE_TURN_URLS) {
+  ICE_SERVERS.push({
+    urls: import.meta.env.VITE_TURN_URLS.split(','),
+    username: import.meta.env.VITE_TURN_USERNAME,
+    credential: import.meta.env.VITE_TURN_CREDENTIAL,
+  });
+}
 /** Two browsers find each other through PeerJS's public server with a short code, then talk directly. */
 const PEER_PREFIX = 'kaijubrawler-';
 /** Without letters and digits that look alike. */
@@ -14,6 +24,7 @@ const PING_EVERY_MS = 500;
 /** Loading models can freeze a slow computer for several seconds. */
 const LOST_AFTER_MS = 20_000;
 const JOIN_TIMEOUT_MS = 20_000;
+const NO_ROUTE = 'No se ha podido conectar con esa sala: la red de uno de los dos no deja pasar la conexión directa. Prueba con otra red, por ejemplo con datos móviles.';
 
 export interface OnlinePick {
   kaiju: KaijuSpecies['speciesId'];
@@ -95,7 +106,7 @@ export class OnlineRoom {
     const code = this.state.isHost ? newCode() : this.state.code;
     const server = import.meta.env.VITE_PEER_SERVER as string | undefined;
     const [host, port] = server?.split(':') ?? [];
-    const options = server ? { host, port: Number(port), secure: false } : {};
+    const options = { config: { iceServers: ICE_SERVERS }, ...(server && { host, port: Number(port), secure: false }) };
     const peer = this.state.isHost ? new PeerClass(PEER_PREFIX + code, options) : new PeerClass(options);
     this.peer = peer;
     peer.on('open', () => {
@@ -104,22 +115,26 @@ export class OnlineRoom {
         this.update({ status: 'waiting', code });
       } else {
         this.joinTimer = window.setTimeout(
-          () => this.fail('No se ha podido conectar con esa sala. Puede que la red de uno de los dos bloquee la conexión directa.'),
+          () => this.fail(NO_ROUTE),
           JOIN_TIMEOUT_MS
         );
         // Unordered: every packet of inputs repeats the unconfirmed ones, so a late packet holds up nothing.
-        this.attach(peer.connect(PEER_PREFIX + code, { serialization: 'raw', reliable: false }));
+        const conn = peer.connect(PEER_PREFIX + code, { serialization: 'raw', reliable: false });
+        this.attach(conn);
+        conn.on('open', () => this.connected());
       }
     });
     peer.on('connection', (conn) => {
-      if (!this.conn && this.state.isHost) {
-        this.attach(conn);
-      } else {
-        conn.on('open', () => {
+      // The seat is taken only once the connection opens, so a failed attempt leaves the room waiting.
+      conn.on('open', () => {
+        if (!this.conn && this.state.isHost && !this.closed) {
+          this.attach(conn);
+          this.connected();
+        } else {
           conn.send(JSON.stringify({ t: 'full' } satisfies Message));
           window.setTimeout(() => conn.close(), 1000);
-        });
-      }
+        }
+      });
     });
     peer.on('disconnected', () => {
       // Only the meeting point is gone; a fight in progress does not use it.
@@ -142,16 +157,6 @@ export class OnlineRoom {
 
   private attach(conn: DataConnection): void {
     this.conn = conn;
-    conn.on('open', () => {
-      window.clearTimeout(this.joinTimer);
-      this.lastHeard = performance.now();
-      this.update({ status: 'connected', notice: null });
-      this.sendState();
-      this.pingTimer = window.setInterval(() => {
-        if (performance.now() - this.lastHeard > LOST_AFTER_MS) this.fail('Se ha perdido la conexión con tu rival.');
-        else this.sendMessage({ t: 'ping', at: performance.now() });
-      }, PING_EVERY_MS);
-    });
     conn.on('data', (data) => {
       this.lastHeard = performance.now();
       if (data instanceof ArrayBuffer) {
@@ -164,8 +169,20 @@ export class OnlineRoom {
         }
       }
     });
-    conn.on('close', () => this.fail('Tu rival ha salido de la sala.'));
-    conn.on('error', () => this.fail('Se ha perdido la conexión con tu rival.'));
+    const lost = (reason: string) => this.fail(this.state.status === 'joining' ? NO_ROUTE : reason);
+    conn.on('close', () => lost('Tu rival ha salido de la sala.'));
+    conn.on('error', () => lost('Se ha perdido la conexión con tu rival.'));
+  }
+
+  private connected(): void {
+    window.clearTimeout(this.joinTimer);
+    this.lastHeard = performance.now();
+    this.update({ status: 'connected', notice: null });
+    this.sendState();
+    this.pingTimer = window.setInterval(() => {
+      if (performance.now() - this.lastHeard > LOST_AFTER_MS) this.fail('Se ha perdido la conexión con tu rival.');
+      else this.sendMessage({ t: 'ping', at: performance.now() });
+    }, PING_EVERY_MS);
   }
 
   private sendMessage(message: Message): void {

@@ -2,6 +2,9 @@
 
 interface ImportMetaEnv {
   readonly VITE_ENABLE_JOLT_LAB?: string;
+  readonly VITE_TURN_URLS?: string;
+  readonly VITE_TURN_USERNAME?: string;
+  readonly VITE_TURN_CREDENTIAL?: string;
 }
 
 interface ImportMeta {
