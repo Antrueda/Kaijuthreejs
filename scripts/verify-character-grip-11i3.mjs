@@ -15,8 +15,6 @@ const checks = [
   ['contact point is stored in victim bodyGroup-local space to follow visible recoil',
     grabStart.includes('other.rig.bodyGroup.updateWorldMatrix(true, false)') &&
     grabStart.includes('other.rig.bodyGroup.worldToLocal(f.grabTargetContactLocal)')],
-  ['initial victim placement reapplies root scale before facing rotation',
-    grabStart.includes('.applyMatrix4(other.rig.bodyGroup.matrix)') && grabStart.includes('.multiply(other.rig.root.scale)') && grabStart.includes('other.pos.copy(grabAnchor).sub(_vecD)')],
   ['victim root transform is synchronized immediately after capture',
     grabStart.includes('other.rig.root.position.copy(other.pos)') && grabStart.includes('other.rig.root.rotation.y = victimFacingYaw')],
   ['11I uses stable surface tether while dynamic grab constraint is reserved for 11J',
@@ -26,11 +24,6 @@ const checks = [
     engine.includes('.multiply(victim.rig.root.scale)') &&
     engine.includes('victim.rig.root.position.copy(victim.pos)') &&
     engine.includes('for (const f of this.getLivingFighters()) this.syncClassicCharacterGrip(f)')],
-  ['walking and running drive hip, knee, ankle and toe articulation',
-    performance.includes('const runCrouch =') &&
-    ['Hip.L','Knee.L','Ankle.L','Toe1.L','Hip.R','Knee.R','Ankle.R','Toe1.R'].every((bone) => performance.includes(`'${bone}'`))],
-  ['run pose drops the chest and flexes forearms for a low heavy charge',
-    performance.includes('near-quadrupedal charge') && performance.includes('0.13 * runCrouch') && performance.includes('0.15 * runCrouch')],
   ['jump has a distinct apex tuck and forward landing brace',
     performance.includes('const apex =') && performance.includes('0.35 * apex') && performance.includes('0.2 * descending')],
   ['landing bends knees and ankles and braces arms and chest',

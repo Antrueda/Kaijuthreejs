@@ -25,22 +25,18 @@ const CLIP_PREFIX_BY_SPECIES: Record<ProductionGlbSpecies, string> = {
 };
 
 interface SpeciesOverlayProfile {
-  idleLean: number;
-  sprintLean: number;
-  headCounter: number;
   tailWaveAmp: number;
   tailWaveFreq: number;
   wingFlapAmp?: number;
-  armSwayAmp: number;
   overlayScale: number;
 }
 
 const SPECIES_OVERLAY_PROFILES: Record<ProductionGlbSpecies, SpeciesOverlayProfile> = {
-  mecha_kong: { idleLean: 0.06, sprintLean: 0.14, headCounter: -0.06, tailWaveAmp: 0.06, tailWaveFreq: 2.2, armSwayAmp: 0.08, overlayScale: 0.92 },
-  frost_yeti: { idleLean: 0.08, sprintLean: 0.12, headCounter: -0.05, tailWaveAmp: 0.08, tailWaveFreq: 2.4, armSwayAmp: 0.10, overlayScale: 0.96 },
-  bramble_titan: { idleLean: 0.03, sprintLean: 0.08, headCounter: -0.03, tailWaveAmp: 0.05, tailWaveFreq: 1.8, armSwayAmp: 0.06, overlayScale: 0.85 },
-  cyber_drake: { idleLean: 0.14, sprintLean: 0.24, headCounter: -0.14, tailWaveAmp: 0.14, tailWaveFreq: 4.2, wingFlapAmp: 0.16, armSwayAmp: 0.05, overlayScale: 0.98 },
-  abyss_kraken: { idleLean: 0.05, sprintLean: 0.12, headCounter: -0.04, tailWaveAmp: 0.20, tailWaveFreq: 3.6, armSwayAmp: 0.13, overlayScale: 1.0 },
+  mecha_kong: { tailWaveAmp: 0.06, tailWaveFreq: 2.2, overlayScale: 0.92 },
+  frost_yeti: { tailWaveAmp: 0.08, tailWaveFreq: 2.4, overlayScale: 0.96 },
+  bramble_titan: { tailWaveAmp: 0.05, tailWaveFreq: 1.8, overlayScale: 0.85 },
+  cyber_drake: { tailWaveAmp: 0.14, tailWaveFreq: 4.2, wingFlapAmp: 0.16, overlayScale: 0.98 },
+  abyss_kraken: { tailWaveAmp: 0.20, tailWaveFreq: 3.6, overlayScale: 1.0 },
 };
 
 const SHARED_BONES = [
@@ -108,6 +104,7 @@ export class ProductionGlbRuntimeController {
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly hands = new Map<string, THREE.Object3D>();
   private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   private currentKey = '';
   private currentAction: THREE.AnimationAction | null = null;
@@ -164,6 +161,13 @@ export class ProductionGlbRuntimeController {
       this.actions.set(clip.name, this.mixer.clipAction(clip));
     }
 
+    // GLTFLoader drops the dot from node names ("Hand.R" is "HandR" in the scene).
+    // shortcut: the additive layer below still only reaches the central bones; its limb accents were
+    // tuned without ever being visible, so enable them only together with a visual review.
+    for (const name of ['Hand.L', 'Hand.R']) {
+      const hand = clonedScene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
+      if (hand) this.hands.set(name, hand);
+    }
     for (const name of SHARED_BONES) {
       const bone = clonedScene.getObjectByName(name);
       if (bone) {
@@ -275,6 +279,18 @@ export class ProductionGlbRuntimeController {
     this.play(name, false, THREE.MathUtils.clamp(rate, 0.78, 1.72), true);
   }
 
+  private playStrike(frame: PyroclastRuntimeFrame): void {
+    this.jumpTakeoffActive = false;
+    const suffix = frame.attackClip ?? attackSuffix(frame.attackPose);
+    const attackName = this.clip(suffix);
+    if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
+      const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
+      this.play(attackName, false, plan.rate, true, plan.startTime, Math.max(0.045, frame.strikeDelay * 0.6));
+    }
+    this.lastAttackSequence = frame.attackSequence;
+    this.attackProgressPrevious = frame.attackProgress;
+  }
+
   private chooseAction(frame: PyroclastRuntimeFrame): void {
     const justLeftGround = this.previousGrounded && !frame.grounded;
     const justLanded = !this.previousGrounded && frame.grounded;
@@ -309,6 +325,11 @@ export class ProductionGlbRuntimeController {
       if (this.currentKey !== this.clip('Grabbed_Struggle')) this.play(this.clip('Grabbed_Struggle'), true, 1.0);
       return;
     }
+    // A throw or slam starts while the rival is still held.
+    if (frame.attackActive && frame.attackClip?.startsWith('Grab_')) {
+      this.playStrike(frame);
+      return;
+    }
     if (frame.attackActive && frame.attackPose === 'grab') {
       const name = frame.carryingRubble ? this.clip('Pickup_Rubble') : this.clip('Grab_Reach');
       if (this.currentKey !== name) this.playOneShotForDuration(name, frame.attackDuration);
@@ -330,9 +351,8 @@ export class ProductionGlbRuntimeController {
       return;
     }
 
-    const label = frame.moveLabel.toLowerCase();
-    if (frame.attackActive && (label.includes('lanzamiento') || label.includes('roca lanzada'))) {
-      const name = label.includes('roca') ? this.clip('Rubble_Throw') : this.clip('Grab_Throw');
+    if (frame.attackActive && frame.moveLabel.toLowerCase().includes('roca lanzada')) {
+      const name = this.clip('Rubble_Throw');
       const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
       if (this.currentKey !== name || restarted) this.playOneShotForDuration(name, frame.attackDuration);
       this.attackProgressPrevious = frame.attackProgress;
@@ -363,15 +383,7 @@ export class ProductionGlbRuntimeController {
     }
 
     if (frame.attackActive) {
-      this.jumpTakeoffActive = false;
-      const suffix = frame.attackClip ?? attackSuffix(frame.attackPose);
-      const attackName = this.clip(suffix);
-      if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
-        const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
-        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay * 0.6);
-      }
-      this.lastAttackSequence = frame.attackSequence;
-      this.attackProgressPrevious = frame.attackProgress;
+      this.playStrike(frame);
       return;
     }
     this.attackProgressPrevious = 0;
@@ -414,7 +426,6 @@ export class ProductionGlbRuntimeController {
     const p = this.profile;
     const moving = frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09);
     const isDodging = frame.combatState === 'DODGING';
-    const lean = moving && frame.sprinting ? p.sprintLean * 1.45 : p.idleLean;
     const addRot = (name: string, x: number, y: number, z: number): void => {
       const bone = this.bones.get(name);
       if (!bone) return;
@@ -438,36 +449,11 @@ export class ProductionGlbRuntimeController {
         addRot('Tail_01', -pitch * 0.3, 0, -roll * 0.45);
         addRot('Tail_02', -pitch * 0.25, 0, -roll * 0.35);
       } else {
-        const fidgetWindow = Math.max(0, Math.sin(t * 0.55));
+        // Irregular glances, so the idle loop does not read as a loop.
         const idleActive = !moving && !frame.attackActive && !frame.isGrabbing && frame.grounded;
-        const headLook = idleActive ? Math.sin(t * 1.15) * 0.16 * fidgetWindow : Math.sin(t * 1.9) * 0.03;
-        const chestBreath = idleActive ? Math.sin(t * 2.1) * 0.045 : 0;
-        const sprintPump = moving && frame.sprinting ? Math.sin(frame.gaitPhase * 2) * 0.07 : 0;
-        addRot('Spine_Upper', lean * 0.65 + chestBreath + sprintPump, idleActive ? Math.sin(t * 0.9) * 0.07 * fidgetWindow : 0, 0);
-        addRot('Neck', p.headCounter * 0.55, headLook * 0.45, 0);
-        addRot('Head', p.headCounter * 0.45 - chestBreath * 0.6, headLook, idleActive ? Math.sin(t * 0.72) * 0.05 * fidgetWindow : 0);
-
-        if (idleActive) {
-          if (this.speciesId === 'frost_yeti') {
-            // Chest puff + arctic threat sway
-            const thump = Math.max(0, Math.sin(t * 4.4)) * fidgetWindow * 0.16;
-            addRot('Shoulder.L', -thump, 0, 0.08 * fidgetWindow);
-            addRot('Shoulder.R', -thump, 0, -0.08 * fidgetWindow);
-          } else if (this.speciesId === 'bramble_titan') {
-            // Slow living canopy sway
-            const sway = Math.sin(t * 1.05) * 0.06;
-            addRot('Spine_Lower', 0, 0, sway);
-            addRot('Chest', 0, sway * 0.9, -sway * 0.5);
-          } else if (this.speciesId === 'mecha_kong') {
-            // Hydraulic shoulder lock check
-            const vent = Math.max(0, Math.sin(t * 2.6)) * fidgetWindow * 0.11;
-            addRot('Shoulder.L', 0, -vent, -vent * 0.6);
-            addRot('Shoulder.R', 0, vent, vent * 0.6);
-          } else if (this.speciesId === 'abyss_kraken') {
-            // Undulating mantle/neck rhythm
-            addRot('Spine_Upper', Math.sin(t * 2.4) * 0.05, Math.cos(t * 1.8) * 0.08, 0);
-          }
-        }
+        const headLook = idleActive ? Math.sin(t * 1.15) * 0.16 * Math.max(0, Math.sin(t * 0.55)) : 0;
+        addRot('Neck', 0, headLook * 0.45, 0);
+        addRot('Head', 0, headLook, 0);
       }
     }
 
@@ -478,17 +464,10 @@ export class ProductionGlbRuntimeController {
     addRot('Tail_02', 0, Math.sin(t * waveFreq - 0.65) * p.tailWaveAmp * tailBoost, 0);
     addRot('Tail_03', 0, Math.sin(t * waveFreq - 1.25) * p.tailWaveAmp * 1.15 * tailBoost, 0);
 
-    if (p.wingFlapAmp) {
-      const freq = isDodging ? 11.0 : !frame.grounded ? 8.2 : frame.sprinting ? 7.2 : 2.8;
-      const amp = isDodging ? p.wingFlapAmp * 1.7 : !frame.grounded ? p.wingFlapAmp * 1.65 : p.wingFlapAmp * (frame.sprinting ? 1.25 : 0.65);
-      const flap = Math.sin(t * freq) * amp;
+    if (p.wingFlapAmp && (isDodging || !frame.grounded)) {
+      const flap = Math.sin(t * (isDodging ? 11.0 : 8.2)) * p.wingFlapAmp * 1.7;
       addRot('Shoulder.L', 0, 0, flap);
       addRot('Shoulder.R', 0, 0, -flap);
-    } else if (!frame.attackActive && !frame.isGrabbing && !isDodging) {
-      const swayMult = moving && frame.sprinting ? 1.65 : 1.0;
-      const sway = Math.sin(t * (moving && frame.sprinting ? 5.2 : 2.8)) * p.armSwayAmp * swayMult;
-      addRot('Forearm.L', -Math.abs(sway) * 0.45, sway * 0.35, 0);
-      addRot('Forearm.R', -Math.abs(sway) * 0.45, -sway * 0.35, 0);
     }
   }
 
@@ -600,7 +579,7 @@ export class ProductionGlbRuntimeController {
   }
 
   public getRightHandWorldPose(positionOut: THREE.Vector3, quaternionOut: THREE.Quaternion): boolean {
-    const hand = this.bones.get('Hand.R');
+    const hand = this.hands.get('Hand.R');
     if (!hand) return false;
     hand.updateWorldMatrix(true, false);
     hand.getWorldPosition(positionOut);
@@ -609,8 +588,8 @@ export class ProductionGlbRuntimeController {
   }
 
   public getTwoHandWorldPosition(positionOut: THREE.Vector3): boolean {
-    const left = this.bones.get('Hand.L');
-    const right = this.bones.get('Hand.R');
+    const left = this.hands.get('Hand.L');
+    const right = this.hands.get('Hand.R');
     if (!left || !right) return false;
     left.updateWorldMatrix(true, false);
     right.updateWorldMatrix(true, false);

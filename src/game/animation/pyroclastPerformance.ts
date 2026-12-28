@@ -75,95 +75,21 @@ export function applyPyroclastPerformance(
   const addLayerPosition = (name: string, x = 0, y = 0, z = 0): void =>
     addPosition(bones, name, x * strength, y * strength, z * strength);
   const p = clamp01(frame.attackActive ? frame.attackProgress : clipProgress);
+  // These clips already carry the whole body, so accents would only bend them.
+  const fullBodyClip = /^(Special_Launch|Grab_)/.test(frame.attackClip ?? '');
   const isRubbleThrow = frame.attackActive && frame.moveLabel.toLowerCase().includes('roca lanzada');
   const speedRatio = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0, 1.65);
   const moveWeight = smooth01(speedRatio / 0.42);
-  const runWeight = frame.sprinting ? 1 : 0;
-  const phase = frame.gaitPhase;
-  const waveL = Math.sin(phase);
-  const waveR = Math.sin(phase + Math.PI * 0.94);
-  const liftL = Math.pow(Math.max(0, waveL), 1.25);
-  const liftR = Math.pow(Math.max(0, waveR), 1.25);
+  const waveL = Math.sin(frame.gaitPhase);
   const localX = THREE.MathUtils.clamp(frame.localVelocityX / Math.max(1, frame.walkSpeed), -1.3, 1.3);
-  const localZ = THREE.MathUtils.clamp(frame.localVelocityZ / Math.max(1, frame.walkSpeed), -1.3, 1.3);
 
-  // Video-guided heavy-creature locomotion: the stride starts at the hips,
-  // folds through knees/ankles, counter-swings through the shoulders and ends
-  // in the hands/tail. Sprinting drops the chest and brings the forelimbs lower,
-  // giving Pyroclast a powerful, near-quadrupedal charge instead of a stiff run.
-  const locomoting = frame.grounded && moveWeight > 0.025 && !frame.attackActive &&
-    !frame.isGrabbing && !frame.isGrabbed && !frame.carryingRubble;
-  if (locomoting) {
-    const stride = 1.0 + moveWeight * 0.58 + runWeight * 0.38;
-    const bounce = Math.abs(Math.sin(phase * 2)) * (0.058 + runWeight * 0.045);
-    const runCrouch = runWeight * smooth01((speedRatio - 0.72) / 0.62);
-    const armSwingL = waveR * stride;
-    const armSwingR = waveL * stride;
-
-    addLayerPosition('Pelvis', 0, bounce, -0.035 * Math.max(0, localZ));
-    addLayerRotation('Pelvis', 0.045 * Math.cos(phase * 2) + 0.105 * runCrouch,
-      0.12 * waveL * moveWeight, -0.12 * localX);
-    addLayerRotation('Spine_Lower', -0.055 * Math.cos(phase * 2) + 0.075 * runCrouch,
-      -0.09 * waveL * moveWeight, 0.055 * localX);
-    addLayerRotation('Spine_Upper', 0.045 * Math.cos(phase * 2 + 0.4) - 0.035 * runCrouch,
-      0.12 * waveR * moveWeight, -0.075 * localX);
-    addLayerRotation('Chest', -0.04 * Math.cos(phase * 2 + 0.65) - 0.115 * runCrouch,
-      -0.105 * waveL * moveWeight, 0.05 * localX);
-    addLayerRotation('Neck', 0.035 * Math.cos(phase * 2 + 1.0) + 0.035 * runCrouch,
-      -0.045 * waveR, 0.035 * localX);
-    addLayerRotation('Head', -0.04 * Math.cos(phase * 2 + 1.1) - 0.025 * runCrouch,
-      0.04 * waveL, 0.025 * localX);
-
-    // Legs show a visible lift, fold and plant. Running increases knee drive
-    // and ankle recovery so the feet no longer slide as rigid blocks.
-    addLayerRotation('Hip.L', 0.29 * waveL * stride, 0, -0.065 * liftL);
-    addLayerRotation('Hip.R', 0.29 * waveR * stride, 0, 0.065 * liftR);
-    addLayerRotation('Knee.L', 0.42 * liftL + 0.1 * runCrouch, 0, 0);
-    addLayerRotation('Knee.R', 0.4 * liftR + 0.1 * runCrouch, 0, 0);
-    addLayerRotation('Ankle.L', -0.2 * liftL + 0.12 * Math.max(0, -waveL), 0, -0.022);
-    addLayerRotation('Ankle.R', -0.2 * liftR + 0.12 * Math.max(0, -waveR), 0, 0.022);
-    addLayerRotation('Toe1.L', 0.075 * Math.max(0, -waveL) + 0.035 * liftL, 0, 0);
-    addLayerRotation('Toe1.R', 0.075 * Math.max(0, -waveR) + 0.035 * liftR, 0, 0);
-
-    // Arms counter-swing independently; elbows stay flexed and wrists lag at
-    // the end of each stride. The hands remain expressive rather than clenched.
-    addLayerRotation('Shoulder.L', 0.035 * armSwingL, 0, -0.055 * waveR);
-    addLayerRotation('Shoulder.R', 0.035 * armSwingR, 0, 0.055 * waveL);
-    addLayerRotation('UpperArm.L', -0.27 * armSwingL - 0.13 * runCrouch, 0, -0.09 * localX);
-    addLayerRotation('UpperArm.R', -0.27 * armSwingR - 0.13 * runCrouch, 0, 0.09 * localX);
-    addLayerRotation('Forearm.L', -0.16 - 0.13 * liftR - 0.15 * runCrouch, 0, -0.035);
-    addLayerRotation('Forearm.R', -0.16 - 0.13 * liftL - 0.15 * runCrouch, 0, 0.035);
-    addLayerRotation('Hand.L', 0.075 * armSwingL + 0.035 * Math.sin(phase - 0.65), 0, -0.045);
-    addLayerRotation('Hand.R', 0.075 * armSwingR + 0.035 * Math.sin(phase - 0.8), 0, 0.045);
-    for (const finger of ['Finger1', 'Finger2', 'Finger3']) {
-      const curl = finger === 'Finger1' ? 0.055 : finger === 'Finger2' ? 0.07 : 0.085;
-      addLayerRotation(`${finger}.L`, -curl * (0.6 + liftR), 0, -0.018);
-      addLayerRotation(`${finger}.R`, -curl * (0.6 + liftL), 0, 0.018);
-    }
-
-    // Tail counterbalances the pelvis with delayed waves from base to tip.
-    addLayerRotation('Tail_Base', 0.09 * Math.sin(phase - 0.45), 0.19 * Math.sin(phase - 0.7), 0);
-    addLayerRotation('Tail_01', 0.075 * Math.sin(phase - 1.0), 0.12 * Math.sin(phase - 1.15), 0);
-    addLayerRotation('Tail_02', 0.075 * Math.sin(phase - 1.45), 0.09 * Math.sin(phase - 1.6), 0);
-    addLayerRotation('Tail_03', 0.08 * Math.sin(phase - 1.9), 0.07 * Math.sin(phase - 2.05), 0);
-    addLayerRotation('Tail_04', 0.08 * Math.sin(phase - 2.3), 0.045 * Math.sin(phase - 2.45), 0);
-    addLayerRotation('Tail_Tip', 0.13 * Math.sin(phase - 2.7), 0.07 * Math.sin(phase - 2.85), 0);
-  }
-
-  const idling = frame.grounded && !locomoting && !frame.attackActive &&
-    !frame.isGrabbing && !frame.isGrabbed && !frame.carryingRubble && !frame.specialActive;
-  if (idling) {
-    const breath = Math.sin(frame.timeSeconds * 2.15);
-    const weightShift = Math.sin(frame.timeSeconds * 0.82 + 0.7);
-    addLayerPosition('Pelvis', 0, 0.012 * breath, 0);
-    addLayerRotation('Pelvis', 0.018 * breath, 0, 0.025 * weightShift);
-    addLayerRotation('Spine_Lower', -0.025 * breath, 0, -0.018 * weightShift);
-    addLayerRotation('Spine_Upper', 0.032 * breath, 0, 0.015 * weightShift);
-    addLayerRotation('Chest', 0.045 * breath, 0, 0);
-    addLayerRotation('Neck', -0.018 * breath, 0.012 * weightShift, 0);
-    addLayerRotation('Head', -0.018 * breath, -0.018 * weightShift, 0);
-    addLayerRotation('Tail_Base', 0.018 * Math.sin(frame.timeSeconds * 1.35), 0.04 * weightShift, 0);
-    addLayerRotation('Tail_03', 0.025 * Math.sin(frame.timeSeconds * 1.35 - 1.1), 0.025 * weightShift, 0);
+  // Stance, stride, breathing and holds are authored per species in the clips.
+  // Only the sideways lean depends on live movement.
+  if (frame.grounded && moveWeight > 0.025 && !frame.attackActive &&
+    !frame.isGrabbing && !frame.isGrabbed && !frame.carryingRubble) {
+    addLayerRotation('Pelvis', 0, 0, -0.12 * localX);
+    addLayerRotation('Spine_Lower', 0, 0, 0.055 * localX);
+    addLayerRotation('Chest', 0, 0, -0.025 * localX);
   }
 
   // Jump: load the hips, swing the forelimbs up, tuck the knees at the apex,
@@ -220,7 +146,7 @@ export function applyPyroclastPerformance(
 
   // Attacks are layered as a connected kinetic chain. Anticipation starts in the
   // hips, torque travels through the spine/chest, then shoulder/elbow/hand follow.
-  if (frame.attackActive && frame.attackPose !== 'none' && !isRubbleThrow) {
+  if (frame.attackActive && frame.attackPose !== 'none' && !isRubbleThrow && !fullBodyClip) {
     const load = 1 - pulse(p, 0.08, 0.36);
     const drive = pulse(p, 0.22, 0.48) * (1 - pulse(p, 0.62, 0.84));
     const follow = pulse(p, 0.48, 0.72) * (1 - pulse(p, 0.82, 0.98));
@@ -370,7 +296,7 @@ export function applyPyroclastPerformance(
 
   // Pyroclast's ranged magma cast and tectonic ultimate get separate silhouettes,
   // rather than borrowing the same jab/uppercut pose as an ordinary attack.
-  if (frame.specialActive) {
+  if (frame.specialActive && !fullBodyClip) {
     const charge = 1 - pulse(p, 0.12, 0.46);
     const release = pulse(p, 0.36, 0.62) * (1 - pulse(p, 0.68, 0.92));
     const tectonic = frame.attackClip === 'Special_Tectonic_Eruption';
@@ -403,42 +329,7 @@ export function applyPyroclastPerformance(
     }
   }
 
-  // Grabber, captured victim and carried prop each have distinct silhouettes.
-  if (frame.isGrabbing) {
-    const hold = clamp01(frame.grabProgress);
-    const reach = 0.68 + hold * 0.42;
-    const brace = Math.sin(frame.timeSeconds * 5.2) * 0.045;
-    const side = frame.grabContactSide < 0 ? -1 : 1;
-    const partBias = frame.grabTargetPart === 'head' ? -0.08
-      : frame.grabTargetPart === 'lower' || frame.grabTargetPart === 'pelvis' ? 0.07 : 0;
-    addLayerRotation('Pelvis', -0.18, 0, -brace * 1.55);
-    addLayerRotation('Hip.L', 0.12 + partBias, 0, -0.045);
-    addLayerRotation('Hip.R', 0.085 + partBias, 0, 0.045);
-    addLayerRotation('Knee.L', 0.19, 0, -0.018);
-    addLayerRotation('Knee.R', 0.15, 0, 0.018);
-    addLayerRotation('Ankle.L', -0.055, 0, 0);
-    addLayerRotation('Ankle.R', -0.045, 0, 0);
-    addLayerRotation('Spine_Lower', -0.14, side * 0.055, brace);
-    addLayerRotation('Spine_Upper', 0.12, -side * 0.065, -brace * 1.55);
-    addLayerRotation('Chest', 0.18, -side * 0.065, 0);
-    addLayerRotation('Shoulder.L', -0.045, 0, -0.15);
-    addLayerRotation('Shoulder.R', -0.045, 0, 0.15);
-    addLayerRotation('UpperArm.L', -reach * (side > 0 ? 0.58 : 0.52), 0, -0.24);
-    addLayerRotation('UpperArm.R', -reach * (side < 0 ? 0.58 : 0.52), 0, 0.24);
-    addLayerRotation('Forearm.L', -0.42 - hold * 0.12, 0, -0.045);
-    addLayerRotation('Forearm.R', -0.42 - hold * 0.12, 0, 0.045);
-    addLayerRotation('Hand.L', -0.11, 0, -0.04);
-    addLayerRotation('Hand.R', -0.11, 0, 0.04);
-    for (const finger of ['Finger1', 'Finger2', 'Finger3']) {
-      const curl = finger === 'Finger1' ? 0.46 : finger === 'Finger2' ? 0.58 : 0.66;
-      addLayerRotation(`${finger}.L`, -curl, 0, -0.025);
-      addLayerRotation(`${finger}.R`, -curl, 0, 0.025);
-    }
-    addLayerRotation('Neck', -0.045, side * 0.04, 0);
-    addLayerRotation('Head', -0.075, -side * 0.07, 0);
-    addLayerRotation('Tail_Base', 0.065, -brace * 1.8, 0);
-    addLayerRotation('Tail_03', 0.075, -brace * 2.3, 0);
-  }
+  // The captured victim and the carried prop have distinct silhouettes.
   if (frame.isGrabbed) {
     const struggle = Math.sin(frame.timeSeconds * 8.5);
     const counter = Math.sin(frame.timeSeconds * 8.5 - 0.9);
