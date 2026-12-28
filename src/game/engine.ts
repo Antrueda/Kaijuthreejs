@@ -34,6 +34,7 @@ import { JoltPrototypeBridge, type JoltBodyPose } from './physics/joltPrototype'
 import { isObjectWithinGrabReach, resolveHandGrip } from './combat/objectGrabbing';
 import { getCharacterGrabProfile, evaluateCharacterGrabCandidate } from './combat/characterGrabbing';
 import { getGrappleEscapeGain, getGrappleGripDrain, getGrappleEscapeThreshold } from './combat/grapple';
+import { bounceLaunched, createLaunchTumble, kickLaunchTumble, resetLaunchTumble, steerLaunched, stepLaunchTumble, type LaunchTumble } from './physics/launchTumble';
 import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
@@ -310,6 +311,7 @@ interface FighterEntity {
   activeRagdoll: ActiveRagdollState;
   activeRagdollPose: ActiveRagdollPose;
   activeRagdollJoltTimer: number;
+  launchTumble: LaunchTumble;
   // Combo & directional/aerial/heavy attack state
   comboStep: number;
   comboResetTimer: number;
@@ -1727,6 +1729,7 @@ export class KaijuArenaEngine {
       activeRagdoll: createActiveRagdollState(),
       activeRagdollPose: { mode: 'balanced', pitch: 0, roll: 0, headPitch: 0, leftArmBrace: 0, rightArmBrace: 0, leftLegBend: 0, rightLegBend: 0, balance: 100, enteredDowned: false, exitedDowned: false },
       activeRagdollJoltTimer: 0,
+      launchTumble: createLaunchTumble(),
       comboStep: 0,
       comboResetTimer: 0,
       comboCount: 0,
@@ -3364,6 +3367,7 @@ export class KaijuArenaEngine {
         target.isOnFloor = false;
         target.combatState = CombatState.LAUNCHED;
         target.stateTimer = 0.45;
+        kickLaunchTumble(target.launchTumble, target.vel, target.yaw, target.weight);
         this.sound.playElementalReaction();
         this.screenShake = Math.max(this.screenShake, 0.85);
         this.triggerImpactFlash('#fb923c');
@@ -5888,6 +5892,9 @@ export class KaijuArenaEngine {
     target.recoilVelX += localFwd * impulse;
     target.recoilVelZ -= localRight * impulse;
     this.applySquash(target, 1.24, 0.82, 0.86);
+    if (target.combatState === CombatState.LAUNCHED) {
+      kickLaunchTumble(target.launchTumble, _vecB.copy(normDir).multiplyScalar(kbSpeed), target.yaw, target.weight, impactCue.zone, impactCue.side);
+    }
 
     this.sound.playHit(THREE.MathUtils.clamp(kbSpeed / 18.0, 0.6, 2.2), attacker ? attacker.comboCount : 0);
     this.screenShake = Math.max(this.screenShake, THREE.MathUtils.clamp(kbSpeed / 30.0, 0.18, 0.78));
@@ -5930,7 +5937,7 @@ export class KaijuArenaEngine {
     this.postBanner('¡ESCUDO ROTO!', '#66c2ff');
   }
 
-  private applyActionFrame(f: FighterEntity, frame: PlayerActionFrame): void {
+  private applyActionFrame(f: FighterEntity, frame: PlayerActionFrame, dt: number): void {
     f.isSprinting = false;
     const lateralHeld = frame.leftHeld || frame.rightHeld;
 
@@ -6130,6 +6137,7 @@ export class KaijuArenaEngine {
     }
 
     f.jumpHeld = frame.jumpHeld;
+    if (f.combatState === CombatState.LAUNCHED && !f.isOnFloor) steerLaunched(f.vel, frame.moveX, frame.moveZ, dt);
     if (f.combatState === CombatState.DODGING) {
       // Preserve the dash momentum instead of overwriting it with the walk lerp.
       f.isSprinting = false;
@@ -6290,6 +6298,10 @@ export class KaijuArenaEngine {
       return;
     }
 
+    // Launched, it leans back towards the arena like a player would.
+    if (ai.combatState === CombatState.LAUNCHED && !ai.isOnFloor && this.cpuDifficulty !== 'easy') {
+      steerLaunched(ai.vel, -ai.pos.x, -ai.pos.z, dt);
+    }
     if (ai.combatState !== CombatState.NORMAL || ai.heavyChargeTimer > 0) return;
 
     if (ai.snareTimer > 0) {
@@ -6618,6 +6630,7 @@ export class KaijuArenaEngine {
     f.vel.x = nx * Math.max(7.5, intoSpeed * 0.58);
     f.vel.z = nz * Math.max(7.5, intoSpeed * 0.58);
     f.vel.y = Math.max(f.vel.y, 4.5);
+    kickLaunchTumble(f.launchTumble, f.vel, f.yaw, f.weight);
     this.applySquash(f, 0.72, 1.18, 1.24);
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
     this.sound.playWallSlam();
@@ -6642,6 +6655,34 @@ export class KaijuArenaEngine {
       }
     }
     return f.vel.y <= 0.5 ? findPlatformSupport(platforms, f.pos) : null;
+  }
+
+  /** Thrown through the air without control: still launched, or about to hit the ground after a knockdown blow. */
+  private isTumbling(f: FighterEntity): boolean {
+    return f.combatState === CombatState.LAUNCHED ||
+      (f.activeRagdoll.pendingKnockdown && !f.isOnFloor && f.attackAnimTimer <= 0 &&
+        (f.combatState === CombatState.NORMAL || f.combatState === CombatState.HITSTUN));
+  }
+
+  /** Slides a body on the ground until friction stops it. It never slides off an edge. Returns the roof below, if any. */
+  private slideOnGround(f: FighterEntity, dt: number): number {
+    const { x, z } = f.pos;
+    f.vel.set(f.vel.x * Math.exp(-3.4 * dt), 0, f.vel.z * Math.exp(-3.4 * dt));
+    f.pos.addScaledVector(f.vel, dt);
+    let support = this.resolveStructureCollisions(f);
+    const platform = this.resolvePlatformCollisions(f);
+    f.platform = platform && platform.y > support ? platform : null;
+    if (f.platform) support = f.platform.y;
+    const floor = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55 ? 0 : -999;
+    const ground = Math.max(support, floor);
+    if (ground >= f.pos.y - 0.3) {
+      f.pos.y = ground;
+    } else {
+      f.pos.x = x;
+      f.pos.z = z;
+      f.vel.set(0, 0, 0);
+    }
+    return support;
   }
 
   private updateFighterPhysics(f: FighterEntity, dt: number): void {
@@ -6906,8 +6947,8 @@ export class KaijuArenaEngine {
         this.syncFighterInvulnerability(f);
         f.vel.y = -2.5;
       }
-    } else if (f.combatState === CombatState.KNOCKED_DOWN) {
-      f.vel.set(0, 0, 0);
+    } else if (f.combatState === CombatState.KNOCKED_DOWN || f.combatState === CombatState.GETTING_UP) {
+      roofSupportY = this.slideOnGround(f, dt);
       f.isOnFloor = true;
       onPlateau = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55;
     } else if (f.combatState !== CombatState.GRABBED && !this.joltPrototype.hasActiveRagdoll(f.id)) {
@@ -6935,9 +6976,10 @@ export class KaijuArenaEngine {
         const wasAirborne = !f.isOnFloor;
         const wasMeteor = f.meteorActive;
         const impactVy = Math.abs(f.vel.y);
+        const bounced = wasAirborne && this.isTumbling(f) && bounceLaunched(f.launchTumble, f.vel, impactVy);
         f.pos.y = targetGround;
-        f.vel.y = 0;
-        f.isOnFloor = true;
+        if (!bounced) f.vel.y = 0;
+        f.isOnFloor = !bounced;
         f.supportY = targetGround;
         f.jumpsRemaining = MAX_JUMPS;
         f.recoveryAvailable = true;
@@ -6959,7 +7001,7 @@ export class KaijuArenaEngine {
           this.spawnBouncingDebris(f.pos, 0x64748b, 5);
           this.damageNearbyProps(f.pos, 4.8, 54.0);
         }
-        if (f.combatState === CombatState.LAUNCHED) f.combatState = CombatState.NORMAL;
+        if (f.combatState === CombatState.LAUNCHED && !bounced) f.combatState = CombatState.NORMAL;
       } else if (targetGround < -10 || f.pos.y > targetGround + 0.1) {
         f.isOnFloor = false;
       }
@@ -7025,12 +7067,11 @@ export class KaijuArenaEngine {
         f.combatState = CombatState.KNOCKED_DOWN;
         f.currentMoveLabel = 'Derribado';
         f.stateTimer = 0;
-        f.vel.set(0, 0, 0);
+        f.vel.set(f.vel.x * 0.65, 0, f.vel.z * 0.65);
         f.isOnFloor = true;
         this.spawnShockRing(f.pos, 0xfacc15, 3.6, 0.28);
       } else if (f.activeRagdollPose.mode === 'downed') {
         f.combatState = CombatState.KNOCKED_DOWN;
-        f.vel.set(0, 0, 0);
         f.isOnFloor = true;
       } else if (f.activeRagdollPose.mode === 'recovering') {
         if (f.combatState !== CombatState.GETTING_UP) {
@@ -7060,6 +7101,9 @@ export class KaijuArenaEngine {
     f.squashX = THREE.MathUtils.lerp(f.squashX, 1.0, sqRate);
     f.squashY = THREE.MathUtils.lerp(f.squashY, 1.0, sqRate);
     f.squashZ = THREE.MathUtils.lerp(f.squashZ, 1.0, sqRate);
+
+    const tumblePhase = f.combatState === CombatState.KNOCKED_DOWN ? 'down' : this.isTumbling(f) ? 'flying' : 'standing';
+    stepLaunchTumble(f.launchTumble, tumblePhase, f.vel, f.yaw, dt);
 
     f.rig.root.position.copy(f.pos);
     f.rig.root.rotation.y = f.yaw;
@@ -7689,6 +7733,16 @@ export class KaijuArenaEngine {
         : 0,
       impactZone: f.impactZone,
       impactSide: f.impactSide,
+      limpBody: {
+        orientation: f.launchTumble.orientation,
+        looseness: tumblePhase !== 'standing' ? 1
+          : f.combatState === CombatState.HITSTUN || f.combatState === CombatState.STAGGERED ? 0.6
+            : f.combatState === CombatState.GETTING_UP ? 0.35 : 0,
+        // Under the arena there is no floor to rest on.
+        groundY: f.isOnFloor ? f.pos.y : roofSupportY > -10 ? roofSupportY : onPlateau && f.pos.y >= -1.9 ? 0 : -Infinity,
+        grounded: f.isOnFloor,
+        down: tumblePhase === 'down',
+      },
     });
     activeGlbRuntime?.setSurfaceFeedback(
       f.hitFlashTimer > 0,
@@ -7766,6 +7820,7 @@ export class KaijuArenaEngine {
 
     f.pos.set(0, 6.5, 2.0);
     f.vel.set(0, 0, 0);
+    resetLaunchTumble(f.launchTumble);
     f.damagePercent = 0;
     f.staggerMeter = 0;
     f.shieldHealth = f.maxShieldHealth;
@@ -9808,13 +9863,13 @@ export class KaijuArenaEngine {
               this.emitSnapshot();
             }
           }
-          this.applyActionFrame(this.player, p1Frame);
+          this.applyActionFrame(this.player, p1Frame, dt);
         }
 
         if (!this.enemy.eliminated) {
           if (this.gameMode === 'local_2p') {
             const p2Frame = this.inputManager.readPlayerFrame(this.p2Source, false, false);
-            this.applyActionFrame(this.enemy, p2Frame);
+            this.applyActionFrame(this.enemy, p2Frame, dt);
           } else {
             this.handleEnemyAI(this.enemy, this.findNearestEnemy(this.enemy), dt);
           }

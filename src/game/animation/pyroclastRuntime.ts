@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { KaijuRig } from '../kaijuModels';
+import { LimpBody, type LimpBodyFrame } from './limpBody';
 import type { CombatState } from '../types';
 import { applyPyroclastPerformance, type PyroclastPerformanceFrame } from './pyroclastPerformance';
 
@@ -58,6 +59,7 @@ export interface PyroclastRuntimeFrame {
   impactReactWeight: number;
   impactZone: 'head' | 'torso' | 'lower';
   impactSide: -1 | 1;
+  limpBody: LimpBodyFrame;
 }
 
 let sharedGltfPromise: Promise<GLTF> | null = null;
@@ -108,6 +110,7 @@ export class PyroclastRuntimeController {
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly limpBody: LimpBody;
   private readonly hands = new Map<string, THREE.Object3D>();
   private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   private currentKey = '';
@@ -147,6 +150,7 @@ export class PyroclastRuntimeController {
     });
     this.visualRoot.add(clonedScene);
     rig.root.add(this.visualRoot);
+    this.limpBody = new LimpBody(this.visualRoot);
     this.mixer = new THREE.AnimationMixer(clonedScene);
     this.mixer.addEventListener('finished', (event) => {
       if (event.action === this.currentAction) this.oneShotFinished = true;
@@ -309,7 +313,9 @@ export class PyroclastRuntimeController {
     // to the additive balance/recovery overlay below.
     if (frame.combatState === 'KNOCKED_DOWN') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== 'Pyroclast_Hit_Launched') this.play('Pyroclast_Hit_Launched', true, 0.78);
+      this.play('Pyroclast_Hit_Launched', true);
+      // On the ground only a slow stir is left of the flailing.
+      this.currentAction?.setEffectiveTimeScale(0.2);
       return;
     }
     if (frame.combatState === 'GETTING_UP') {
@@ -378,7 +384,7 @@ export class PyroclastRuntimeController {
 
     if (!frame.grounded && (frame.combatState === 'LAUNCHED' || frame.combatState === 'HITSTUN' || frame.combatState === 'SHIELD_BROKEN')) {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== 'Pyroclast_Hit_Launched') this.play('Pyroclast_Hit_Launched', true, 1.0);
+      this.play('Pyroclast_Hit_Launched', true, 1.0);
       return;
     }
 
@@ -505,6 +511,7 @@ export class PyroclastRuntimeController {
     this.chooseAction(frame);
     // Undo only last frame's additive layer so the mixer always evaluates from
     // its own authored pose. This prevents secondary motion accumulating drift.
+    this.limpBody.restore();
     this.restorePreOverlayPose();
     // Advance the mixer exactly once. Gait speed is controlled by the action time scale;
     // do not also seek by gameplay phase, which would double-advance the walk/run cycle.
@@ -591,6 +598,7 @@ export class PyroclastRuntimeController {
       1 + (frame.squashY - 1) * squashWeight,
       1 + (frame.squashZ - 1) * squashWeight,
     );
+    this.limpBody.update(Math.max(0, frame.dt), frame.limpBody);
     this.syncCollisionPivots();
     this.previousGrounded = frame.grounded;
   }

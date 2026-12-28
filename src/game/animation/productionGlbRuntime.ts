@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { KaijuRig } from '../kaijuModels';
+import { LimpBody } from './limpBody';
 import { PRODUCTION_CHARACTER_ASSETS } from '../models/productionAssetManifest';
 import { applyPyroclastPerformance, type PyroclastPerformanceFrame } from './pyroclastPerformance';
 import type { PyroclastRuntimeFrame } from './pyroclastRuntime';
@@ -103,6 +104,7 @@ export class ProductionGlbRuntimeController {
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly limpBody: LimpBody;
   private readonly hands = new Map<string, THREE.Object3D>();
   private readonly preOverlayPose = new Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   private currentKey = '';
@@ -151,6 +153,7 @@ export class ProductionGlbRuntimeController {
     this.visualRoot.add(clonedScene);
     rig.root.add(this.visualRoot);
 
+    this.limpBody = new LimpBody(this.visualRoot);
     this.mixer = new THREE.AnimationMixer(clonedScene);
     this.mixer.addEventListener('finished', (event) => {
       if (event.action === this.currentAction) this.oneShotFinished = true;
@@ -312,7 +315,9 @@ export class ProductionGlbRuntimeController {
 
     if (frame.combatState === 'KNOCKED_DOWN') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== this.clip('Hit_Launched')) this.play(this.clip('Hit_Launched'), true, 0.78);
+      this.play(this.clip('Hit_Launched'), true);
+      // On the ground only a slow stir is left of the flailing.
+      this.currentAction?.setEffectiveTimeScale(0.2);
       return;
     }
     if (frame.combatState === 'GETTING_UP') {
@@ -367,7 +372,7 @@ export class ProductionGlbRuntimeController {
 
     if (!frame.grounded && (frame.combatState === 'LAUNCHED' || frame.combatState === 'HITSTUN' || frame.combatState === 'SHIELD_BROKEN')) {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== this.clip('Hit_Launched')) this.play(this.clip('Hit_Launched'), true, 1.0);
+      this.play(this.clip('Hit_Launched'), true, 1.0);
       return;
     }
 
@@ -517,6 +522,7 @@ export class ProductionGlbRuntimeController {
       this.hasReceivedFirstFrame = true;
     }
     this.chooseAction(frame);
+    this.limpBody.restore();
     this.restorePreOverlayPose();
     this.mixer.update(Math.max(0, frame.dt));
     const clipDuration = this.currentAction?.getClip().duration ?? 1;
@@ -564,6 +570,7 @@ export class ProductionGlbRuntimeController {
       1 + (frame.squashY - 1) * squashWeight,
       1 + (frame.squashZ - 1) * squashWeight,
     );
+    this.limpBody.update(Math.max(0, frame.dt), frame.limpBody);
     this.syncCollisionPivots();
     this.previousGrounded = frame.grounded;
   }
