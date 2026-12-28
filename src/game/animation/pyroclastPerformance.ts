@@ -18,6 +18,7 @@ export interface PyroclastPerformanceFrame {
   attackActive: boolean;
   attackSide: number;
   specialActive: boolean;
+  attackClip: string | null;
   moveLabel: string;
   isGrabbing: boolean;
   isGrabbed: boolean;
@@ -372,7 +373,7 @@ export function applyPyroclastPerformance(
   if (frame.specialActive) {
     const charge = 1 - pulse(p, 0.12, 0.46);
     const release = pulse(p, 0.36, 0.62) * (1 - pulse(p, 0.68, 0.92));
-    const tectonic = frame.moveLabel.toLowerCase().includes('erupción');
+    const tectonic = frame.attackClip === 'Special_Tectonic_Eruption';
     if (tectonic) {
       addLayerPosition('Pelvis', 0, -0.045 * charge, 0);
       addLayerRotation('Pelvis', 0.08 * charge - 0.1 * release, 0, 0);

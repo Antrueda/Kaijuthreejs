@@ -60,7 +60,7 @@ const staticChecks = [
   ['el motor conecta las escalas actuales del rig', /private resolveFighterContact[\s\S]*rootScale\.x \* bodyScale\.x/],
   ['el ataque cuerpo a cuerpo usa su centro de ataque', /resolveFighterContact\(attackCenter, cand\)/],
   ['los ataques pesados y especiales también envían contacto', /resolveFighterContact\(hitPos, other\)/],
-  ['la colisión cuerpo a cuerpo valida distancia contra el hurt volume', /const contact = this\.resolveFighterContact\(attackCenter, cand\)[\s\S]{0,260}contact\.distance <= contactReach/],
+  ['la colisión cuerpo a cuerpo valida distancia contra el hurt volume', /const contact = this\.resolveFighterContact\(attackCenter, cand\)[\s\S]{0,280}contact\.distance <= contactReach/],
   ['los proyectiles realizan una preselección barata y validación anatómica', /coarseDistance > 1\.9 \+ p\.radius[\s\S]{0,180}projectileContact\.distance <= 0\.62 \+ p\.radius/],
   ['los proyectiles registran su posición de impacto', /resolveFighterContact\(p\.pos, f\)/],
   ['la reacción prioriza la zona física recibida', /contactZone: contact\?\.zone/],

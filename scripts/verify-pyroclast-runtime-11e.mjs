@@ -13,7 +13,7 @@ const app = read('src/App.tsx');
 const settingsModal = read('src/components/SettingsModal.tsx');
 const manifest = read('src/game/models/pyroclastAnimationManifest.ts');
 
-for (const token of ["pyroclast_optimized.glb", 'GLTFLoader', 'AnimationMixer', 'cloneSkeleton', 'crossFadeFrom(previous, blendSeconds, false)', 'getPerformanceOverlayStrength', 'this.bones', 'capturePreOverlayPose']) {
+for (const token of ["pyroclast_optimized.glb", 'GLTFLoader', 'AnimationMixer', 'cloneSkeleton', 'crossFadeFrom(previous, Math.min(blendSeconds, maxBlend), false)', 'getPerformanceOverlayStrength', 'this.bones', 'capturePreOverlayPose']) {
   assert.ok(runtime.includes(token), `Runtime 11E: falta ${token}.`);
 }
 for (const clip of [

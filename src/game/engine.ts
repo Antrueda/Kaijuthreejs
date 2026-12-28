@@ -10,6 +10,7 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
+import { HEAVY_CHARGE, SPECIAL_DELAY, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
@@ -297,6 +298,12 @@ interface FighterEntity {
   heavyChargeTimer: number;
   meteorActive: boolean;
   attackAnimTimer: number;
+  /** Damage waiting for the blow to reach the rival; lost if the attacker is interrupted. */
+  pendingStrike: { timer: number; land: () => void } | null;
+  /** Changes with every attack, so repeating one restarts its clip. */
+  attackSequence: number;
+  attackClip: string | null;
+  strikeDelay: number;
   attackAnimDuration: number;
   // Short-lived pulse set at the exact frame a hit connects.
   contactAccentTimer: number;
@@ -1531,6 +1538,10 @@ export class KaijuArenaEngine {
       heavyChargeTimer: 0,
       meteorActive: false,
       attackAnimTimer: 0,
+      pendingStrike: null,
+      attackSequence: 0,
+      attackClip: null,
+      strikeDelay: 0,
       attackAnimDuration: 0.24,
       contactAccentTimer: 0,
       contactAccentStrength: 0,
@@ -2918,6 +2929,7 @@ export class KaijuArenaEngine {
     if (f.tauntCooldown > 0 || f.combatState !== CombatState.NORMAL || !f.isOnFloor) return;
     f.tauntCooldown = 4.5;
     f.tauntTimer = 0.82;
+    this.beginStrike(f, 0, null, null);
     f.attackAnimTimer = 0.82;
     f.attackAnimDuration = 0.82;
     f.attackPose = 'taunt';
@@ -2944,6 +2956,8 @@ export class KaijuArenaEngine {
     this.clashCooldown = 1.2;
     p.meleeActiveTimer = 0;
     e.meleeActiveTimer = 0;
+    p.pendingStrike = null;
+    e.pendingStrike = null;
     this.clashSlowMoActive = true;
     this.clashSlowMoTimer = 0;
     this.clashMidPos.copy(p.pos).add(e.pos).multiplyScalar(0.5);
@@ -3280,6 +3294,8 @@ export class KaijuArenaEngine {
     f.respawnInvulnTimer = 0;
     f.isInvulnerable = true;
     f.heavyChargeTimer = 0;
+    // The scene runs at 0.18 speed and the blast comes 0.36 s later.
+    this.beginStrike(f, 0.065, null, null);
     f.rig.heavyChargeAura.visible = false;
     f.vel.set(0, 0, 0);
     f.attackPose = 'heavy';
@@ -3519,6 +3535,7 @@ export class KaijuArenaEngine {
       f.rubbleMesh.quaternion.identity();
     }
     f.currentMoveLabel = 'Escombro';
+    this.beginStrike(f, 0, null, null);
     f.attackAnimDuration = 0.22;
     f.attackAnimTimer = 0.22;
     f.attackPose = 'grab';
@@ -3556,6 +3573,7 @@ export class KaijuArenaEngine {
     f.carryingRubble = false;
     f.rubbleThrowPending = true;
     f.rubbleMesh.visible = true;
+    this.beginStrike(f, 0, null, null);
     f.attackAnimDuration = 0.72;
     f.attackAnimTimer = 0.72;
     f.attackPose = 'finisher';
@@ -3700,6 +3718,7 @@ export class KaijuArenaEngine {
     })) return;
     f.recoveryAvailable = false;
     f.recoveryAuraTimer = 0.45;
+    this.beginStrike(f, 0, null, null);
     f.attackPose = 'recovery';
     f.attackAnimDuration = 0.42;
     f.attackAnimTimer = 0.42;
@@ -3733,11 +3752,24 @@ export class KaijuArenaEngine {
     this.postBanner('¡RECUPERACIÓN!', f.species.accentColor);
   }
 
+  /** Every attack starts here: `land` runs when the visible blow arrives. */
+  private beginStrike(f: FighterEntity, delay: number, clip: string | null, land: (() => void) | null): void {
+    f.attackSequence += 1;
+    f.attackClip = clip;
+    f.strikeDelay = delay;
+    f.pendingStrike = land ? { timer: delay, land } : null;
+  }
+
   private startHeavyAttack(f: FighterEntity): void {
-    if (f.heavyCooldown > 0 || f.heavyChargeTimer > 0) return;
-    f.heavyChargeTimer = 0.22;
+    if (f.heavyCooldown > 0 || f.heavyChargeTimer > 0 || f.pendingStrike) return;
+    f.heavyChargeTimer = HEAVY_CHARGE;
     f.heavyCooldown = 1.15;
     f.currentMoveLabel = 'Cargando Fuerte';
+    f.attackPose = 'heavy';
+    f.attackAnimDuration = HEAVY_CHARGE + 0.36;
+    f.attackAnimTimer = f.attackAnimDuration;
+    // releaseHeavyAttack lands the blow when the charge ends.
+    this.beginStrike(f, HEAVY_CHARGE, f.species.speciesId === 'pyroclast' ? 'Special_Tectonic_Eruption' : null, null);
     f.rig.heavyChargeAura.visible = true;
     this.applySquash(f, 1.22, 0.76, 1.22);
     this.sound.playHeavyCharge();
@@ -3745,9 +3777,6 @@ export class KaijuArenaEngine {
 
   private releaseHeavyAttack(f: FighterEntity): void {
     f.rig.heavyChargeAura.visible = false;
-    f.attackAnimDuration = 0.36;
-    f.attackAnimTimer = 0.36;
-    f.attackPose = 'heavy';
     f.attackCooldown = 0.42;
     f.rig.attackFlash.visible = true;
 
@@ -3885,7 +3914,7 @@ export class KaijuArenaEngine {
     downHeld: boolean,
     lateralHeld: boolean
   ): void {
-    if (f.attackCooldown > 0) {
+    if (f.attackCooldown > 0 || f.pendingStrike) {
       f.bufferedAttack = true;
       f.bufferedUp = upHeld;
       f.bufferedDown = downHeld;
@@ -4038,97 +4067,103 @@ export class KaijuArenaEngine {
         launchDir.set(fwdX * 0.82, 0.58, fwdZ * 0.82).normalize();
         f.comboStep = 0;
         f.comboResetTimer = 0;
+      }
+    }
+
+    f.currentMoveLabel = moveName;
+    const strikeDir = launchDir.clone();
+    this.beginStrike(f, STRIKE_DELAY[f.attackPose as StrikePose], null, () => {
+      f.rig.attackFlash.visible = true;
+      f.meleeActiveTimer = 0.2;
+      f.meleePower = f.attackPose === 'finisher' ? 1.5 : 1.0;
+      this.spawnEnergyTrail(
+        f.pos,
+        f.yaw,
+        new THREE.Color(f.species.accentColor).getHex(),
+        f.attackPose === 'finisher' ? 3.2 : 2.2,
+        f.attackPose === 'uppercut' ? -0.45 : 0.25
+      );
+
+      const attackHeight =
+        f.attackPose === 'uppercut' ? 2.28 :
+        f.attackPose === 'sweep' ? 0.62 :
+        f.attackPose === 'meteor' ? 0.86 :
+        f.attackPose === 'airspin' ? 1.35 : 1.55;
+      const attackCenter =
+        f.attackPose === 'airspin'
+          ? _vecA.set(f.pos.x, f.pos.y + attackHeight, f.pos.z)
+          : _vecA.set(f.pos.x + fwdX * 2.4, f.pos.y + attackHeight, f.pos.z + fwdZ * 2.4);
+
+      if (f.attackPose === 'finisher') {
         this.spawnShockRing(
-          _vecA.set(f.pos.x + fwdX * 2.2, f.pos.y + 1.2, f.pos.z + fwdZ * 2.2),
+          _vecB.set(f.pos.x + fwdX * 2.2, f.pos.y + 1.2, f.pos.z + fwdZ * 2.2),
           new THREE.Color(f.species.accentColor).getHex(),
           4.1,
           0.25
         );
       }
-    }
 
-    f.currentMoveLabel = moveName;
-    f.rig.attackFlash.visible = true;
-    f.meleeActiveTimer = 0.2;
-    f.meleePower = f.attackPose === 'finisher' ? 1.5 : 1.0;
-    this.spawnEnergyTrail(
-      f.pos,
-      f.yaw,
-      new THREE.Color(f.species.accentColor).getHex(),
-      f.attackPose === 'finisher' ? 3.2 : 2.2,
-      f.attackPose === 'uppercut' ? -0.45 : 0.25
-    );
-
-    const attackHeight =
-      f.attackPose === 'uppercut' ? 2.28 :
-      f.attackPose === 'sweep' ? 0.62 :
-      f.attackPose === 'meteor' ? 0.86 :
-      f.attackPose === 'airspin' ? 1.35 : 1.55;
-    const attackCenter =
-      f.attackPose === 'airspin'
-        ? _vecA.set(f.pos.x, f.pos.y + attackHeight, f.pos.z)
-        : _vecA.set(f.pos.x + fwdX * 2.4, f.pos.y + attackHeight, f.pos.z + fwdZ * 2.4);
-
-    let hitAny = false;
-    let airHitLanded = false;
-    for (const cand of this.getLivingFighters()) {
-      if (!this.isHostile(f, cand)) continue;
-      const contact = this.resolveFighterContact(attackCenter, cand);
-      // The old range was measured center-to-center. Move it to the anatomical
-      // hurt-volume surface while retaining a similar effective reach envelope.
-      const contactReach = Math.max(0.1, range - 0.58 + (isDashAttack ? 0.45 : 0));
-      if (contact.distance <= contactReach) {
-        const isAirExchange = !f.isOnFloor || !cand.isOnFloor;
-        this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, launchDir, f, moveName, shieldMult, contact);
-        this.registerComboHit(f, dmg);
-        hitAny = true;
-        if (isAirExchange && f.attackPose !== 'meteor') {
-          airHitLanded = true;
-          f.airComboCount += 1;
-          // Keep aerial juggles responsive and aligned instead of dropping out mid-chain.
-          if (f.airComboCount <= 4) {
-            cand.vel.y = Math.max(cand.vel.y, 7.6);
-            if (!f.isOnFloor) f.vel.y = Math.max(f.vel.y, 6.2);
-          }
-          this.sound.playAirComboPing(f.airComboCount);
-          if (f.airComboCount >= 2) {
-            this.spawnShockRing(_vecB.set(contact.point.x, contact.point.y, contact.point.z), 0x38bdf8, 4.2, 0.24);
-            this.spawnFloatingDamage(
-              _vecB.set(cand.pos.x, cand.pos.y + 2.4, cand.pos.z),
-              `¡AÉREO ×${f.airComboCount}!`,
-              '#38bdf8'
-            );
+      let hitAny = false;
+      let airHitLanded = false;
+      for (const cand of this.getLivingFighters()) {
+        if (!this.isHostile(f, cand)) continue;
+        const contact = this.resolveFighterContact(attackCenter, cand);
+        // The old range was measured center-to-center. Move it to the anatomical
+        // hurt-volume surface while retaining a similar effective reach envelope.
+        const contactReach = Math.max(0.1, range - 0.58 + (isDashAttack ? 0.45 : 0));
+        if (contact.distance <= contactReach) {
+          const isAirExchange = !f.isOnFloor || !cand.isOnFloor;
+          this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, strikeDir, f, moveName, shieldMult, contact);
+          this.registerComboHit(f, dmg);
+          hitAny = true;
+          if (isAirExchange && f.attackPose !== 'meteor') {
+            airHitLanded = true;
+            f.airComboCount += 1;
+            // Keep aerial juggles responsive and aligned instead of dropping out mid-chain.
+            if (f.airComboCount <= 4) {
+              cand.vel.y = Math.max(cand.vel.y, 7.6);
+              if (!f.isOnFloor) f.vel.y = Math.max(f.vel.y, 6.2);
+            }
+            this.sound.playAirComboPing(f.airComboCount);
+            if (f.airComboCount >= 2) {
+              this.spawnShockRing(_vecB.set(contact.point.x, contact.point.y, contact.point.z), 0x38bdf8, 4.2, 0.24);
+              this.spawnFloatingDamage(
+                _vecB.set(cand.pos.x, cand.pos.y + 2.4, cand.pos.z),
+                `¡AÉREO ×${f.airComboCount}!`,
+                '#38bdf8'
+              );
+            }
           }
         }
       }
-    }
-    if (hitAny) {
-      f.dashCancelWindow = 0.34;
-      if (f.attackPose === 'uppercut') {
-        f.hasJumpCancel = true;
+      if (hitAny) {
+        f.dashCancelWindow = 0.34;
+        if (f.attackPose === 'uppercut') {
+          f.hasJumpCancel = true;
+        }
+        const effectiveHitstop = airHitLanded ? Math.max(hitstop, 0.032) : hitstop;
+        if (effectiveHitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, effectiveHitstop);
       }
-      const effectiveHitstop = airHitLanded ? Math.max(hitstop, 0.032) : hitstop;
-      if (effectiveHitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, effectiveHitstop);
-    }
 
-    // Melee attacks can deflect incoming hostile projectiles!
-    for (const p of this.projectiles) {
-      if (!this.isHostile(f, p.shooter) || p.deflectCount >= 5) continue;
-      if (p.pos.distanceTo(attackCenter) <= range + p.radius + 0.6) {
-        p.deflectCount += 1;
-        p.shooter = f;
-        p.vel.multiplyScalar(-1.45);
-        p.vel.y = Math.abs(p.vel.y) * 0.35 + 1.0;
-        p.damage *= 1.25;
-        this.sound.playParry();
-        this.spawnShockRing(p.pos, 0xfde047, 3.6, 0.24);
-        this.spawnFloatingDamage(p.pos, `¡DEVUELTO ×${p.deflectCount}!`, '#fde047');
-        f.advantageLabel = 'CONTRAATAQUE';
-        f.advantageTimer = 1.6;
+      // Melee attacks can deflect incoming hostile projectiles!
+      for (const p of this.projectiles) {
+        if (!this.isHostile(f, p.shooter) || p.deflectCount >= 5) continue;
+        if (p.pos.distanceTo(attackCenter) <= range + p.radius + 0.6) {
+          p.deflectCount += 1;
+          p.shooter = f;
+          p.vel.multiplyScalar(-1.45);
+          p.vel.y = Math.abs(p.vel.y) * 0.35 + 1.0;
+          p.damage *= 1.25;
+          this.sound.playParry();
+          this.spawnShockRing(p.pos, 0xfde047, 3.6, 0.24);
+          this.spawnFloatingDamage(p.pos, `¡DEVUELTO ×${p.deflectCount}!`, '#fde047');
+          f.advantageLabel = 'CONTRAATAQUE';
+          f.advantageTimer = 1.6;
+        }
       }
-    }
 
-    this.damageNearbyProps(attackCenter, range * 0.92, bldgDmg * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      this.damageNearbyProps(attackCenter, range * 0.92, bldgDmg * demoMult, _vecC.set(fwdX, 0, fwdZ));
+    });
   }
 
   private registerComboHit(attacker: FighterEntity, hitDamage = 0): void {
@@ -4233,6 +4268,7 @@ export class KaijuArenaEngine {
   private startGrab(f: FighterEntity): void {
     if (f.grabCooldown > 0 || f.grabTarget) return;
     f.grabCooldown = 1.35;
+    this.beginStrike(f, 0, null, null);
     f.attackAnimDuration = 0.34;
     f.attackAnimTimer = 0.34;
     f.attackPose = 'grab';
@@ -4334,6 +4370,7 @@ export class KaijuArenaEngine {
     this.clearGrappleMeters(f, victim);
     f.rig.grabArrow.visible = false;
     f.attackPose = 'finisher';
+    this.beginStrike(f, 0, null, null);
     f.attackAnimDuration = 0.3;
     f.attackAnimTimer = 0.3;
     f.currentMoveLabel = 'Lanzamiento';
@@ -4425,6 +4462,7 @@ export class KaijuArenaEngine {
     f.rig.grabArrow.visible = false;
     f.attackPose = 'heavy';
     f.attackAnimDuration = 0.62;
+    this.beginStrike(f, 0, null, null);
     f.attackAnimTimer = 0.62;
     f.currentMoveLabel = 'Derribo de agarre';
     victim.combatState = CombatState.NORMAL;
@@ -4446,12 +4484,18 @@ export class KaijuArenaEngine {
   }
 
   private performSpecialProjectile(f: FighterEntity): void {
-    if (f.specialCooldown > 0) return;
+    if (f.specialCooldown > 0 || f.pendingStrike) return;
     const tuning = getKaijuAbilityProfile(f.species.speciesId);
     f.specialCooldown = tuning.specialCooldown;
-    f.attackAnimDuration = 0.22;
-    f.attackAnimTimer = 0.22;
+    f.currentMoveLabel = tuning.specialName;
+    f.attackAnimDuration = 0.4;
+    f.attackAnimTimer = 0.4;
     f.attackPose = 'jab';
+    this.beginStrike(f, SPECIAL_DELAY, 'Special_Magma_Meteor', () => this.launchSpecialProjectile(f));
+  }
+
+  private launchSpecialProjectile(f: FighterEntity): void {
+    const tuning = getKaijuAbilityProfile(f.species.speciesId);
 
     const fwdX = Math.sin(f.yaw);
     const fwdZ = Math.cos(f.yaw);
@@ -5076,6 +5120,8 @@ export class KaijuArenaEngine {
     target.lastAttacker = attacker;
     target.lastHitLabel = isFinisherStrike ? '¡REMATE!' : label;
     target.heavyChargeTimer = 0;
+    target.pendingStrike = null;
+    target.attackAnimTimer = 0;
     target.rig.heavyChargeAura.visible = false;
     target.damagePercent = THREE.MathUtils.clamp(target.damagePercent + effectiveDamage, 0, 999);
     target.hitFlashTimer = isFinisherStrike ? 0.28 : 0.16;
@@ -5944,6 +5990,17 @@ export class KaijuArenaEngine {
       f.staggerMeter = Math.max(0, f.staggerMeter - 5.5 * dt);
     }
     f.attackAnimTimer = Math.max(0, f.attackAnimTimer - dt);
+    if (f.attackAnimTimer <= 0) f.attackClip = null;
+    if (f.pendingStrike) {
+      f.pendingStrike.timer -= dt;
+      if (f.combatState !== CombatState.NORMAL || f.attackAnimTimer <= 0) {
+        f.pendingStrike = null;
+      } else if (f.pendingStrike.timer <= 0) {
+        const { land } = f.pendingStrike;
+        f.pendingStrike = null;
+        land();
+      }
+    }
     f.contactAccentTimer = Math.max(0, f.contactAccentTimer - dt);
     if (f.contactAccentTimer <= 0) {
       f.contactAccentStrength = THREE.MathUtils.lerp(f.contactAccentStrength, 0, Math.min(1, dt * 9));
@@ -6039,7 +6096,7 @@ export class KaijuArenaEngine {
 
     if (f.heavyChargeTimer > 0) {
       f.heavyChargeTimer -= dt;
-      f.rig.heavyChargeAura.scale.setScalar(1.0 + (0.22 - f.heavyChargeTimer) * 2.5);
+      f.rig.heavyChargeAura.scale.setScalar(1.0 + (HEAVY_CHARGE - f.heavyChargeTimer) * 2.5);
       f.rig.heavyChargeAura.rotation.z += dt * 8;
       if (f.heavyChargeTimer <= 0) this.releaseHeavyAttack(f);
     }
@@ -6855,20 +6912,10 @@ export class KaijuArenaEngine {
       localVelocityX: f.vel.x * Math.cos(f.yaw) - f.vel.z * Math.sin(f.yaw),
       localVelocityZ: f.vel.x * Math.sin(f.yaw) + f.vel.z * Math.cos(f.yaw),
       attackSide: pyroclastAttackSide,
-      specialActive: f.attackAnimTimer > 0 && (
-        f.currentMoveLabel === 'Meteoro de Magma' ||
-        f.currentMoveLabel === 'Erupción Tectónica' ||
-        f.currentMoveLabel === 'Pulso Eléctrico' ||
-        f.currentMoveLabel === 'Ventisca Glacial' ||
-        f.currentMoveLabel === 'Lanza de Hielo' ||
-        f.currentMoveLabel === 'Avalancha Polar' ||
-        f.currentMoveLabel === 'Orbe de Tinta Abisal' ||
-        f.currentMoveLabel === 'Maelstrom Abisal' ||
-        f.currentMoveLabel === 'Doble Orbe Hiper-Cian' ||
-        f.currentMoveLabel === 'Corte Supersónico' ||
-        f.currentMoveLabel === 'Bomba de Esporas' ||
-        f.currentMoveLabel === 'Martillo de Raíces'
-      ),
+      specialActive: f.attackAnimTimer > 0 && Boolean(f.attackClip?.startsWith('Special')),
+      attackClip: f.attackClip,
+      attackSequence: f.attackSequence,
+      strikeDelay: f.strikeDelay,
       moveLabel: f.currentMoveLabel,
       isGrabbing: Boolean(f.grabTarget),
       isGrabbed: f.combatState === CombatState.GRABBED,

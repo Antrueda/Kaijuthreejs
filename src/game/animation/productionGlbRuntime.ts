@@ -1,3 +1,4 @@
+import { planStrikeClip } from '../combat/strikeTiming';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -115,6 +116,7 @@ export class ProductionGlbRuntimeController {
   private previousGrounded = true;
   private jumpTakeoffActive = false;
   private attackProgressPrevious = 0;
+  private lastAttackSequence = 0;
   private lastJumpSequence = 0;
   private hasReceivedFirstFrame = false;
   private overlayStrength = 0;
@@ -225,7 +227,7 @@ export class ProductionGlbRuntimeController {
     }
   }
 
-  private play(name: string, loop: boolean, timeScale = 1, forceRestart = false): void {
+  private play(name: string, loop: boolean, timeScale = 1, forceRestart = false, startTime = 0, maxBlend = Infinity): void {
     const clampedRate = THREE.MathUtils.clamp(timeScale, 0.78, 1.72);
     if (!forceRestart && this.currentKey === name) {
       this.currentAction?.setEffectiveTimeScale(clampedRate);
@@ -243,6 +245,7 @@ export class ProductionGlbRuntimeController {
       : 0;
 
     next.reset();
+    next.time = startTime;
     if (preserveGaitPhase) next.time = normalizedPhase * next.getClip().duration;
     next.enabled = true;
     next.paused = false;
@@ -256,7 +259,7 @@ export class ProductionGlbRuntimeController {
       const isLocomotion = name.includes('Gait_') || this.currentKey.includes('Gait_');
       const effDuration = next.getClip().duration / Math.max(0.78, clampedRate);
       const blend = isLocomotion ? 0.22 : THREE.MathUtils.clamp(effDuration * (loop ? 0.22 : 0.18), 0.09, 0.18);
-      next.crossFadeFrom(previous, blend, false);
+      next.crossFadeFrom(previous, Math.min(blend, maxBlend), false);
     }
 
     this.currentAction = next;
@@ -361,16 +364,13 @@ export class ProductionGlbRuntimeController {
 
     if (frame.attackActive) {
       this.jumpTakeoffActive = false;
-      const useEruption = label.includes('erupci') || label.includes('terremoto') || label.includes('ventisca') || label.includes('raíc') || label.includes('marea');
-      const name = frame.specialActive
-        ? this.clip(useEruption ? 'Special_Tectonic_Eruption' : 'Special_Magma_Meteor')
-        : this.clip(attackSuffix(frame.attackPose));
-      const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
-      if (this.currentKey !== name || restarted) {
-        const nominal = this.clips.get(name)?.duration ?? 0.72;
-        const desired = THREE.MathUtils.clamp(frame.attackDuration * 1.08, 0.28, nominal);
-        this.play(name, false, nominal / Math.max(0.24, desired), true);
+      const suffix = frame.attackClip ?? attackSuffix(frame.attackPose);
+      const attackName = this.clip(suffix);
+      if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
+        const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
+        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay);
       }
+      this.lastAttackSequence = frame.attackSequence;
       this.attackProgressPrevious = frame.attackProgress;
       return;
     }
