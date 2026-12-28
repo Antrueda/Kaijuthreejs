@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { attachArenaModel } from './arenaModels';
+import { buildPlatformModel } from './platformModels';
+import { createPlatforms, type PlatformState } from './platforms';
 import { createCausticWaterMaterial, createClearcoatFlakeMaterial } from './shaders';
 import { createArenaFloorPBR, createBuildingFacadeTexture, createBuildingNormalTexture } from './textures';
 import { ArenaDefinition, ArenaStructureSpec } from './types';
@@ -47,6 +49,7 @@ export interface WaterSurfaceInfo {
 export interface BuiltBiome {
   root: THREE.Group;
   structures: BuiltStructure[];
+  platforms: PlatformState[];
   reflectiveMaterials: THREE.MeshStandardMaterial[];
   waterMeshes: WaterSurfaceInfo[];
   weatherLabel: string;
@@ -162,6 +165,19 @@ export function buildArenaBiome(
   const norm0 = track(createBuildingNormalTexture(maxAniso, 0));
   const norm1 = track(createBuildingNormalTexture(maxAniso, 1));
   const norm2 = track(createBuildingNormalTexture(maxAniso, 2));
+
+  // --- Platforms: solid blocks, one-way decks and moving pieces ---
+  const platforms = createPlatforms(arena.platforms);
+  const platformGroups = platforms.map((p) => {
+    const group = buildPlatformModel(p.spec, track);
+    group.position.set(p.x, p.y, p.z);
+    root.add(group);
+    if (arena.modelUrl) replacedByModel.push(...group.children);
+    return group;
+  });
+  animatedCallbacks.push(() => {
+    platforms.forEach((p, i) => p.spec.move && platformGroups[i].position.set(p.x, p.y, p.z));
+  });
 
   // --- Destructible Structures (varied box & cylinder silhouettes, 3 crack tiers) ---
   for (const spec of arena.structures) {
@@ -754,7 +770,7 @@ export function buildArenaBiome(
 
     // Classic wooden farm windmill at perimeter corner
     const mill = new THREE.Group();
-    mill.position.set(-26.0, 0, -25.0);
+    mill.position.set(-25.0, 0, -25.0);
     const tower = new THREE.Mesh(
       track(new THREE.CylinderGeometry(1.0, 2.0, 11.5, 8)),
       track(new THREE.MeshStandardMaterial({ color: 0x8d5b34, roughness: 0.88 }))
@@ -762,7 +778,7 @@ export function buildArenaBiome(
     tower.position.y = 5.75;
     tower.castShadow = true;
     const hub = new THREE.Group();
-    hub.position.set(0, 10.6, 1.2);
+    hub.position.set(0, 9.0, 1.1);
     const bladeMat = track(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 }));
     for (let i = 0; i < 4; i++) {
       const arm = new THREE.Mesh(track(new THREE.BoxGeometry(0.8, 5.8, 0.14)), bladeMat);
@@ -816,7 +832,8 @@ export function buildArenaBiome(
     }
 
     animatedCallbacks.push((time) => {
-      hub.rotation.z = time * 1.1;
+      const basket = platforms.find((p) => p.spec.move?.orbit);
+      if (basket) hub.rotation.z = Math.atan2(basket.y + 0.4 - mill.position.y - hub.position.y, basket.x - mill.position.x);
       clouds.forEach((c, i) => {
         c.position.x += 0.025 + (i % 2) * 0.015;
         if (c.position.x > 75) c.position.x = -75;
@@ -1108,7 +1125,7 @@ export function buildArenaBiome(
   };
 
   const modelReady = arena.modelUrl
-    ? attachArenaModel(arena.modelUrl, root, structures, replacedByModel, reflectiveMaterials, envMap, () => disposed).then(() => {
+    ? attachArenaModel(arena.modelUrl, root, structures, platforms, platformGroups, replacedByModel, reflectiveMaterials, envMap, () => disposed).then(() => {
         // The modelled floor takes y = 0; the box stays as the cliff underneath it.
         ground.position.y -= 0.04;
       })
@@ -1117,6 +1134,7 @@ export function buildArenaBiome(
   return {
     root,
     structures,
+    platforms,
     reflectiveMaterials,
     waterMeshes,
     weatherLabel,

@@ -30,6 +30,22 @@ export const ARENAS: ArenaDefinition[] = [
       { x: 9.5, z: 6.5, blastRadius: 9.0, blastDamage: 22.0 },
       { x: 0, z: -6.5, blastRadius: 9.0, blastDamage: 24.0 },
     ],
+    platforms: [
+      // Tren elevado a la izquierda, con marquesina para subir y un vagón parado
+      { x: -24.5, z: 0, width: 4.6, depth: 58, top: 5.0, thin: true, drop: 0.7, style: 'concrete' },
+      { x: -24.5, z: -24, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
+      { x: -24.5, z: -12, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
+      { x: -24.5, z: 0, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
+      { x: -24.5, z: 12, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
+      { x: -24.5, z: 24, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
+      { x: -20.6, z: 2.5, width: 3.4, depth: 6, top: 2.6, thin: true, drop: 0.3, style: 'metal' },
+      { x: -24.5, z: -17, width: 3, depth: 15, top: 7.7, style: 'metal', drop: 2.7 },
+      // Edificio en obras a la derecha: tres forjados y un montacargas
+      { x: 24.5, z: 4.5, width: 6.4, depth: 6, top: 2.6, thin: true, drop: 0.35, style: 'concrete' },
+      { x: 24.5, z: -1.5, width: 6.4, depth: 6, top: 5.2, thin: true, drop: 0.35, style: 'concrete' },
+      { x: 24.5, z: -7.5, width: 6.4, depth: 6, top: 7.8, thin: true, drop: 0.35, style: 'concrete' },
+      { x: 19.2, z: -4.5, width: 3.6, depth: 4, top: 4.2, thin: true, drop: 0.3, style: 'metal', move: { y: 3.7, period: 11 }, model: 'montacargas' },
+    ],
   },
   {
     id: 'beach',
@@ -56,6 +72,21 @@ export const ARENAS: ArenaDefinition[] = [
       { x: -8.5, z: 4.0, blastRadius: 9.0, blastDamage: 22.0 },
       { x: 8.8, z: -2.0, blastRadius: 9.0, blastDamage: 22.0 },
     ],
+    platforms: [
+      // Torre de socorrista en el centro
+      { x: 0, z: -4, width: 5, depth: 5, top: 3.4, thin: true, drop: 0.35, style: 'wood' },
+      { x: -3.8, z: -4, width: 2.4, depth: 3, top: 1.1, style: 'wood' },
+      // Rocas que suben hasta la grande de la derecha
+      { x: 11.4, z: -14, width: 4, depth: 4, top: 2.4, style: 'rock' },
+      { x: 22.6, z: -14.5, width: 4.6, depth: 4.6, top: 4.8, style: 'rock' },
+      // Embarcadero que sale del mapa, con quiosco al final
+      { x: 38, z: 1, width: 19, depth: 6, top: 0.5, style: 'wood', drop: 0.5 },
+      { x: 44.5, z: 1, width: 5, depth: 5, top: 3.6, thin: true, drop: 0.35, style: 'wood' },
+      // Barcas que se balancean
+      { x: -36, z: -8, width: 6, depth: 10, top: 0.5, style: 'boat', drop: 3, move: { y: 0.35, z: 5, period: 13 } },
+      { x: -36, z: 13, width: 6, depth: 9, top: 0.6, style: 'boat', drop: 3, move: { y: 0.3, x: 1.6, period: 9, phase: 0.4 } },
+    ],
+    blast: [54, 42],
   },
   {
     id: 'mountains',
@@ -82,6 +113,21 @@ export const ARENAS: ArenaDefinition[] = [
       { x: -9.0, z: 2.5, blastRadius: 9.5, blastDamage: 24.0 },
       { x: 9.5, z: 3.0, blastRadius: 9.5, blastDamage: 24.0 },
     ],
+    platforms: [
+      // Meseta central en dos escalones
+      { x: 0, z: -4, width: 15, depth: 12, top: 1.0, style: 'rock' },
+      { x: 0, z: -4, width: 11.4, depth: 8.6, top: 2.0, style: 'snow', drop: 1 },
+      // Teleférico por detrás de los riscos
+      { x: 0, z: -21.5, width: 5, depth: 3.6, top: 6.2, thin: true, drop: 0.5, style: 'basket', move: { x: 17, y: 1.2, period: 17 } },
+      { x: -22.5, z: -17, width: 4.4, depth: 4.4, top: 3.2, style: 'snow' },
+      // Picos sueltos fuera del mapa, unidos por puentes de cuerda
+      { x: 31.8, z: -1, width: 5.6, depth: 2.6, top: 1.0, thin: true, drop: 0.25, style: 'wood' },
+      { x: 38, z: -1, width: 8, depth: 9, top: 2.0, style: 'snow', drop: 14 },
+      { x: -31.8, z: 4, width: 5.6, depth: 2.6, top: 1.0, thin: true, drop: 0.25, style: 'wood' },
+      { x: -38, z: 4, width: 8, depth: 9, top: 2.0, style: 'snow', drop: 14 },
+      { x: -39.5, z: 1.8, width: 4.6, depth: 4, top: 4.8, style: 'snow', drop: 2.8 },
+    ],
+    blast: [48, 42],
   },
   {
     id: 'farm',
@@ -107,6 +153,21 @@ export const ARENAS: ArenaDefinition[] = [
     hazards: [
       { x: -10.5, z: 4.5, blastRadius: 9.0, blastDamage: 22.0 },
       { x: 10.5, z: 4.5, blastRadius: 9.0, blastDamage: 22.0 },
+    ],
+    platforms: [
+      // Escaleras de balas de heno hasta el granero y el cobertizo
+      { x: -15.6, z: -10.4, width: 3.4, depth: 3.4, top: 1.6, style: 'hay' },
+      { x: -13.6, z: -15, width: 3.4, depth: 4.6, top: 3.4, style: 'hay' },
+      { x: 12.4, z: -10.5, width: 3.2, depth: 3.8, top: 2.1, style: 'hay' },
+      // Carreta que cruza el patio
+      { x: 0, z: -7, width: 5.4, depth: 3, top: 1.7, style: 'wagon', move: { x: 9, period: 15 } },
+      // Cestas en las aspas del molino
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.25, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.5, orbit: true } },
+      { x: -25, z: -22.2, width: 3.2, depth: 3, top: 8.6, thin: true, drop: 0.4, style: 'basket', move: { x: 5.6, y: 5.6, period: 20, phase: 0.75, orbit: true } },
+      // Pasarela sobre el estanque
+      { x: -1, z: 21.5, width: 4, depth: 13, top: 0.9, style: 'wood', drop: 0.9 },
     ],
   },
   {
@@ -135,6 +196,18 @@ export const ARENAS: ArenaDefinition[] = [
       { x: 8.5, z: 5.5, blastRadius: 9.8, blastDamage: 25.0 },
       { x: 0, z: -5.5, blastRadius: 10.2, blastDamage: 26.0 },
     ],
+    platforms: [
+      // Columnas de basalto que suben y bajan
+      { x: -4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9 } },
+      { x: 4.6, z: -0.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9, phase: 0.33 } },
+      { x: 0, z: 7.5, width: 3.6, depth: 3.6, top: 2.0, style: 'basalt', drop: 5, move: { y: 1.6, period: 9, phase: 0.66 } },
+      // Puentes de roca entre las chimeneas y la aguja
+      { x: -8.4, z: -14, width: 9.4, depth: 3, top: 4.2, thin: true, drop: 0.9, style: 'basalt' },
+      { x: 8.4, z: -14, width: 9.4, depth: 3, top: 4.2, thin: true, drop: 0.9, style: 'basalt' },
+      // Balsas de roca a la deriva en la lava
+      { x: -36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', drop: 5.2, move: { z: 14, period: 19 } },
+      { x: 36, z: 0, width: 7, depth: 7, top: 0.6, style: 'basalt', drop: 5.2, move: { z: 14, period: 19, phase: 0.5 } },
+    ],
   },
   {
     id: 'harbor',
@@ -162,6 +235,32 @@ export const ARENAS: ArenaDefinition[] = [
       { x: -9.5, z: 4.5, blastRadius: 9.2, blastDamage: 23.0 },
       { x: 9.5, z: 4.5, blastRadius: 9.2, blastDamage: 23.0 },
     ],
+    platforms: [
+      // Cubierta del carguero, dos pasarelas y su carga
+      { x: 0, z: -39.5, width: 56, depth: 14, top: 1.6, style: 'metal', drop: 6 },
+      { x: -9, z: -31.2, width: 3.4, depth: 3.6, top: 0.8, thin: true, drop: 0.2, style: 'metal' },
+      { x: 9, z: -31.2, width: 3.4, depth: 3.6, top: 0.8, thin: true, drop: 0.2, style: 'metal' },
+      { x: -11.6, z: -42.2, width: 12.4, depth: 5.6, top: 4.4, style: 'container', drop: 2.8 },
+      { x: 1.2, z: -42.2, width: 12.4, depth: 5.6, top: 7.2, style: 'container', drop: 5.6 },
+      { x: 11.0, z: -42.2, width: 6.2, depth: 5.6, top: 4.4, style: 'container', drop: 2.8 },
+      { x: -23, z: -40, width: 7, depth: 11, top: 12.6, style: 'metal', drop: 11 },
+      // Muelle de la grúa grande: base, cuatro patas y contenedor colgante
+      { x: -37.5, z: -7, width: 11, depth: 13, top: 0.9, style: 'concrete', drop: 5 },
+      { x: -41.4, z: -11.6, width: 1.4, depth: 1.4, top: 22.5, style: 'metal' },
+      { x: -41.4, z: -2.4, width: 1.4, depth: 1.4, top: 22.5, style: 'metal' },
+      { x: -33.6, z: -11.6, width: 1.4, depth: 1.4, top: 22.5, style: 'metal' },
+      { x: -33.6, z: -2.4, width: 1.4, depth: 1.4, top: 22.5, style: 'metal' },
+      { x: -8, z: -7, width: 6.2, depth: 3, top: 5.2, thin: true, drop: 1.2, style: 'container', move: { x: 13, y: 0.9, period: 16 }, model: 'carga' },
+      // Barcazas a la derecha
+      { x: 36, z: -5, width: 8, depth: 10, top: 0.5, style: 'metal', drop: 3, move: { y: 0.3, period: 7 }, model: 'barcaza' },
+      { x: 36, z: 10, width: 8, depth: 10, top: 0.5, style: 'metal', drop: 3, move: { y: 0.3, period: 7, phase: 0.5 }, model: 'barcaza' },
+      // Contenedores escalonados en el muelle
+      { x: -25.5, z: 1.5, width: 6.2, depth: 2.8, top: 2.8, style: 'container' },
+      { x: -21, z: 1.5, width: 2.4, depth: 2.4, top: 1.1, style: 'wood' },
+      { x: 25.5, z: 1.5, width: 6.2, depth: 2.8, top: 2.8, style: 'container' },
+      { x: 21, z: 1.5, width: 2.4, depth: 2.4, top: 1.1, style: 'wood' },
+    ],
+    blast: [50, 52],
   },
 ];
 

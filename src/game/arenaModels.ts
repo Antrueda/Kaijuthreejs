@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PlatformState } from './platforms';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { BuiltStructure } from './arenaBuilder';
@@ -42,6 +43,8 @@ export async function attachArenaModel(
   url: string,
   root: THREE.Group,
   structures: BuiltStructure[],
+  platforms: PlatformState[],
+  platformGroups: THREE.Group[],
   replaced: THREE.Object3D[],
   reflectiveMaterials: THREE.MeshStandardMaterial[],
   envMap: THREE.Texture | null,
@@ -70,6 +73,8 @@ export async function attachArenaModel(
   // Take every piece first: a missing one leaves the primitive arena whole.
   const floor = take('suelo', false);
   const backdrop = take('fondo', false);
+  const stillPlatforms = take('plataformas', true);
+  const movingPlatforms = platforms.map((p) => (p.spec.model ? take(p.spec.model, true) : null));
   const parts = structures.map((s) => ({
     s,
     stages: [0, 1, 2].map((level) => take(`${s.spec.model}_${level}`, true)),
@@ -77,7 +82,8 @@ export async function attachArenaModel(
   }));
 
   for (const object of replaced) object.visible = false;
-  root.add(floor, backdrop);
+  root.add(floor, backdrop, stillPlatforms);
+  movingPlatforms.forEach((model, i) => model && platformGroups[i].add(model));
   for (const { s, stages, rubble } of parts) {
     for (const child of s.pivotGroup.children) child.visible = false;
     for (const child of s.rubbleGroup.children) child.visible = child === s.rubbleBeacon;

@@ -262,6 +262,37 @@ def fondo():
             m.cara([m.bm.verts.new(M @ Vector((*e, z1))) for e in P], METAL, rgb(.3, .32, .36)); z = z1
     o = objeto(m, 'fondo'); acabar(o, [])
 
+# ---------- plataformas (mismas medidas que `platforms` en arenas.ts) ----------
+def plataformas():
+    m = Malla(); HOR, VIG, NAR = rgb(.62, .62, .68), rgb(.2, .26, .34), rgb(1.1, .42, .06)
+    # tren elevado
+    m.caja((-26.8, -29, 4.45), (-22.2, 29, 5), FACHADA, HOR, 24)
+    for x in (-26.75, -22.35): m.caja((x, -29, 5), (x+.1, 29, 5.12), METAL, VIG, 24)
+    for x in (-25.2, -23.85): m.caja((x-.05, -29, 5), (x+.05, 29, 5.06), METAL, OXIDO, 24)
+    for z in (-24, -12, 0, 12, 24):
+        m.caja((-25.1, -z-.6, 0), (-23.9, -z+.6, 3.9), FACHADA, HOR, 3); m.caja((-26.4, -z-.7, 3.9), (-22.6, -z+.7, 4.45), FACHADA, HOR, 2)
+    m.caja((-26, 9.5, 5.15), (-23, 24.5, 7.55), METAL, rgb(.9, .95, 1.05), 10); m.caja((-25.8, 9.7, 7.55), (-23.2, 24.3, 7.7), METAL, rgb(.5, .55, .6), 10)
+    for x in (-26.03, -22.99): m.caja((x, 9.6, 5.5), (x+.02, 24.4, 5.75), FACHADA, rgb(.75, .08, .06), 8)
+    for k in range(8):
+        for x in (-26.04, -22.98): m.caja((x, 10+k*1.82, 6.2), (x+.02, 11.4+k*1.82, 7.1), NEON if k % 3 else METAL, rgb(1, .86, .55) if k % 3 else NEGRO)
+    m.caja((-22.3, -5.5, 2.3), (-18.9, .5, 2.6), METAL, VIG, 3); m.caja((-22.34, -5.54, 2.36), (-18.86, .54, 2.46), NEON, rgb(.1, .8, 1), 3)   # marquesina
+    for y in (-5, 0):
+        for x in (-22, -19.2): m.tubo([(x, y, 0), (x, y, 2.3)], .09, METAL, VIG, 6)
+    # edificio en obras: tres forjados, pilares, redes naranjas
+    for z0, h in ((4.5, 2.6), (-1.5, 5.2), (-7.5, 7.8)):
+        m.caja((21.3, -z0-3, h-.35), (27.7, -z0+3, h), FACHADA, HOR, 3)
+        for k in range(1, int(h/2.6)): m.caja((21.5, -z0-2.9, k*2.6-.3), (27.7, -z0+3, k*2.6), FACHADA, shade(HOR, .8), 3)
+        for x in (21.6, 27.4):
+            for y in (-z0-2.7, -z0+2.7): m.caja((x-.2, y-.2, 0), (x+.2, y+.2, h-.35), FACHADA, HOR, 3); m.tubo([(x, y, h), (x, y, h+.5)], .035, METAL, OXIDO, 4)
+        m.caja((27.72, -z0-3, .3), (27.76, -z0+3, h-.5), FACHADA, NAR, 3); m.caja((21.28, -z0-3, h-.3), (21.3, -z0+3, h-.12), FACHADA, rgb(1.5, .85, .12), 3)
+    for x in (17.7, 20.7):                                      # torre del montacargas
+        for y in (6.65, 7.15): m.tubo([(x, y, 0), (x, y, 9.6)], .07, METAL, NAR, 5)
+    for k in range(12): m.tubo([(17.7, 6.9, k*.8), (20.7, 6.9, k*.8+.8)], .035, METAL, NAR, 4); m.tubo([(20.7, 6.9, k*.8), (17.7, 6.9, k*.8+.8)], .035, METAL, NAR, 4)
+    m.caja((17.5, 6.5, 9.6), (20.9, 7.3, 9.9), METAL, NAR)
+    acabar(objeto(m, 'plataformas'), [])
+    m = Malla(); m.caja((-1.8, -2, -.3), (1.8, 2, 0), METAL, rgb(.6, .62, .66), 3); m.caja((-1.84, -2.04, -.22), (1.84, 2.04, -.1), FACHADA, rgb(1.5, .85, .12), 3)
+    acabar(objeto(m, 'montacargas'), [], False)
+
 # ---------- todo ----------
 preparar({
     FACHADA: ('Fachada', 'concrete_wall_008'), LADRILLO: ('Ladrillo', 'red_brick_03'), VENTANA: ('Ventana', 'ventanas', .16, .3, True),
@@ -276,5 +307,5 @@ ESTILO = {
  'cristal_bajo': dict(fh=.76, bay=.57, muro=FACHADA, cm=rgb(.06, .28, .36), cp=rgb(.72, .76, .92), tramos=[(3.8, 1.)], cada=2, pw=.12, ante=.14, dintel=.1, clima=3, seed=5),
 }
 for k, e in ESTILO.items(): variantes({**base, **SPECS[k], **e, 'nombre': k})
-deposito(SPECS['deposito']); suelo(); fondo()
+deposito(SPECS['deposito']); suelo(); fondo(); plataformas()
 exportar(SPECS)

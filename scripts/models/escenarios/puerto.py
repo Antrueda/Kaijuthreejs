@@ -352,8 +352,8 @@ def fondo():
         m.caja((-L*.4-2.8, -1.4, z), (-L*.4-1, 1.4, z+filas*2.8+9), PINTURA, c, 1, None, M)
         for s in (-1, 1): m.caja((-L*.42, s*B*.47-.2, z+filas*2.8+4.8), (-L*.42+.5, s*B*.47+.2, z+filas*2.8+5.3), NEON, rgb(.1, 1, .3) if s < 0 else rgb(1, .1, .08), 1, None, M)
         m.caja((-L*.46, -.5, z+.6), (-L*.42, .5, z+.8), NEON, CALIDO, 1, None, M)
-    barco(T((6, 47, 0)), 82, 16, 5.5, rgb(.03, .09, .2), 4); barco(T((-66, -8, 0)) @ R(1.35, 4, 'Z'), 62, 13, 4.5, rgb(.03, .2, .17), 3); barco(T((74, 22, 0)) @ R(-1.2, 4, 'Z'), 58, 13, 4.5, rgb(.3, .04, .04), 3)
-    for x, y, a in ((-43, 30, .3), (44, -6, -1.4), (-46, -34, 1.9), (48, -40, -2.2), (90, 62, 2.6), (-92, 58, .4)):      # gruas lejanas
+    barco(T((-66, -8, 0)) @ R(1.35, 4, 'Z'), 62, 13, 4.5, rgb(.03, .2, .17), 3); barco(T((74, 22, 0)) @ R(-1.2, 4, 'Z'), 58, 13, 4.5, rgb(.3, .04, .04), 3)
+    for x, y, a in ((-52, -44, 1.9), (54, -46, -2.2), (62, 40, 2.4), (90, 62, 2.6), (-92, 58, .4)):      # gruas lejanas
         M = T((x, y, MAR)) @ R(a, 4, 'Z'); c = rgb(.16, .24, .36)
         for u in (-3, 3):
             for v in (-2.6, 2.6): m.caja((u-.4, v-.4, 0), (u+.4, v+.4, 24), PINTURA, c, 1, None, M)
@@ -364,10 +364,79 @@ def fondo():
         m.caja((-6, -5, -3), (6, 5, .6), FACHADA, rgb(.2, .22, .26), 1, None, M)
     acabar(objeto(m, 'fondo'), [], False)
 
+# ---------- plataformas (mismas medidas que `platforms` en arenas.ts) ----------
+def plataformas():
+    m = Malla(); rng = random.Random(9); MAR = -3.8; V = lambda *p: [m.bm.verts.new(x) for x in p]
+    # carguero amarrado: cubierta de 56 x 14 a 1.6 m, con proa y popa fuera de la zona de juego
+    X = [(-31, .72), (-28, 1), (28, 1), (34, .66), (39, .05)]; Y0, D = 39.5, 1.6
+    lo = [[Vector((x*.97, Y0+s*b*5.9, MAR-.6)) for s in (-1, 1)] for x, b in X]; hi = [[Vector((x, Y0+s*b*7, D+(1.5 if x > 30 else 0))) for s in (-1, 1)] for x, b in X]
+    me = [[p.lerp(q, .45) for p, q in zip(a, b)] for a, b in zip(lo, hi)]; ROJ, CAS = rgb(.42, .05, .04), rgb(.03, .1, .24)
+    for i in range(4):
+        for A, C, col in ((lo, me, ROJ), (me, hi, CAS)):
+            k = 14 if i == 1 else 2                             # tramos cortos para que la suciedad por vertice varie
+            for j in range(k):
+                L = lambda F, s, t: F[i][s].lerp(F[i+1][s], t); t0, t1 = j/k, (j+1)/k
+                m.cara(V(L(A, 0, t0), L(A, 0, t1), L(C, 0, t1), L(C, 0, t0)), PINTURA, col); m.cara(V(L(A, 1, t1), L(A, 1, t0), L(C, 1, t0), L(C, 1, t1)), PINTURA, col)
+        m.cara(V(hi[i][0], hi[i+1][0], hi[i+1][1], hi[i][1]), PINTURA, rgb(.2, .1, .08))
+    for A, C, col in ((lo, me, ROJ), (me, hi, CAS)): m.cara(V(A[0][1], A[0][0], C[0][0], C[0][1]), PINTURA, col)
+    for k in range(29):                                         # borda baja, con hueco en las pasarelas
+        x = -28+k*2
+        for y in (32.6, 46.4):
+            if y < 40 and min(abs(x+9), abs(x-9)) < 2.3: continue
+            m.tubo([(x, y, D), (x, y, D+.55)], .05, METAL, CREMA, 4)
+            if k < 28 and not (y < 40 and min(abs(x+11), abs(x+9), abs(x-9), abs(x-7)) < 1.8): m.tubo([(x, y, D+.55), (x+2, y, D+.55)], .05, METAL, CREMA, 4)
+    for x in (-9, 9):                                           # pasarelas
+        m.caja((x-1.7, 29.4, .6), (x+1.7, 33, .8), METAL, HIERRO, 3)
+        for s in (-1, 1): m.caja((x+s*1.62-.08, 29.4, .8), (x+s*1.62+.08, 33, .86), PINTURA, AMARILLO)
+    def carga(x0, nx, nz):
+        for i in range(nx):
+            for j in range(2):
+                for k in range(nz): cajon(m, (6.12, 2.76, 2.76), T((x0+3.1+i*6.2, 40.8+j*2.8, D+k*2.8)), CHAPA, rng.choice(PALETA), (6, 2, 3))
+    carga(-17.8, 2, 1); carga(-5, 2, 2); carga(7.9, 1, 1)
+    m.caja((-26.5, 34.5, D), (-19.5, 45.5, 11.8), PINTURA, CREMA, 4); m.caja((-26.9, 34, 11.8), (-19.1, 46, 12.6), PINTURA, CREMA, 3)
+    for z in (3.6, 6.2, 8.8):                                   # ventanas del puente
+        for y0 in range(5): m.caja((-19.52, 35.2+y0*2.05, z), (-19.44, 36.6+y0*2.05, z+1.1), NEON if rng.random() < .55 else METAL, CALIDO if rng.random() < .8 else CIAN)
+        for x0 in range(3): m.caja((-25.8+x0*2.1, 34.42, z), (-24.4+x0*2.1, 34.52, z+1.1), NEON if (x0+int(z)) % 2 else METAL, CALIDO)
+    m.caja((-19.5, 34.6, 10.4), (-19.42, 45.4, 11.5), METAL, NEGRO); m.tubo([(-23, 40, 12.6), (-23, 40, 17)], .16, METAL, HIERRO, 6); m.caja((-23.2, 39.8, 17), (-22.8, 40.2, 17.4), NEON, rgb(1, .08, .05))
+    # grua grande del muelle izquierdo
+    AM = rgb(.62, .33, .03); n0 = len(m.bm.verts)
+    m.caja((-43, .5, -5), (-32, 13.5, .9), FACHADA, rgb(.34, .36, .4), 5); m.caja((-43.05, .45, .7), (-31.95, 13.55, .84), PINTURA, AMARILLO, 5)
+    for x in (-41.4, -33.6):
+        for y in (2.4, 11.6): m.caja((x-.7, y-.7, .9), (x+.7, y+.7, 17), PINTURA, AM, 8); m.caja((x-.74, y-.74, 1.4), (x+.74, y+.74, 2.2), PINTURA, NEGRO)
+        for z in (8, 15.4): m.caja((x-.4, 2.4, z), (x+.4, 11.6, z+.9), PINTURA, AM, 4)
+        m.tubo([(x, 2.6, 8.8), (x, 11.4, 15.6)], .22, PINTURA, AM, 5); m.tubo([(x, 11.4, 8.8), (x, 2.6, 15.6)], .22, PINTURA, AM, 5)
+    for y in (2.4, 11.6): m.caja((-41.4, y-.4, 15.4), (-33.6, y+.4, 16.3), PINTURA, AM, 4); m.tubo([(-41.2, y, 9), (-33.8, y, 15.6)], .22, PINTURA, AM, 5)
+    for y in (5.7, 8.3): m.caja((-47, y-.3, 17), (8, y+.3, 18.4), PINTURA, AM, 18)
+    for k in range(19): m.caja((-46.8+k*3, 5.7, 17.4), (-46.5+k*3, 8.3, 17.7), PINTURA, AM)
+    m.caja((-46, 4.6, 18.4), (-39.5, 9.4, 21.2), CHAPA, rgb(.42, .44, .48), 3)
+    for y in (5.7, 8.3): m.tubo([(-35, y, 18.4), (-35, 7, 26)], .26, PINTURA, AM, 5)
+    for x in (-46, -14, 6): m.tubo([(-35, 7, 25.8), (x, 7, 18.4)], .1, METAL, HIERRO, 4)
+    m.caja((-35.3, 6.7, 26), (-34.7, 7.3, 26.6), NEON, rgb(1, .08, .05)); m.caja((-47, 5.36, 17.5), (8, 5.4, 17.75), NEON, CIAN, 10)
+    for v in verts_desde(m, n0):                                # viga alta, para que no tape el barco desde la camara
+        if v.co.z > 12: v.co.z += 5.5
+    # contenedores y palets del muelle
+    for s, c in ((-1, NARANJA), (1, TURQUESA)):
+        contenedor_largo(m, T((s*25.5, -1.5, 0)), c); x = s*21
+        for z in range(3): m.caja((x-1.2, -2.7, z*.37), (x+1.2, -.3, z*.37+.34), FACHADA, rgb(.42, .27, .14), 2)
+    acabar(objeto(m, 'plataformas'), [])
+
+def contenedor_largo(m, M, c): cajon(m, (6.12, 2.74, 2.78), M, CHAPA, c, (8, 3, 3))
+
+def moviles():
+    m = Malla(); contenedor_largo(m, T((0, 0, -1.2)) @ Matrix.Diagonal((1, 1.08, .43, 1)), VERDE)   # contenedor plano colgante
+    for x in (-2.8, 2.8):
+        for y in (-1.3, 1.3): m.tubo([(x, y, 0), (x*.45, y, 17.9)], .06, METAL, HIERRO, 4)
+    acabar(objeto(m, 'carga'), [], False)
+    m = Malla(); m.caja((-4, -5, -3), (4, 5, 0), PINTURA, rgb(.2, .28, .36), 4); m.caja((-4.12, -5.12, -.5), (4.12, 5.12, -.15), PINTURA, rgb(.62, .33, .03), 4)
+    for s in (-1, 1):
+        for y in (-3.6, 0, 3.6): m.tubo([(s*4.25, y, -1.5), (s*4.25, y, -.1)], .34, FACHADA, NEGRO, 8)
+        for y in (-4.4, 4.4): m.tubo([(s*3.5, y, 0), (s*3.5, y, .4)], .16, METAL, AMARILLO, 7)
+    acabar(objeto(m, 'barcaza'), [], False)
+
 # ---------- todo ----------
 comun.POLVO = (.27, .28, .3, 1.)                                # polvo de hormigon mojado, mas oscuro que en la ciudad
 preparar({FACHADA: ('Fachada', 'concrete_wall_008'), VENTANA: ('Ventana', 'ventanas', .16, .3, True), METAL: ('Metal', 'rusty_metal_02', .5, .6),
     ESCOMBRO: ('Escombro', 'concrete_debris', .8, 0., None, 1.4), NEON: ('Neon', None, .5), FONDO: ('Fondo', 'fondo', .8, 0, True, 1., 512, 1.),
     CHAPA: ('Chapa', 'chapa', .5, 0., None, 1.6), PINTURA: ('Pintura', 'pintura'), HORMIGON: ('Hormigon', 'hangar_concrete_floor'), CHARCO: ('Charco', None, .2)})
-grua('grua_roja', ROJO, 1); grua('grua_azul', AZUL, 2); almacen(); pila('contenedores_a', 1); pila('contenedores_b', 4); suelo(); fondo()
+grua('grua_roja', ROJO, 1); grua('grua_azul', AZUL, 2); almacen(); pila('contenedores_a', 1); pila('contenedores_b', 4); suelo(); fondo(); plataformas(); moviles()
 exportar(SPECS)
