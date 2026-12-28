@@ -74,15 +74,6 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
     forwardAxis: '+Z',
     rigged: true,
     runtimeIntegrated: true,
-    textureSet: [
-      '/assets/kaiju/mecha_kong/textures/gunmetal_basecolor.png',
-      '/assets/kaiju/mecha_kong/textures/gunmetal_normal.png',
-      '/assets/kaiju/mecha_kong/textures/gunmetal_roughness.png',
-      '/assets/kaiju/mecha_kong/textures/gunmetal_emissive.png',
-      '/assets/kaiju/mecha_kong/textures/chassis_basecolor.png',
-      '/assets/kaiju/mecha_kong/textures/chassis_normal.png',
-      '/assets/kaiju/mecha_kong/textures/chassis_roughness.png',
-    ],
     boneNames: [
       'MechaKong_Root', 'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head', 'Jaw',
       'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Finger1.L', 'Finger2.L', 'Finger3.L',
