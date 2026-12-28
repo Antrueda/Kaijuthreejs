@@ -13,6 +13,8 @@ import { createPyroclastRuntime, type PyroclastRuntimeController } from './anima
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import {
   ABYSSAL_PULL_TIME, COLDLESS_HITS, FROST_FADE, FROST_HUG_STEP, FROST_IMMUNITY, FROST_LAYERS, FROST_SLOW, FROZEN_TIME,
+  COOLING_SPEED, COOLING_TIME, HEAT_FADE, HEAT_GRACE, HEAT_MAX, HEAT_ON_LAVA, HEAT_PER_DAMAGE_DEALT, HEAT_PER_DAMAGE_TAKEN,
+  MOLTEN_BURN, MOLTEN_DAMAGE, MOLTEN_TIME,
   getKaijuMoves, GLIDE_FALL, GLIDE_SPEED, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, OVERDRIVE_GLIDE, OVERDRIVE_MAX, OVERDRIVE_SPEED,
   OVERDRIVE_TIME, SHATTER_DAMAGE,
 } from './combat/kaijuMoves';
@@ -419,9 +421,14 @@ interface FighterEntity {
   jumpHeld: boolean;
   gliding: boolean;
   glideFuel: number;
-  wingTrailDebt: number;
+  trailDebt: number;
   overdrive: number;
   overdriveTimer: number;
+  /** Pyroclast: heat (0 to HEAT_MAX), seconds until it fades, and what is left of being red hot or of cooling down. */
+  heat: number;
+  heatGraceTimer: number;
+  moltenTimer: number;
+  coolingTimer: number;
 }
 
 interface TrailArcEntity {
@@ -1794,9 +1801,13 @@ export class KaijuArenaEngine {
       jumpHeld: false,
       gliding: false,
       glideFuel: 0,
-      wingTrailDebt: 0,
+      trailDebt: 0,
       overdrive: 0,
       overdriveTimer: 0,
+      heat: 0,
+      heatGraceTimer: 0,
+      moltenTimer: 0,
+      coolingTimer: 0,
       teamId,
       eliminated: false,
       disposed: false,
@@ -3664,7 +3675,7 @@ export class KaijuArenaEngine {
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 34.0, 24.0, 1.48 * kbBoost, dir, f, 'Cataclismo Volcánico', 1.6, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
+        this.applyKaijuHit(other, 28.0, 18.0, 1.25 * kbBoost, dir, f, 'Cataclismo Volcánico', 1.6, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
         this.applyStatusEffect(other, 'burn', 4.5);
         this.registerComboHit(f);
       }
@@ -4112,6 +4123,10 @@ export class KaijuArenaEngine {
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.072);
       }
       this.damageNearbyProps(center, 6.2, 85.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      for (let i = 0; f.moltenTimer > 0 && i < 3; i++) {
+        const ang = f.yaw + ((i - 1) * Math.PI) / 3;
+        this.spawnStatusZone(_vecA.set(f.pos.x + Math.sin(ang) * 5, f.pos.y, f.pos.z + Math.cos(ang) * 5), f, 'lava');
+      }
     } else if (f.species.speciesId === 'mecha_kong') {
       // Sobrecarga Sísmica: long electric lunge punch + shield shred + shock hitstun
       f.currentMoveLabel = 'Sobrecarga Sísmica';
@@ -4466,14 +4481,52 @@ export class KaijuArenaEngine {
     this.spawnFloatingDamage(_vecB.set(f.pos.x, f.pos.y + 3, f.pos.z), `SOBREMARCHA ×${f.overdrive}`, '#67e8f9');
   }
 
+  /** At HEAT_MAX its cracks blaze: blows burn, hit harder and the eruption leaves lava, until the crust cools down. */
+  private addHeat(f: FighterEntity, amount: number): void {
+    if (!getKaijuMoves(f.species.speciesId).heat || f.moltenTimer > 0 || f.coolingTimer > 0) return;
+    f.heat = Math.min(HEAT_MAX, f.heat + amount);
+    f.heatGraceTimer = HEAT_GRACE;
+    if (f.heat < HEAT_MAX) return;
+    f.moltenTimer = MOLTEN_TIME;
+    this.sound.playRoar(f.species.speciesId, 1.1);
+    this.spawnShockRing(f.pos, 0xff7a1a, 6.5, 0.4);
+    this.spawnBurst(_vecB.set(f.pos.x, f.pos.y + 1.6, f.pos.z), 0xffa63d, 22, 12, false);
+    this.spawnHeatHaze(f.pos, 5, MOLTEN_TIME, 0xff7b29, 0.9);
+    this.spawnFloatingDamage(_vecB.set(f.pos.x, f.pos.y + 3, f.pos.z), '¡AL ROJO VIVO!', '#fdba4d');
+  }
+
+  private updateHeat(f: FighterEntity, dt: number): void {
+    if (f.moltenTimer > 0) {
+      f.moltenTimer -= dt;
+      f.heat = Math.max(0, (f.moltenTimer / MOLTEN_TIME) * HEAT_MAX);
+      if (f.moltenTimer <= 0) {
+        f.coolingTimer = COOLING_TIME;
+        this.spawnSmokePlume(_vecB.set(f.pos.x, f.pos.y + 1.2, f.pos.z), 0x9ca3af, 7, 1.4, 4.2, 2.6, 1.5);
+        return;
+      }
+      // Drops of lava fall from the whole body.
+      f.trailDebt += 34 * this.getVisualQualityScale() * dt;
+      const trail = PROJECTILE_TRAILS[f.species.speciesId];
+      for (; f.trailDebt >= 1; f.trailDebt -= 1) {
+        const angle = Math.random() * Math.PI * 2;
+        _fxPoint.set(f.pos.x + Math.cos(angle) * 0.9, f.pos.y + 0.6 + Math.random() * 2, f.pos.z + Math.sin(angle) * 0.9);
+        this.spawnTrailPuff(_fxPoint, _fxColor.setHex(trail.color), trail, 0.6);
+      }
+      return;
+    }
+    f.coolingTimer = Math.max(0, f.coolingTimer - dt);
+    f.heatGraceTimer = Math.max(0, f.heatGraceTimer - dt);
+    if (f.heatGraceTimer <= 0) f.heat = Math.max(0, f.heat - HEAT_FADE * dt);
+  }
+
   /** Plasma left behind by the wing tips while gliding or in overdrive. */
   private updateWingTrail(f: FighterEntity, dt: number): void {
     const strength = f.gliding ? 1 : f.overdrive / OVERDRIVE_MAX;
     if (strength <= 0 || Math.hypot(f.vel.x, f.vel.z) < 3) return;
-    f.wingTrailDebt += 46 * strength * this.getVisualQualityScale() * dt;
+    f.trailDebt += 46 * strength * this.getVisualQualityScale() * dt;
     const trail = PROJECTILE_TRAILS[f.species.speciesId];
     const color = _wingTrailColor.set(trail.color);
-    for (; f.wingTrailDebt >= 1; f.wingTrailDebt -= 1) {
+    for (; f.trailDebt >= 1; f.trailDebt -= 1) {
       const side = Math.random() < 0.5 ? -1 : 1;
       const span = f.gliding ? 2.5 : 0.9;
       const back = 0.6 + Math.random() * 0.5;
@@ -5450,6 +5503,8 @@ export class KaijuArenaEngine {
     const freezes = chills && target.frostLayers === FROST_LAYERS - 1 && target.frostImmuneTimer <= 0 &&
       target.combatState !== CombatState.GRABBED;
     let isFinisherStrike = false;
+    const scorches = Boolean(attacker) && attacker!.moltenTimer > 0;
+    if (scorches) effectiveDamage *= MOLTEN_DAMAGE;
 
     // Cinematic ¡REMATE! finisher against STAGGERED opponent!
     if (target.combatState === CombatState.STAGGERED && attacker && label !== 'Reflejo') {
@@ -5641,6 +5696,9 @@ export class KaijuArenaEngine {
     }
 
     if (chills) this.addFrost(target, attacker);
+    if (scorches) this.applyStatusEffect(target, 'burn', MOLTEN_BURN, attacker);
+    if (attacker) this.addHeat(attacker, effectiveDamage * HEAT_PER_DAMAGE_DEALT);
+    this.addHeat(target, effectiveDamage * HEAT_PER_DAMAGE_TAKEN);
 
     const localSin = Math.sin(-target.yaw);
     const localCos = Math.cos(-target.yaw);
@@ -5941,8 +5999,8 @@ export class KaijuArenaEngine {
         const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.62 : 1.48;
         const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
         const accel = f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl;
-        const airMultiplier = (f.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * f.overdrive);
-        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult * airMultiplier;
+        const kitMultiplier = (f.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * f.overdrive) * (f.coolingTimer > 0 ? COOLING_SPEED : 1);
+        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult * kitMultiplier;
         f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
         f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * targetSpeed, accel);
         const targetYaw = Math.atan2(ix, iz);
@@ -6186,6 +6244,7 @@ export class KaijuArenaEngine {
 
     const slowMult =
       ai.frostLayers > 0 ? 1 - FROST_SLOW * ai.frostLayers : ai.activeStatus === 'poison' ? 0.68 : ai.activeStatus === 'ink' ? 0.76 : 1.0;
+    const kitMult = (1 + OVERDRIVE_SPEED * ai.overdrive) * (ai.coolingTimer > 0 ? COOLING_SPEED : 1);
     const mLen = Math.hypot(moveX, moveZ) || 1;
     const dirX = moveX / mLen;
     const dirZ = moveZ / mLen;
@@ -6196,8 +6255,8 @@ export class KaijuArenaEngine {
     ai.yaw += diff * 0.18;
 
     if (dist > 3.2 || offEdge || recentering) {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * (1 + OVERDRIVE_SPEED * ai.overdrive), 0.2);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * (1 + OVERDRIVE_SPEED * ai.overdrive), 0.2);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
     } else {
       ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
       ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
@@ -6430,6 +6489,7 @@ export class KaijuArenaEngine {
     f.overdriveTimer = Math.max(0, f.overdriveTimer - dt);
     if (f.overdriveTimer <= 0) f.overdrive = 0;
     this.updateWingTrail(f, dt);
+    this.updateHeat(f, dt);
     if (f.frozenTimer > 0) {
       f.frozenTimer -= dt;
       if (f.frozenTimer <= 0) this.clearFrost(f);
@@ -7452,6 +7512,7 @@ export class KaijuArenaEngine {
       f.hitFlashTimer > 0,
       f.respawnInvulnTimer > 0,
       this.elapsedClock,
+      f.moltenTimer > 0 ? 2.3 : f.coolingTimer > 0 ? 0.25 : 0.8 + (0.6 * f.heat) / HEAT_MAX,
     );
 
     if (f.rubbleThrowPending) {
@@ -7535,6 +7596,9 @@ export class KaijuArenaEngine {
     f.frostImmuneTimer = 0;
     f.overdrive = 0;
     f.overdriveTimer = 0;
+    f.heat = 0;
+    f.moltenTimer = 0;
+    f.coolingTimer = 0;
     f.glideFuel = getKaijuMoves(f.species.speciesId).glideTime;
     f.combatState = CombatState.NORMAL;
     f.respawnInvulnTimer = 1.35;
@@ -8009,6 +8073,9 @@ export class KaijuArenaEngine {
         const trail = PROJECTILE_TRAILS[z.kind === 'lava' ? 'pyroclast' : z.kind === 'ink' ? 'abyss_kraken' : 'bramble_titan'];
         _fxPoint.set(z.pos.x + Math.cos(angle) * reach, z.pos.y + 0.3, z.pos.z + Math.sin(angle) * reach);
         for (let n = 0; n < 3; n++) this.spawnTrailPuff(_fxPoint, _fxColor.setHex(trail.color), trail, 1.6);
+        if (z.kind === 'lava' && Math.abs(z.owner.pos.y - z.pos.y) < 1 && Math.hypot(z.owner.pos.x - z.pos.x, z.owner.pos.z - z.pos.z) <= z.radius) {
+          this.addHeat(z.owner, HEAT_ON_LAVA);
+        }
         for (const f of this.getLivingFighters()) {
           if (!this.isHostile(z.owner, f) || f.pos.y > z.pos.y + 2.2 || f.pos.y < z.pos.y - 1) continue;
           if (Math.hypot(f.pos.x - z.pos.x, f.pos.z - z.pos.z) <= z.radius) {
@@ -9251,6 +9318,8 @@ export class KaijuArenaEngine {
       statusRemaining: Math.max(0, f.statusTimer),
       frostLayers: f.frostLayers,
       overdrive: f.overdrive,
+      heat: f.heat,
+      heatState: f.moltenTimer > 0 ? 'molten' : f.coolingTimer > 0 ? 'cooling' : 'warming',
       grabCooldown: f.grabCooldown,
       specialCooldown: f.specialCooldown,
       heavyCooldown: f.heavyCooldown,

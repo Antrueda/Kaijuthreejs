@@ -26,20 +26,19 @@ const moves = [
   ['Attack_Airspin', 0.28, STRIKE_DELAY.airspin, hands], ['Special_Magma_Meteor', 0.34, STRIKE_DELAY.meteor, hands],
   ['Attack_Heavy_Slam', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands],
   ['Grab_Throw', 0.52, GRAB_THROW_DELAY, hands], ['Grab_Slam', 0.66, GRAB_SLAM_DELAY, hands],
-  // Pyroclast's heavy: the eruption comes when the raised hands slam down and back.
-  ['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands, -1],
 ];
 
 // Clips that only one kaiju has replace the shared ones for it.
 const whips = ['Back1_5_R', 'Back1_5_L', 'Back2_5_R', 'Back2_5_L'];
 const wingTips = ['Blade_1.R', 'Blade_1.L'];
 const own = {
+  Pyroclast: [['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands], ['Ultimate', 0.72, 0.065, hands]],
   MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]],
   AbyssKraken: [['Ultimate', 0.72, 0.065, hands]],
   FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
   CyberDrake: [['Ultimate', 0.72, 0.065, wingTips]],
 };
-/** Kraken strikes with its tentacles, the Drake with wings, feet and head; the Yeti has no tail and sweeps with an arm. */
+/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and feet; the Yeti has no tail and sweeps with an arm. */
 const strikers = (kaiju, suffix, limbs) => {
   if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix)) return whips;
   if (kaiju === 'CyberDrake') {
@@ -47,6 +46,8 @@ const strikers = (kaiju, suffix, limbs) => {
     if (/Uppercut|Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
     if (/Lunge|Heavy/.test(suffix)) return ['Head'];
   }
+  if (kaiju === 'Pyroclast' && /Uppercut|Lunge/.test(suffix)) return ['Head'];
+  if (kaiju === 'Pyroclast' && /Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
   return kaiju === 'FrostYeti' && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
 };
 
@@ -72,7 +73,7 @@ const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) => {
   const { scene, animations } = await loadRig(file);
   const out = [];
-  for (const [suffix, duration, delay, limbs, side = 1] of [...moves, ...(own[kaiju] ?? [])]) {
+  for (const [suffix, duration, delay, limbs] of [...moves, ...(own[kaiju] ?? [])]) {
     const clip = animations.find((c) => c.name.endsWith(suffix));
     assert.ok(clip, `${kaiju}: falta la animación ${suffix}`);
     const bones = strikers(kaiju, suffix, limbs).map((name) => scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)));
@@ -85,7 +86,7 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     for (let i = 0; i <= samples; i += 1) {
       mixer.setTime(Math.min(clip.duration - 1e-4, (i / samples) * clip.duration));
       scene.updateMatrixWorld(true);
-      bones.forEach((b, k) => { b.getWorldPosition(p); tracks[k].push(p.z * side); });
+      bones.forEach((b, k) => { b.getWorldPosition(p); tracks[k].push(p.z); });
     }
     mixer.uncacheRoot(scene);
     const { rate, contact } = planStrikeClip(suffix, clip.duration, duration, delay);
