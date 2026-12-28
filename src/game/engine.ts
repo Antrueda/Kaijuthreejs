@@ -19,6 +19,7 @@ import {
   getKaijuMoves, GLIDE_FALL, GLIDE_SPEED, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, OVERDRIVE_GLIDE, OVERDRIVE_MAX, OVERDRIVE_SPEED,
   OVERDRIVE_TIME, SHATTER_DAMAGE,
 } from './combat/kaijuMoves';
+import { CPU_STYLES } from './combat/cpuStyles';
 import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { buildRootShell, poseRootShell, rootMaterial, rootSpikeGeometry } from './render/rootModels';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
@@ -392,6 +393,11 @@ interface FighterEntity {
   aiTimer: number;
   aiShieldTimer: number;
   aiStrafeSign: number;
+  /** Waiting for an opening instead of pressing, and seconds until it thinks again. */
+  aiWaiting: boolean;
+  aiStanceTimer: number;
+  /** Last rival attack it decided whether to block. */
+  aiSeenAttack: number;
   // Fury meter & cinematic Ultimate
   furyMeter: number;
   // Rubble pickup & directional throw
@@ -1813,6 +1819,9 @@ export class KaijuArenaEngine {
       aiTimer: 0.25,
       aiShieldTimer: 0,
       aiStrafeSign: 1,
+      aiWaiting: false,
+      aiStanceTimer: 0,
+      aiSeenAttack: 0,
       furyMeter: this.gameMode === 'practice' ? 100 : isBoss ? 30 : this.matchRules.initialFury,
       carryingRubble: false,
       rubbleMesh,
@@ -6230,7 +6239,26 @@ export class KaijuArenaEngine {
     }
   }
 
+  private raiseCpuGuard(ai: FighterEntity, seconds: number, parry: boolean): void {
+    ai.guardHeld = true;
+    ai.combatState = parry ? CombatState.PARRYING : CombatState.SHIELDING;
+    ai.stateTimer = parry ? 0.18 : 0;
+    ai.aiShieldTimer = seconds;
+  }
+
+  /** What each kaiju's kit waits for: the moment to go all in. */
+  private cpuSeesOpening(ai: FighterEntity, target: FighterEntity): boolean {
+    if (target.combatState === CombatState.SHIELD_BROKEN || target.combatState === CombatState.STAGGERED) return true;
+    const moves = getKaijuMoves(ai.species.speciesId);
+    return ai.moltenTimer > 0 || ai.overdrive > 0 || target.snareTimer > 0 ||
+      (moves.magneticReach > 0 && target.activeStatus === 'shock') ||
+      (moves.pullReach > 0 && target.activeStatus === 'ink') ||
+      (moves.rootReach > 0 && target.activeStatus === 'poison' && target.snareImmuneTimer <= 0) ||
+      (moves.frost && (target.frostLayers > 0 || target.frozenTimer > 0));
+  }
+
   private handleEnemyAI(ai: FighterEntity, target: FighterEntity, dt: number): void {
+    ai.isSprinting = false;
     // Control states must run before practice-mode behavior gates. A practice
     // dummy still needs to escape a hold and stand up after a knockdown.
     if (ai.combatState === CombatState.GRABBED) {
@@ -6331,10 +6359,7 @@ export class KaijuArenaEngine {
       if (target.pos.distanceTo(ai.pos) <= 3.9) {
         this.performComboOrDirectionalAttack(ai, false, false, false);
       } else if (ai.isOnFloor && ai.shieldHealth > 35) {
-        ai.guardHeld = true;
-        ai.combatState = CombatState.PARRYING;
-        ai.stateTimer = 0.18;
-        ai.aiShieldTimer = 0.55;
+        this.raiseCpuGuard(ai, 0.55, true);
       }
       return;
     }
@@ -6406,10 +6431,32 @@ export class KaijuArenaEngine {
     let moveX = target.pos.x - ai.pos.x;
     let moveZ = target.pos.z - ai.pos.z;
     const dist = Math.hypot(moveX, moveZ);
+    const style = CPU_STYLES[ai.species.speciesId];
     // Glides back to the arena, over a gap, or towards a rival who is still far.
-    ai.jumpHeld = offEdge || crossing || dist > 6;
+    ai.jumpHeld = offEdge || crossing || dist > 4;
 
-    if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < at60(smartRatio * 0.42, dt)) {
+    const opening = this.cpuSeesOpening(ai, target);
+    ai.aiStanceTimer -= dt;
+    if (ai.aiStanceTimer <= 0) {
+      ai.aiStanceTimer = 1.5 + Math.random() * 1.5;
+      ai.aiWaiting = Math.random() < style.patience;
+    }
+    const waiting = !opening && (ai.aiWaiting || ai.coolingTimer > 0) && !offEdge && !goal && !this.suddenDeathActive;
+
+    // Each attack it sees coming is one chance to cover itself.
+    if (target.attackSequence !== ai.aiSeenAttack) {
+      ai.aiSeenAttack = target.attackSequence;
+      const incoming = target.heavyChargeTimer > 0 ? 7 : target.pendingStrike ? 5 : 0;
+      if (
+        dist <= incoming && ai.isOnFloor && ai.attackAnimTimer <= 0 && ai.shieldHealth > 35 &&
+        Math.random() < Math.min(0.8, cfg.parryChance * 1.6 * style.guard)
+      ) {
+        this.raiseCpuGuard(ai, 0.4 + Math.random() * 0.3, Math.random() < cfg.parryChance);
+        return;
+      }
+    }
+
+    if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < at60(smartRatio * 0.42 * style.dash, dt)) {
       this.performDodge(ai, moveX / Math.max(0.1, dist), moveZ / Math.max(0.1, dist), true);
       return;
     }
@@ -6422,11 +6469,7 @@ export class KaijuArenaEngine {
     const climbing = goal !== null && goal.y > ai.pos.y + STEP_UP && dist < 11;
     const gapAhead = crossing && nearEdge && !footing;
     if (!offEdge && (climbing || gapAhead || ai.platformBlocked) && (ai.isOnFloor ? Math.random() < at60(0.08, dt) : ai.jumpsRemaining > 0 && ai.vel.y < 0.5)) {
-      ai.jumpsRemaining = ai.isOnFloor ? MAX_JUMPS - 1 : ai.jumpsRemaining - 1;
-      ai.vel.y = ai.jumpVelocity;
-      ai.isOnFloor = false;
-      ai.jumpSequence += 1;
-      this.sound.playJump();
+      this.cpuJump(ai);
     }
 
     if (offEdge) {
@@ -6449,7 +6492,7 @@ export class KaijuArenaEngine {
 
     const slowMult =
       ai.frostLayers > 0 ? 1 - FROST_SLOW * ai.frostLayers : ai.activeStatus === 'poison' ? 0.68 : ai.activeStatus === 'ink' ? 0.76 : 1.0;
-    const kitMult = (1 + OVERDRIVE_SPEED * ai.overdrive) * (ai.coolingTimer > 0 ? COOLING_SPEED : 1);
+    const kitMult = (ai.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * ai.overdrive) * (ai.coolingTimer > 0 ? COOLING_SPEED : 1);
     const mLen = Math.hypot(moveX, moveZ) || 1;
     const dirX = moveX / mLen;
     const dirZ = moveZ / mLen;
@@ -6460,13 +6503,20 @@ export class KaijuArenaEngine {
     ai.yaw += diff * at60(0.18, dt);
 
     const moves = getKaijuMoves(ai.species.speciesId);
-    if (moves.rootReach > 0 && dist > 7 && ai.damagePercent > 25 && ai.isOnFloor && !offEdge && !goal) {
-      // Takes root to heal while the rival keeps away.
+    const backingOff = waiting && dist < style.keep - 1 && !nearEdge;
+    if (waiting && moves.rootReach > 0 && dist > 3.9 && ai.isOnFloor) {
+      // Plants itself: standing still it takes root and heals.
       ai.vel.x *= 0.7 ** (dt * 60);
       ai.vel.z *= 0.7 ** (dt * 60);
-    } else if (dist > 3.2 || offEdge || recentering) {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, at60(0.2, dt));
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, at60(0.2, dt));
+    } else if (backingOff) {
+      const speed = ai.walkSpeed * 0.75 * cfg.speedMult * slowMult * kitMult;
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirX * speed, at60(0.2, dt));
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, -dirZ * speed, at60(0.2, dt));
+    } else if (dist > (waiting ? style.keep + 1.5 : 3.2) || offEdge || recentering) {
+      ai.isSprinting = (style.sprint === 'always' || (opening && style.sprint === 'opening')) && dist > 5 && !offEdge && ai.isOnFloor && ai.dashEnergy > 25 && cfg.smartRecovery;
+      const speed = ai.walkSpeed * (ai.isSprinting ? 1.48 : 1) * cfg.speedMult * slowMult * kitMult;
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * speed, at60(0.2, dt));
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * speed, at60(0.2, dt));
     } else {
       ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, at60(0.16, dt));
       ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, at60(0.16, dt));
@@ -6476,12 +6526,12 @@ export class KaijuArenaEngine {
     for (const p of this.projectiles) {
       if (p.shooter === ai) continue;
       if (p.pos.distanceTo(ai.pos) < 6.0 && ai.isOnFloor) {
-        if (Math.random() < at60(cfg.parryChance, dt)) {
+        if (Math.random() < at60(Math.min(0.8, cfg.parryChance * style.guard), dt)) {
           ai.combatState = CombatState.PARRYING;
           ai.stateTimer = 0.2;
           return;
         }
-        if (ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.35 * dt * 6) {
+        if (ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.35 * style.dash * dt * 6) {
           const perpX = -p.vel.z;
           const perpZ = p.vel.x;
           const pLen = Math.hypot(perpX, perpZ) || 1;
@@ -6499,40 +6549,68 @@ export class KaijuArenaEngine {
       return;
     }
 
-    if (ai.aiTimer <= 0) {
-      ai.aiTimer = cfg.aiDelayMin + Math.random() * cfg.aiDelaySpan;
-      ai.aiStrafeSign = Math.random() < 0.5 ? -1 : 1;
-      const roll = Math.random();
-      const pullReach = Math.max(moves.rootReach * 0.8, target.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach);
-      if (!ai.isOnFloor && dist <= 4.6 && roll < cfg.attackChance + 0.25) {
-        // Aerial juggle follow-up or meteor slam when opponent is lower
-        this.performComboOrDirectionalAttack(ai, false, target.pos.y + 1.2 < ai.pos.y, false);
-      } else if (dist <= 3.9 * moves.reach && roll < cfg.attackChance) {
-        const useUpper = roll < 0.18 && target.damagePercent < 95;
-        this.performComboOrDirectionalAttack(ai, useUpper, !useUpper && roll > 0.36, false);
-      } else if (dist <= Math.max(4.8, pullReach) && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
-        this.startHeavyAttack(ai);
-      } else if (dist > 4.8 && target.activeStatus === 'shock' && this.findCharacterGrabTarget(ai) === target) {
-        this.startGrab(ai);
-      } else if (dist > 6.0 && dist < 13.5 && ai.dashEnergy >= 45 && roll < 0.42 + smartRatio * 0.22) {
-        // Gap-closing directional dash
-        this.performDodge(ai, dirX, dirZ, false);
-      } else if (dist > 6.5 && dist < 32.0 && roll < cfg.specialChance + 0.3) {
-        this.performSpecialProjectile(ai);
-      } else if (dist <= 3.5 && roll < cfg.attackChance + cfg.heavyChance + cfg.grabChance) {
-        this.startGrab(ai);
-      } else if (roll < 0.9 && ai.isOnFloor && ai.shieldHealth > 35) {
-        ai.guardHeld = true;
-        ai.combatState = CombatState.PARRYING;
-        ai.stateTimer = 0.18;
-        ai.aiShieldTimer = 0.55;
-      } else if (dist > 4.5 && ai.isOnFloor) {
-        ai.vel.y = ai.jumpVelocity;
-        ai.isOnFloor = false;
-        ai.jumpSequence += 1;
-        ai.jumpsRemaining = MAX_JUMPS - 1;
+    const near = dist <= 3.9 * moves.reach;
+    // Follows a jab up with the rest of the combo instead of starting over.
+    if (ai.comboStep > 0 && near && ai.isOnFloor && ai.attackCooldown <= 0 && Math.random() < at60(smartRatio * 0.08 * style.attack, dt)) {
+      this.performComboOrDirectionalAttack(ai, false, false, false);
+      return;
+    }
+    // Goes up after a rival it has just launched.
+    if (!ai.isOnFloor && ai.jumpsRemaining > 0 && ai.vel.y < 0 && dist < 8 && target.pos.y > ai.pos.y + 1 && Math.random() < at60(0.1 * style.air, dt)) {
+      this.cpuJump(ai);
+    }
+
+    if (ai.aiTimer > 0) return;
+    ai.aiTimer = cfg.aiDelayMin + Math.random() * cfg.aiDelaySpan;
+    ai.aiStrafeSign = Math.random() < 0.5 ? -1 : 1;
+
+    if (!ai.isOnFloor && dist <= 4.6) {
+      // Aerial juggle follow-up or meteor slam when opponent is lower
+      if (Math.random() < cfg.attackChance * (0.6 + style.air)) this.performComboOrDirectionalAttack(ai, false, target.pos.y + 1.2 < ai.pos.y, false);
+      return;
+    }
+
+    const options: [chance: number, act: () => void][] = [];
+    const rivalGuards = target.combatState === CombatState.SHIELDING || target.combatState === CombatState.PARRYING;
+    const pullReach = Math.max(moves.rootReach * 0.8, target.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach);
+    if (near) {
+      const attack = cfg.attackChance * style.attack * (rivalGuards ? 0.5 : 1);
+      if (target.damagePercent < 95) options.push([attack * 0.3, () => this.performComboOrDirectionalAttack(ai, true, false, false)]);
+      options.push([attack * 0.25, () => this.performComboOrDirectionalAttack(ai, false, true, false)]);
+      options.push([attack * 0.45, () => this.performComboOrDirectionalAttack(ai, false, false, false)]);
+      // A shield does not stop a grab.
+      if (dist <= 3.5 && ai.grabCooldown <= 0) options.push([cfg.grabChance * style.grab * (rivalGuards ? 3 : 1), () => this.startGrab(ai)]);
+      if (ai.isOnFloor && ai.shieldHealth > 35) options.push([0.12 * style.guard, () => this.raiseCpuGuard(ai, 0.55, true)]);
+    } else {
+      if (target.activeStatus === 'shock' && this.findCharacterGrabTarget(ai) === target) options.push([2, () => this.startGrab(ai)]);
+      if (dist > 6 && dist < 13.5 && ai.dashEnergy >= 45 && !waiting) {
+        options.push([(0.3 + smartRatio * 0.2) * style.dash, () => this.performDodge(ai, dirX, dirZ, false)]);
+      }
+      if (dist > 5.5 && dist < 32 && ai.specialCooldown <= 0) {
+        options.push([(cfg.specialChance + 0.1) * style.special, () => this.performSpecialProjectile(ai)]);
+      }
+      if (dist > 4 && ai.isOnFloor && !waiting) options.push([0.05 + 0.6 * style.air, () => this.cpuJump(ai)]);
+    }
+    if (dist <= Math.max(4.8, pullReach) && ai.heavyCooldown <= 0) {
+      options.push([cfg.heavyChance * style.heavy * (opening ? 3 : 1), () => this.startHeavyAttack(ai)]);
+    }
+    // Chances under 1 in total leave room for doing nothing; over 1 they share the turn.
+    let roll = Math.random() * Math.max(1, options.reduce((sum, [chance]) => sum + chance, 0));
+    for (const [chance, act] of options) {
+      roll -= chance;
+      if (roll < 0) {
+        act();
+        return;
       }
     }
+  }
+
+  private cpuJump(ai: FighterEntity): void {
+    ai.jumpsRemaining = ai.isOnFloor ? MAX_JUMPS - 1 : ai.jumpsRemaining - 1;
+    ai.vel.y = ai.jumpVelocity;
+    ai.isOnFloor = false;
+    ai.jumpSequence += 1;
+    this.sound.playJump();
   }
 
   private resolveStructureCollisions(f: FighterEntity): number {
