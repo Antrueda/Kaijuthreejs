@@ -28,11 +28,17 @@ export class InstancedEffect {
     this.mesh.count = 0;
   }
 
-  public push(item: InstancedEffectItem): void {
+  /** Both stay with their owner. */
+  public setModel(geometry: THREE.BufferGeometry, material: THREE.Material): void {
+    this.mesh.geometry = geometry;
+    this.mesh.material = material;
+  }
+
+  public push(item: InstancedEffectItem, color = item.color): void {
     if (this.mesh.count >= this.capacity) return;
     item.mesh.updateMatrix();
     this.mesh.setMatrixAt(this.mesh.count, item.mesh.matrix);
-    this.mesh.setColorAt(this.mesh.count, item.color);
+    this.mesh.setColorAt(this.mesh.count, color);
     this.mesh.count += 1;
   }
 

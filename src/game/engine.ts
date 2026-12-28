@@ -13,7 +13,10 @@ import { createPyroclastRuntime, type PyroclastRuntimeController } from './anima
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import { ABYSSAL_PULL_TIME, getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
-import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
+import { createDotMaterial, createIceMaterial, createPuddleGeometry, createPuddleMaterial, effectTime, type PuddleKind } from './render/effectMaterials';
+import { DEBRIS_BY_ARENA, getEffectGeometry, loadEffectModels, type EffectModels } from './render/effectModels';
+import { EFFECTS_LAYER, InstancedEffect, type InstancedEffectItem } from './render/instancedEffects';
+import { PROJECTILE_TRAILS, createProjectileVisual, type TrailStyle } from './render/projectileVisuals';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
@@ -106,6 +109,9 @@ const _boltCore = new THREE.Color(0xffffff);
 const _vecB = new THREE.Vector3();
 const _vecC = new THREE.Vector3();
 const _vecD = new THREE.Vector3();
+/** Scratch values of the effects; spawn helpers must not receive them back. */
+const _fxPoint = new THREE.Vector3();
+const _fxColor = new THREE.Color();
 const _projVec = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
@@ -449,16 +455,21 @@ interface ProjectileEntity {
   deflectCount: number;
   life: number;
   isRubble?: boolean;
+  trailColor: THREE.Color;
+  /** Trail puffs owed since the last one. */
+  trailDebt: number;
+  halo: InstancedEffectItem;
 }
 
-type StatusZoneKind = 'lava' | 'spores' | 'ink';
-
 interface StatusZoneEntity {
-  mesh: THREE.Mesh;
+  /** Its colour carries age, seed and spread; see createPuddleMaterial. */
+  puddle: InstancedEffectItem;
+  /** Room towards -x, +x, -z and +z before its platform ends, in radii. */
+  reach: THREE.Vector4;
   pos: THREE.Vector3;
   radius: number;
   owner: FighterEntity;
-  kind: StatusZoneKind;
+  kind: PuddleKind;
   life: number;
   maxLife: number;
   damageTickTimer: number;
@@ -473,10 +484,15 @@ interface FloatingDamageEntity {
   maxLife: number;
 }
 
+/** Bright dot, piece of debris, piece of ice, soft light and dark droplet. */
+type ParticleKind = 'spark' | 'shard' | 'ice' | 'glow' | 'drop';
+
 interface ParticleEntity {
   mesh: THREE.Object3D;
   color: THREE.Color;
-  isDebris: boolean;
+  kind: ParticleKind;
+  /** Which debris model draws it. */
+  variant: number;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   life: number;
@@ -522,6 +538,8 @@ interface AfterimageEntity {
 }
 
 interface DebrisChunkEntity {
+  /** Which debris model draws it. */
+  variant: number;
   mesh: THREE.Object3D;
   color: THREE.Color;
   vel: THREE.Vector3;
@@ -752,8 +770,16 @@ export class KaijuArenaEngine {
   private afterimages: AfterimageEntity[] = [];
   private debrisChunks: DebrisChunkEntity[] = [];
   private sparkInstances!: InstancedEffect;
-  private shardInstances!: InstancedEffect;
-  private chunkInstances!: InstancedEffect;
+  private shardInstances: InstancedEffect[] = [];
+  private chunkInstances: InstancedEffect[] = [];
+  private iceInstances!: InstancedEffect;
+  private glowInstances!: InstancedEffect;
+  private dropInstances!: InstancedEffect;
+  private puddleInstances!: Record<PuddleKind, InstancedEffect>;
+  private effectModels: EffectModels | null = null;
+  private boulderScale = 1.05;
+  /** One hidden shot per species; keeps their shaders compiled between shots. */
+  private effectSamples: THREE.Group | null = null;
   private orbitalBeams: OrbitalBeamEntity[] = [];
 
   private hazardTex!: THREE.CanvasTexture;
@@ -765,10 +791,7 @@ export class KaijuArenaEngine {
   private sharedDebrisGeo!: THREE.BoxGeometry;
   private sharedSparkGeo!: THREE.SphereGeometry;
   private sharedRingGeo!: THREE.RingGeometry;
-  private sharedProjGeo!: THREE.SphereGeometry;
-  private sharedTorusGeo!: THREE.TorusGeometry;
-  private sharedZoneGeo!: THREE.CircleGeometry;
-  private sharedBoulderGeo!: THREE.DodecahedronGeometry;
+  private sharedBoulderGeo!: THREE.BufferGeometry;
   private sharedHazeGeo!: THREE.PlaneGeometry;
   private sharedDecalGeo!: THREE.PlaneGeometry;
   private sharedAfterimageGeo!: THREE.CapsuleGeometry;
@@ -1182,9 +1205,6 @@ export class KaijuArenaEngine {
     this.sharedDebrisGeo = new THREE.BoxGeometry(0.65, 0.65, 0.65);
     this.sharedSparkGeo = new THREE.SphereGeometry(0.28, 7, 6);
     this.sharedRingGeo = new THREE.RingGeometry(0.75, 1.0, 28);
-    this.sharedProjGeo = new THREE.SphereGeometry(0.62, 16, 12);
-    this.sharedTorusGeo = new THREE.TorusGeometry(0.52, 0.16, 8, 18);
-    this.sharedZoneGeo = new THREE.CircleGeometry(1.0, 24);
     this.sharedBoulderGeo = new THREE.DodecahedronGeometry(0.95, 0);
     this.sharedHazeGeo = new THREE.PlaneGeometry(1.0, 1.0);
     this.sharedDecalGeo = new THREE.PlaneGeometry(1.0, 1.0);
@@ -1193,11 +1213,96 @@ export class KaijuArenaEngine {
 
     // Unlit and brighter than the source colour, matching the former emissive sparks.
     this.sparkInstances = new InstancedEffect(this.sharedSparkGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.6, 1.6) }), 220);
-    this.shardInstances = new InstancedEffect(this.sharedDebrisGeo, new THREE.MeshStandardMaterial({ roughness: 0.86 }), 220);
-    this.chunkInstances = new InstancedEffect(this.sharedChunkGeo, new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.14 }), 80);
-    this.chunkInstances.mesh.castShadow = !this.isSoftwareGl;
-    this.chunkInstances.mesh.receiveShadow = true;
-    this.scene.add(this.sparkInstances.mesh, this.shardInstances.mesh, this.chunkInstances.mesh);
+    // Plain shapes until effects.glb arrives.
+    const shardMaterial = new THREE.MeshStandardMaterial({ roughness: 0.92 });
+    for (let i = 0; i < 2; i++) this.shardInstances.push(new InstancedEffect(this.sharedDebrisGeo, shardMaterial, 220));
+    for (let i = 0; i < 3; i++) {
+      const chunks = new InstancedEffect(this.sharedChunkGeo, shardMaterial, 80);
+      chunks.mesh.castShadow = !this.isSoftwareGl;
+      this.chunkInstances.push(chunks);
+    }
+    const envMap = this.getActiveEnvMap();
+    this.iceInstances = new InstancedEffect(this.sharedDebrisGeo, createIceMaterial(envMap), 120);
+    this.glowInstances = new InstancedEffect(this.sharedDecalGeo, createDotMaterial(this.glowTex, true), 240);
+    this.dropInstances = new InstancedEffect(this.sharedDecalGeo, createDotMaterial(this.glowTex, false), 220);
+    const puddles = (kind: PuddleKind) => {
+      const material = createPuddleMaterial(kind);
+      material.envMap = envMap;
+      return new InstancedEffect(createPuddleGeometry(36), material, 36);
+    };
+    this.puddleInstances = { lava: puddles('lava'), spores: puddles('spores'), ink: puddles('ink') };
+    for (const effect of [...this.shardInstances, ...this.chunkInstances, ...Object.values(this.puddleInstances)]) effect.mesh.receiveShadow = true;
+    for (const effect of [this.glowInstances, this.dropInstances, ...Object.values(this.puddleInstances)]) effect.mesh.layers.set(EFFECTS_LAYER);
+    this.scene.add(...this.getInstancedEffects().map((effect) => effect.mesh));
+    loadEffectModels().then(
+      (models) => {
+        if (this.disposed) return;
+        this.effectModels = models;
+        this.applyEffectModels();
+        this.warmUpEffects();
+      },
+      (error: unknown) => console.warn('Effect models failed to load; keeping the simple shapes.', error)
+    );
+  }
+
+  private getInstancedEffects(): InstancedEffect[] {
+    return [
+      ...Object.values(this.puddleInstances), this.sparkInstances, ...this.shardInstances, ...this.chunkInstances,
+      this.iceInstances, this.dropInstances, this.glowInstances,
+    ];
+  }
+
+  /** Puts the arena's rocks or concrete in the flying debris, the carried boulder and the rubble beacons. */
+  private applyEffectModels(): void {
+    const models = this.effectModels;
+    if (!models) return;
+    const debris = DEBRIS_BY_ARENA[this.selectedArenaId];
+    this.shardInstances.forEach((effect, i) => effect.setModel(getEffectGeometry(models, debris.shards[i]), models.atlas));
+    this.chunkInstances.forEach((effect, i) => effect.setModel(getEffectGeometry(models, debris.chunks[i]), models.atlas));
+    this.iceInstances.mesh.geometry = getEffectGeometry(models, 'hielo_0');
+    this.sharedBoulderGeo = getEffectGeometry(models, debris.boulder);
+    this.boulderScale = 1.95;
+    for (const f of this.getAllFighters()) {
+      if (!f) continue;
+      (f.rubbleMesh.material as THREE.Material).dispose();
+      f.rubbleMesh.geometry = this.sharedBoulderGeo;
+      f.rubbleMesh.material = this.createBoulderMaterial(0.05);
+      f.rubbleMesh.scale.setScalar(this.boulderScale);
+    }
+    for (const { rubbleBeacon } of this.biome?.structures ?? []) {
+      rubbleBeacon.geometry = this.sharedBoulderGeo;
+      rubbleBeacon.scale.setScalar(this.boulderScale * 0.8);
+      const material = rubbleBeacon.material as THREE.MeshStandardMaterial;
+      material.map = models.atlas.map;
+      material.normalMap = models.atlas.normalMap;
+      material.color.setHex(debris.tint);
+      material.emissiveIntensity = 0.22;
+      material.needsUpdate = true;
+    }
+  }
+
+  private createBoulderMaterial(glow: number): THREE.MeshStandardMaterial {
+    const atlas = this.effectModels?.atlas;
+    return new THREE.MeshStandardMaterial({
+      color: atlas ? DEBRIS_BY_ARENA[this.selectedArenaId].tint : 0x6b7280,
+      map: atlas?.map ?? null,
+      normalMap: atlas?.normalMap ?? null,
+      roughness: 0.92,
+      emissive: 0xf59e0b,
+      emissiveIntensity: glow,
+    });
+  }
+
+  /** Compiles every effect shader now, so the first shot of a match does not stall it. */
+  private warmUpEffects(): void {
+    if (this.effectSamples) return;
+    this.effectSamples = new THREE.Group();
+    this.effectSamples.visible = false;
+    for (const id of Object.keys(PROJECTILE_TRAILS)) {
+      if (id !== 'rubble') this.effectSamples.add(createProjectileVisual(id as KaijuSpecies['speciesId'], this.effectModels, this.getActiveEnvMap()));
+    }
+    this.scene.add(this.effectSamples);
+    this.renderer.compile(this.scene, this.camera);
   }
 
   private getActiveEnvMap(): THREE.Texture | null {
@@ -1288,6 +1393,7 @@ export class KaijuArenaEngine {
         alive: true,
       });
     }
+    this.applyEffectModels();
     // The per-hazard meshes own cloned materials; release the two templates.
     bodyMat.dispose();
     capMat.dispose();
@@ -1449,16 +1555,10 @@ export class KaijuArenaEngine {
     // Carried rubble boulder mounted overhead on the rig
     const rubbleMesh = new THREE.Mesh(
       this.sharedBoulderGeo,
-      new THREE.MeshStandardMaterial({
-        color: 0x6b7280,
-        roughness: 0.9,
-        metalness: 0.1,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.16,
-      })
+      this.createBoulderMaterial(0.05)
     );
     rubbleMesh.position.set(0, 3.35, 0.65);
-    rubbleMesh.scale.setScalar(1.05);
+    rubbleMesh.scale.setScalar(this.boulderScale);
     rubbleMesh.visible = false;
     rubbleMesh.castShadow = true;
     rig.bodyGroup.add(rubbleMesh);
@@ -1774,10 +1874,6 @@ export class KaijuArenaEngine {
   }
 
   private clearStatusZones(): void {
-    for (const z of this.statusZones) {
-      this.scene.remove(z.mesh);
-      (z.mesh.material as THREE.Material).dispose();
-    }
     this.statusZones = [];
   }
 
@@ -2559,7 +2655,7 @@ export class KaijuArenaEngine {
     ).effectScale;
   }
 
-  private spawnBurst(pos: THREE.Vector3, colorHex: number, count: number, speed = 10, isDebris = false): void {
+  private spawnBurst(pos: THREE.Vector3, colorHex: number, count: number, speed = 10, isDebris = false, kind: ParticleKind = isDebris ? 'shard' : 'spark'): void {
     const qualityCount = Math.max(2, Math.ceil(count * this.getVisualQualityScale()));
     const available = Math.max(0, 220 - this.particles.length);
     const spawnCount = Math.min(qualityCount, available);
@@ -2572,14 +2668,15 @@ export class KaijuArenaEngine {
       const vel = new THREE.Vector3(Math.cos(angle) * spd, elev * spd, Math.sin(angle) * spd);
       this.particles.push({
         mesh,
-        color: new THREE.Color(colorHex),
-        isDebris,
+        color: isDebris ? this.getDebrisColor(colorHex, kind) : new THREE.Color(colorHex),
+        kind,
+        variant: Math.floor(Math.random() * this.shardInstances.length),
         vel,
         rotVel: new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9),
         life: 0,
-        maxLife: isDebris ? 0.85 + Math.random() * 0.45 : 0.35 + Math.random() * 0.25,
+        maxLife: isDebris ? 1.0 + Math.random() * 0.6 : 0.35 + Math.random() * 0.25,
         gravityScale: isDebris ? 1.0 : 0.3,
-        scaleStart: isDebris ? 0.8 + Math.random() * 0.9 : 0.7 + Math.random() * 0.6,
+        scaleStart: isDebris ? 0.24 + Math.pow(Math.random(), 2.4) * 0.9 : 0.7 + Math.random() * 0.6,
         scaleEnd: 0.05,
       });
     }
@@ -2776,12 +2873,44 @@ export class KaijuArenaEngine {
     this.debrisChunks = [];
   }
 
+  /** The arena decides the hue; the caller's colour only says how burnt or shaded the pieces are. */
+  private getDebrisColor(colorHex: number, kind: ParticleKind = 'shard'): THREE.Color {
+    const color = new THREE.Color(kind === 'ice' ? 0xffffff : DEBRIS_BY_ARENA[this.selectedArenaId].tint);
+    const { r, g, b } = _fxColor.setHex(colorHex);
+    const shade = THREE.MathUtils.clamp(Math.max(r, g, b) * 4, 0.4, 1);
+    return color.multiplyScalar(shade * (0.75 + Math.random() * 0.4));
+  }
+
+  /** Lands a piece of debris on the floor or a fixed platform, or pushes it off a wall. True when it touches ground. */
+  private bounceDebris(pos: THREE.Vector3, vel: THREE.Vector3, dt: number, rest: number): boolean {
+    let floor = Math.abs(pos.x) <= ARENA_HALF_W - 0.6 && Math.abs(pos.z) <= ARENA_HALF_D - 0.6 ? 0 : -Infinity;
+    const previousY = pos.y - vel.y * dt;
+    _fxPoint.copy(pos).setY(pos.y - rest);
+    const platform = findPlatformHit(this.biome?.platforms ?? [], _fxPoint, previousY - rest);
+    if (platform && !platform.spec.move) {
+      if (previousY - rest >= platform.y - 0.05) floor = platform.y;
+      else {
+        pos.x -= vel.x * dt * 2;
+        pos.z -= vel.z * dt * 2;
+        vel.x *= -0.4;
+        vel.z *= -0.4;
+      }
+    }
+    if (pos.y > floor + rest) return false;
+    pos.y = floor + rest;
+    vel.y *= -0.42;
+    vel.x *= 0.72;
+    vel.z *= 0.72;
+    return true;
+  }
+
   private spawnBouncingDebris(pos: THREE.Vector3, colorHex: number, count = 6): void {
     const cap = Math.min(this.isSoftwareGl ? Math.min(count, 4) : count, Math.ceil(count * this.getVisualQualityScale()), Math.max(0, 80 - this.debrisChunks.length));
     for (let i = 0; i < cap; i++) {
       const mesh = new THREE.Object3D();
-      const scale = 0.65 + Math.random() * 1.15;
-      mesh.scale.set(scale * (0.85 + Math.random() * 0.4), scale * 0.72, scale * (0.8 + Math.random() * 0.45));
+      const scale = 0.5 + Math.pow(Math.random(), 1.8) * 1.3;
+      mesh.scale.set(scale * (0.85 + Math.random() * 0.3), scale, scale * (0.85 + Math.random() * 0.3));
+      mesh.rotation.set(Math.random() * 6.3, Math.random() * 6.3, 0);
       mesh.position.set(
         pos.x + (Math.random() - 0.5) * 2.2,
         Math.max(0.8, pos.y + Math.random() * 1.8),
@@ -2791,7 +2920,8 @@ export class KaijuArenaEngine {
       const spd = 4.2 + Math.random() * 7.8;
       this.debrisChunks.push({
         mesh,
-        color: new THREE.Color(colorHex),
+        variant: Math.floor(Math.random() * this.chunkInstances.length),
+        color: this.getDebrisColor(colorHex),
         vel: new THREE.Vector3(Math.cos(angle) * spd, 6.2 + Math.random() * 7.5, Math.sin(angle) * spd),
         rotVel: new THREE.Vector3(
           (Math.random() - 0.5) * 9,
@@ -3083,7 +3213,7 @@ export class KaijuArenaEngine {
     saveProgress(this.progress);
   }
 
-  private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: StatusZoneKind): void {
+  private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: PuddleKind): void {
     // Zones lie on the fixed platform under `pos`; a moving one would leave them in the air.
     const platform = findPlatformSupport(this.biome?.platforms ?? [], pos);
     const y = platform && !platform.spec.move ? platform.y : 0;
@@ -3091,20 +3221,18 @@ export class KaijuArenaEngine {
     const isInk = kind === 'ink';
     const radius = isLava ? 3.8 : 4.2;
     const duration = isLava ? 3.5 : isInk ? 4.0 : 3.0;
-    const mat = new THREE.MeshBasicMaterial({
-      color: isLava ? 0xff4500 : isInk ? 0x2a0f52 : 0x33e64d,
-      transparent: true,
-      opacity: isLava ? 0.62 : isInk ? 0.7 : 0.42,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.sharedZoneGeo, mat);
-    mesh.rotation.x = -Math.PI / 2;
+    const mesh = new THREE.Object3D();
     mesh.scale.setScalar(radius);
-    mesh.position.set(pos.x, y + 0.08, pos.z);
-    this.scene.add(mesh);
+    // Each one a little higher, so overlapping puddles never flicker.
+    mesh.position.set(pos.x, y + 0.06 + (this.statusZones.length % 6) * 0.006, pos.z);
     this.statusZones.push({
-      mesh,
+      puddle: { mesh, color: new THREE.Color(0, Math.random(), 0) },
+      reach: platform && !platform.spec.move
+        ? new THREE.Vector4(
+          pos.x - platform.x + platform.spec.width / 2, platform.x + platform.spec.width / 2 - pos.x,
+          pos.z - platform.z + platform.spec.depth / 2, platform.z + platform.spec.depth / 2 - pos.z,
+        ).divideScalar(radius)
+        : new THREE.Vector4(9, 9, 9, 9),
       pos: new THREE.Vector3(pos.x, y, pos.z),
       radius,
       owner,
@@ -3561,17 +3689,9 @@ export class KaijuArenaEngine {
         const spread = i * 0.14;
         const dx = Math.sin(f.yaw + spread);
         const dz = Math.cos(f.yaw + spread);
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0x1af2ff,
-          emissive: 0x00e5ff,
-          emissiveIntensity: 2.5,
-          roughness: 0.12,
-        });
-        const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-        mesh.scale.setScalar(1.3);
-        mesh.position.copy(origin);
+        const mesh = createProjectileVisual('cyber_drake', this.effectModels, this.getActiveEnvMap(), 1.5);
         this.scene.add(mesh);
-        this.projectiles.push({
+        this.addProjectile({
           mesh,
           pos: origin.clone(),
           vel: new THREE.Vector3(dx * 30.0, 0.6, dz * 30.0),
@@ -3700,20 +3820,13 @@ export class KaijuArenaEngine {
     const tx = f.rubbleThrowDirection.x;
     const tz = f.rubbleThrowDirection.z;
     const inherited = f.rubbleThrowInheritedVelocity;
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x6b7280,
-      roughness: 0.9,
-      metalness: 0.1,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.22,
-    });
-    const mesh = new THREE.Mesh(this.sharedBoulderGeo, mat);
-    mesh.scale.setScalar(1.05);
+    const mesh = new THREE.Mesh(this.sharedBoulderGeo, this.createBoulderMaterial(0.08));
+    mesh.scale.setScalar(this.boulderScale);
     mesh.position.copy(origin);
     mesh.castShadow = true;
     this.scene.add(mesh);
 
-    this.projectiles.push({
+    this.addProjectile({
       mesh,
       pos: origin.clone(),
       vel: new THREE.Vector3(
@@ -4728,185 +4841,92 @@ export class KaijuArenaEngine {
   private launchSpecialProjectile(f: FighterEntity): void {
     const tuning = getKaijuAbilityProfile(f.species.speciesId);
 
-    const fwdX = Math.sin(f.yaw);
-    const fwdZ = Math.cos(f.yaw);
-    const origin = new THREE.Vector3(f.pos.x + fwdX * 1.95, f.pos.y + 1.6, f.pos.z + fwdZ * 1.95);
     this.sound.playSpecialBySpecies(f.species.speciesId);
-    this.spawnSpeciesParticles(origin, f.species.speciesId, 6);
     this.applySquash(f, 1.08, 0.94, 0.92);
-
-    if (f.species.speciesId === 'pyroclast') {
-      f.currentMoveLabel = 'Meteoro de Magma';
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xff590d,
-        emissive: 0xff3b00,
-        emissiveIntensity: 2.0,
-        roughness: 0.3,
-      });
-      const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-      mesh.scale.setScalar(1.45);
-      mesh.position.copy(origin);
+    const twin = tuning.projectileCount === 2;
+    for (const offset of twin ? [-0.11, 0.11] : [0]) {
+      const dx = Math.sin(f.yaw + offset);
+      const dz = Math.cos(f.yaw + offset);
+      const pos = new THREE.Vector3(f.pos.x + dx * 1.95, f.pos.y + (twin ? 1.55 : 1.6), f.pos.z + dz * 1.95);
+      const mesh = createProjectileVisual(f.species.speciesId, this.effectModels, this.getActiveEnvMap());
+      mesh.traverse((child) => { child.castShadow = child instanceof THREE.Mesh && !child.material.transparent; });
       this.scene.add(mesh);
-      this.projectiles.push({
+      this.addProjectile({
         mesh,
-        pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
+        pos,
+        vel: new THREE.Vector3(dx * tuning.projectileSpeed, tuning.verticalSpeed, dz * tuning.projectileSpeed),
         gravityScale: tuning.gravityScale,
         damage: tuning.damage,
         knockback: tuning.knockback,
         shieldMult: tuning.shieldMult,
         radius: tuning.radius,
         shooter: f,
-        speciesId: 'pyroclast',
+        speciesId: f.species.speciesId,
         deflectCount: 0,
         life: tuning.lifetime,
       });
-    } else if (f.species.speciesId === 'mecha_kong') {
-      f.currentMoveLabel = 'Arco Tesla';
-      const group = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0ea5e9,
-        emissiveIntensity: 2.2,
-        roughness: 0.15,
-      });
-      const ring = new THREE.Mesh(this.sharedTorusGeo, mat);
-      ring.rotation.y = f.yaw;
-      const core = new THREE.Mesh(this.sharedProjGeo, mat.clone());
-      core.scale.setScalar(0.58);
-      group.add(ring, core);
-      group.position.copy(origin);
-      this.scene.add(group);
-      this.projectiles.push({
-        mesh: group,
-        pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
-        gravityScale: tuning.gravityScale,
-        damage: tuning.damage,
-        knockback: tuning.knockback,
-        shieldMult: tuning.shieldMult,
-        radius: tuning.radius,
-        shooter: f,
-        speciesId: 'mecha_kong',
-        deflectCount: 0,
-        life: tuning.lifetime,
-      });
-    } else if (f.species.speciesId === 'bramble_titan') {
-      f.currentMoveLabel = 'Espora Bio-Tóxica';
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x33e64d,
-        emissive: 0x16a34a,
-        emissiveIntensity: 1.65,
-        roughness: 0.45,
-      });
-      const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-      mesh.scale.setScalar(1.15);
-      mesh.position.copy(origin);
-      this.scene.add(mesh);
-      this.projectiles.push({
-        mesh,
-        pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
-        gravityScale: tuning.gravityScale,
-        damage: tuning.damage,
-        knockback: tuning.knockback,
-        shieldMult: tuning.shieldMult,
-        radius: tuning.radius,
-        shooter: f,
-        speciesId: 'bramble_titan',
-        deflectCount: 0,
-        life: tuning.lifetime,
-      });
-    } else if (f.species.speciesId === 'frost_yeti') {
-      f.currentMoveLabel = 'Lanza de Hielo';
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xe0f2fe,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 2.0,
-        roughness: 0.12,
-        metalness: 0.3,
-      });
-      const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-      mesh.scale.set(0.62, 0.62, 2.05);
-      mesh.rotation.y = f.yaw;
-      mesh.position.copy(origin);
-      this.scene.add(mesh);
-      this.projectiles.push({
-        mesh,
-        pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
-        gravityScale: tuning.gravityScale,
-        damage: tuning.damage,
-        knockback: tuning.knockback,
-        shieldMult: tuning.shieldMult,
-        radius: 0.82,
-        shooter: f,
-        speciesId: 'frost_yeti',
-        deflectCount: 0,
-        life: tuning.lifetime,
-      });
-    } else if (f.species.speciesId === 'abyss_kraken') {
-      f.currentMoveLabel = 'Orbe de Tinta Abisal';
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xc084fc,
-        emissive: 0x9333ea,
-        emissiveIntensity: 2.1,
-        roughness: 0.25,
-      });
-      const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-      mesh.scale.setScalar(1.22);
-      mesh.position.copy(origin);
-      this.scene.add(mesh);
-      this.projectiles.push({
-        mesh,
-        pos: origin.clone(),
-        vel: new THREE.Vector3(fwdX * tuning.projectileSpeed, tuning.verticalSpeed, fwdZ * tuning.projectileSpeed),
-        gravityScale: tuning.gravityScale,
-        damage: tuning.damage,
-        knockback: tuning.knockback,
-        shieldMult: tuning.shieldMult,
-        radius: tuning.radius,
-        shooter: f,
-        speciesId: 'abyss_kraken',
-        deflectCount: 0,
-        life: tuning.lifetime,
-      });
-    } else {
-      // Cyber-Drake: twin angled rapid plasma orbs
-      f.currentMoveLabel = 'Doble Orbe Cian';
-      const angles = [-0.11, 0.11];
-      for (const offset of angles) {
-        const ang = f.yaw + offset;
-        const dx = Math.sin(ang);
-        const dz = Math.cos(ang);
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0x1af2ff,
-          emissive: 0x00d8ff,
-          emissiveIntensity: 2.1,
-          roughness: 0.15,
-        });
-        const mesh = new THREE.Mesh(this.sharedProjGeo, mat);
-        mesh.scale.set(0.68, 0.68, 1.35);
-        mesh.rotation.y = ang;
-        const pPos = new THREE.Vector3(f.pos.x + dx * 2.0, f.pos.y + 1.55, f.pos.z + dz * 2.0);
-        mesh.position.copy(pPos);
-        this.scene.add(mesh);
-        this.projectiles.push({
-          mesh,
-          pos: pPos,
-          vel: new THREE.Vector3(dx * tuning.projectileSpeed, tuning.verticalSpeed, dz * tuning.projectileSpeed),
-          gravityScale: tuning.gravityScale,
-          damage: tuning.damage,
-          knockback: tuning.knockback,
-          shieldMult: tuning.shieldMult,
-          radius: tuning.radius,
-          shooter: f,
-          speciesId: 'cyber_drake',
-          deflectCount: 0,
-          life: tuning.lifetime,
-        });
-      }
+      this.spawnSpeciesParticles(pos, f.species.speciesId, 6);
     }
+  }
+
+  private addProjectile(shot: Omit<ProjectileEntity, 'trailColor' | 'trailDebt' | 'halo'>): void {
+    const trailColor = new THREE.Color(PROJECTILE_TRAILS[shot.isRubble ? 'rubble' : shot.speciesId].color);
+    const projectile = { ...shot, trailColor, trailDebt: 0, halo: { mesh: new THREE.Object3D(), color: new THREE.Color() } };
+    this.projectiles.push(projectile);
+    this.updateProjectileVisual(projectile, 0);
+  }
+
+  private updateProjectileVisual(p: ProjectileEntity, dt: number): void {
+    p.mesh.position.copy(p.pos);
+    if (p.isRubble || p.speciesId === 'pyroclast' || p.speciesId === 'bramble_titan') {
+      p.mesh.rotation.z += dt * (p.isRubble ? 7.5 : 4.2);
+      p.mesh.rotation.x += dt * (p.isRubble ? 5.2 : 6.4);
+    } else {
+      p.mesh.lookAt(_fxPoint.copy(p.pos).add(p.vel));
+    }
+
+    const trail = PROJECTILE_TRAILS[p.isRubble ? 'rubble' : p.speciesId];
+    p.halo.mesh.position.copy(p.pos);
+    p.halo.mesh.scale.setScalar(trail.halo * (0.92 + Math.random() * 0.16));
+    p.halo.color.copy(p.trailColor).multiplyScalar(0.55);
+    p.trailDebt += trail.perSecond * this.getVisualQualityScale() * dt;
+    for (; p.trailDebt >= 1; p.trailDebt -= 1) {
+      _fxPoint.copy(p.pos).addScaledVector(p.vel, -Math.random() / trail.perSecond);
+      this.spawnTrailPuff(_fxPoint, p.trailColor, trail);
+    }
+    if (p.speciesId === 'mecha_kong' && !p.isRubble && dt > 0 && Math.random() < 0.7) {
+      _fxPoint.randomDirection().multiplyScalar(1.1 + Math.random() * 0.6).add(p.pos);
+      this.spawnBolt(p.pos, _fxPoint, p.trailColor.getHex(), 0.06, 0.28);
+    }
+  }
+
+  private spawnTrailPuff(pos: THREE.Vector3, color: THREE.Color, trail: TrailStyle, speed = 1): void {
+    if (this.particles.length >= 220) return;
+    const mesh = new THREE.Object3D();
+    mesh.position.copy(pos);
+    this.particles.push({
+      mesh,
+      color: color.clone(),
+      kind: trail.additive ? 'glow' : 'drop',
+      variant: 0,
+      vel: new THREE.Vector3().randomDirection().multiplyScalar(trail.spread * speed * (0.4 + Math.random() * 0.6)),
+      rotVel: new THREE.Vector3(),
+      life: 0,
+      maxLife: trail.life * (0.7 + Math.random() * 0.6),
+      gravityScale: trail.gravity,
+      scaleStart: trail.size * (0.7 + Math.random() * 0.6),
+      scaleEnd: trail.size * (trail.additive ? 0.35 : 0.1),
+    });
+  }
+
+  /** The shot breaks into its own matter where it lands. */
+  private spawnProjectileImpact(p: ProjectileEntity): void {
+    if (p.isRubble) return;
+    const trail = PROJECTILE_TRAILS[p.speciesId];
+    const count = Math.ceil(12 * this.getVisualQualityScale());
+    for (let i = 0; i < count; i++) this.spawnTrailPuff(p.pos, p.trailColor, trail, 4.5);
+    if (p.speciesId === 'frost_yeti') this.spawnBurst(p.pos, 0xffffff, 12, 9, true, 'ice');
+    else if (p.speciesId === 'pyroclast') this.spawnBurst(p.pos, 0x3a2620, 7, 9, true);
   }
 
   private damageStructure(
@@ -7602,11 +7622,7 @@ export class KaijuArenaEngine {
         p.vel.y -= GRAVITY * p.gravityScale * dt;
       }
       p.pos.addScaledVector(p.vel, dt);
-      p.mesh.position.copy(p.pos);
-      if (p.speciesId === 'mecha_kong' || p.isRubble) {
-        p.mesh.rotation.z += dt * (p.isRubble ? 7.5 : 12);
-        if (p.isRubble) p.mesh.rotation.x += dt * 5.2;
-      }
+      this.updateProjectileVisual(p, dt);
 
       let remove = p.life <= 0 || p.pos.length() > 82;
 
@@ -7683,9 +7699,9 @@ export class KaijuArenaEngine {
             p.vel.multiplyScalar(f.reflectShieldTimer > 0 ? -1.35 : -1.55);
             p.vel.y = Math.abs(p.vel.y) * 0.4;
             p.damage *= 1.4;
+            p.trailColor.setHex(f.reflectShieldTimer > 0 ? 0x0ea5e9 : 0xffb703);
             p.mesh.traverse((child) => {
               if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-                child.material.color.setHex(f.reflectShieldTimer > 0 ? 0x38bdf8 : 0xffe066);
                 child.material.emissive.setHex(f.reflectShieldTimer > 0 ? 0x0ea5e9 : 0xffb703);
               }
             });
@@ -7774,6 +7790,7 @@ export class KaijuArenaEngine {
       }
 
       if (remove) {
+        if (p.life > 0) this.spawnProjectileImpact(p);
         this.scene.remove(p.mesh);
         p.mesh.traverse((child) => {
           if (child instanceof THREE.Mesh) {
@@ -7792,18 +7809,21 @@ export class KaijuArenaEngine {
       const z = this.statusZones[i];
       z.life += dt;
       if (z.life >= z.maxLife) {
-        this.scene.remove(z.mesh);
-        (z.mesh.material as THREE.Material).dispose();
         this.statusZones.splice(i, 1);
         continue;
       }
 
-      const fade = 1 - z.life / z.maxLife;
-      (z.mesh.material as THREE.MeshBasicMaterial).opacity = (z.kind === 'lava' ? 0.65 : z.kind === 'ink' ? 0.7 : 0.45) * Math.min(1, fade * 2.2);
+      z.puddle.color.r = z.life / z.maxLife;
+      z.puddle.color.b = 1 - Math.pow(1 - Math.min(1, z.life / 0.35), 3);
 
       z.damageTickTimer -= dt;
       if (z.damageTickTimer <= 0) {
         z.damageTickTimer = 0.5;
+        const angle = Math.random() * Math.PI * 2;
+        const reach = Math.random() * z.radius * 0.7;
+        const trail = PROJECTILE_TRAILS[z.kind === 'lava' ? 'pyroclast' : z.kind === 'ink' ? 'abyss_kraken' : 'bramble_titan'];
+        _fxPoint.set(z.pos.x + Math.cos(angle) * reach, z.pos.y + 0.3, z.pos.z + Math.sin(angle) * reach);
+        for (let n = 0; n < 3; n++) this.spawnTrailPuff(_fxPoint, _fxColor.setHex(trail.color), trail, 1.6);
         for (const f of this.getLivingFighters()) {
           if (!this.isHostile(z.owner, f) || f.pos.y > z.pos.y + 2.2 || f.pos.y < z.pos.y - 1) continue;
           if (Math.hypot(f.pos.x - z.pos.x, f.pos.z - z.pos.z) <= z.radius) {
@@ -8550,14 +8570,33 @@ export class KaijuArenaEngine {
   }
 
   private syncInstancedEffects(): void {
-    this.sparkInstances.begin();
-    this.shardInstances.begin();
-    this.chunkInstances.begin();
-    for (const p of this.particles) (p.isDebris ? this.shardInstances : this.sparkInstances).push(p);
-    for (const c of this.debrisChunks) this.chunkInstances.push(c);
-    this.sparkInstances.commit();
-    this.shardInstances.commit();
-    this.chunkInstances.commit();
+    effectTime.value = this.elapsedClock;
+    const effects = this.getInstancedEffects();
+    for (const effect of effects) effect.begin();
+    for (const z of this.statusZones) {
+      const { mesh } = this.puddleInstances[z.kind];
+      const reach = mesh.geometry.getAttribute('puddleReach') as THREE.InstancedBufferAttribute;
+      if (mesh.count < reach.count) reach.setXYZW(mesh.count, z.reach.x, z.reach.y, z.reach.z, z.reach.w);
+      reach.needsUpdate = true;
+      this.puddleInstances[z.kind].push(z.puddle);
+    }
+    for (const c of this.debrisChunks) this.chunkInstances[c.variant].push(c);
+    for (const p of this.particles) {
+      if (p.kind === 'shard') this.shardInstances[p.variant].push(p);
+      else if (p.kind === 'ice') this.iceInstances.push(p);
+      else if (p.kind === 'spark') this.sparkInstances.push(p);
+      else {
+        p.mesh.quaternion.copy(this.camera.quaternion);
+        if (p.kind === 'drop') this.dropInstances.push(p);
+        else this.glowInstances.push(p, _fxColor.copy(p.color).multiplyScalar(1 - p.life / p.maxLife));
+      }
+    }
+    for (const { halo } of this.projectiles) {
+      if (halo.mesh.scale.x <= 0) continue;
+      halo.mesh.quaternion.copy(this.camera.quaternion);
+      this.glowInstances.push(halo);
+    }
+    for (const effect of effects) effect.commit();
   }
 
   private pruneVisualEffectsToBudget(): void {
@@ -8598,10 +8637,7 @@ export class KaijuArenaEngine {
         }
       });
     });
-    trim(this.statusZones, 36, (zone) => {
-      this.scene.remove(zone.mesh);
-      (zone.mesh.material as THREE.Material).dispose();
-    });
+    trim(this.statusZones, 36, () => {});
   }
 
   private updateEffects(dt: number, realDelta: number): void {
@@ -8636,7 +8672,13 @@ export class KaijuArenaEngine {
       p.mesh.rotation.y += p.rotVel.y * dt;
       p.mesh.rotation.z += p.rotVel.z * dt;
       const t = p.life / p.maxLife;
-      p.mesh.scale.setScalar(THREE.MathUtils.lerp(p.scaleStart, p.scaleEnd, t));
+      if (p.kind === 'shard' || p.kind === 'ice') {
+        // Whole pieces that roll on the floor and only shrink away at the very end.
+        if (this.bounceDebris(p.mesh.position, p.vel, dt, p.scaleStart * 0.2)) p.rotVel.multiplyScalar(0.6);
+        p.mesh.scale.setScalar(p.scaleStart * Math.min(1, (1 - t) * 5));
+      } else {
+        p.mesh.scale.setScalar(THREE.MathUtils.lerp(p.scaleStart, p.scaleEnd, t));
+      }
     }
 
     for (let i = this.shockRings.length - 1; i >= 0; i--) {
@@ -8727,18 +8769,13 @@ export class KaijuArenaEngine {
       c.mesh.rotation.x += c.rotVel.x * dt;
       c.mesh.rotation.y += c.rotVel.y * dt;
       c.mesh.rotation.z += c.rotVel.z * dt;
-      const inArena = Math.abs(c.mesh.position.x) <= ARENA_HALF_W - 0.6 && Math.abs(c.mesh.position.z) <= ARENA_HALF_D - 0.6;
-      if (inArena && c.mesh.position.y <= 0.28) {
-        c.mesh.position.y = 0.28;
-        c.vel.y = -c.vel.y * 0.42;
-        c.vel.x *= 0.72;
-        c.vel.z *= 0.72;
+      if (this.bounceDebris(c.mesh.position, c.vel, dt, c.mesh.scale.y * 0.24)) {
         c.rotVel.multiplyScalar(0.68);
         if (Math.abs(c.vel.y) < 1.25 && Math.hypot(c.vel.x, c.vel.z) < 0.85) {
           c.settled = true;
           c.vel.set(0, 0, 0);
         }
-      } else if (!inArena && c.mesh.position.y < -16) {
+      } else if (c.mesh.position.y < -16) {
         c.settled = true;
       }
     }
@@ -9433,9 +9470,10 @@ export class KaijuArenaEngine {
     this.impactDebugHud?.remove();
     this.perfHud?.remove();
     this.perfHud = null;
-    this.sparkInstances?.dispose();
-    this.shardInstances?.dispose();
-    this.chunkInstances?.dispose();
+    if (this.sparkInstances) this.getInstancedEffects().forEach((effect) => effect.dispose());
+    this.effectSamples?.traverse((child) => {
+      if (child instanceof THREE.Mesh) (child.material as THREE.Material).dispose();
+    });
     this.impactDebugHud = null;
     this.renderer?.domElement.removeEventListener('webglcontextlost', this.handleWebGLContextLost);
     this.renderer?.domElement.removeEventListener('webglcontextrestored', this.handleWebGLContextRestored);
@@ -9475,9 +9513,7 @@ export class KaijuArenaEngine {
     this.sharedDebrisGeo.dispose();
     this.sharedSparkGeo.dispose();
     this.sharedRingGeo.dispose();
-    this.sharedProjGeo.dispose();
-    this.sharedTorusGeo.dispose();
-    this.sharedZoneGeo.dispose();
+    if (this.puddleInstances) Object.values(this.puddleInstances).forEach(({ mesh }) => mesh.geometry.dispose());
     this.sharedHazeGeo.dispose();
     this.sharedDecalGeo.dispose();
     this.sharedAfterimageGeo.dispose();
