@@ -1,5 +1,5 @@
-"""Rocas, riscos, tablas y madera rota que comparten la cumbre, la costa y el valle. Cada escenario ajusta PIEDRA, CIMA, cubrir y remate."""
-import math, random
+"""Rocas, riscos, tablas y madera rota que comparten la cumbre, la costa, el valle y el volcan. Cada escenario ajusta PIEDRA, CIMA, cubrir y remate."""
+import bmesh, math, random
 from mathutils import Vector, Matrix, noise
 from comun import *
 T = Matrix.Translation; R = Matrix.Rotation
@@ -139,3 +139,14 @@ def mata(m, x, y, z, rng, n=9, h=.7, c=(.16, .34, .07)):
         a = rng.uniform(0, 6.283); L = h*rng.uniform(.6, 1.2); u = Vector((math.cos(a), math.sin(a), 0)); s = u.cross(Vector((0, 0, 1)))*.045; b = Vector((x, y, z))+u*rng.uniform(0, .14)
         p, q = b+u*L*.25+Vector((0, 0, L*.6)), b+u*L*.6+Vector((0, 0, L*.85)); k = shade(c, rng.uniform(.7, 1.4))
         for d in (s, -s): m.cara([m.bm.verts.new(v) for v in (b+d, b-d, p-d*.8, p+d*.8)], PINO, k); m.cara([m.bm.verts.new(v) for v in (p+d*.8, p-d*.8, q)], PINO, k)
+
+BOLAS = {}
+def matorral(m, p, t, c, rng, fino=2, mat=HIERBA):
+    """Bola irregular y suave mas oscura por debajo."""
+    if fino not in BOLAS:
+        q = bmesh.new(); bmesh.ops.create_icosphere(q, subdivisions=fino, radius=1); BOLAS[fino] = [v.co.copy() for v in q.verts], [[v.index for v in f.verts] for f in q.faces]; q.free()
+    co, caras = BOLAS[fino]; off = Vector((rng.random()*50, rng.random()*50, 0)); vs = [m.bm.verts.new(Vector(p)+Vector([n[i]*t[i]/2 for i in range(3)])*(1+.55*noise.noise(n*1.6+off))) for n in co]
+    for q in caras:
+        f = m.cara([vs[i] for i in q], mat, c); f.smooth = True
+        for l, i in zip(f.loops, q): l[m.col] = shade(c, .72+.34*co[i].z)
+    return vs

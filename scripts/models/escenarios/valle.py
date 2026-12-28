@@ -377,16 +377,6 @@ def suelo():
             for _ in range(4): flor(m, x+rng.uniform(-.7, .7), y+rng.uniform(-.7, .7), rng.uniform(.25, .42), c, rng)
     acabar(objeto(m, 'suelo'), [], False)
 
-BOLAS = {}
-def matorral(m, p, t, c, rng, fino=2):
-    """Bola irregular y suave con textura de hierba, mas oscura por debajo."""
-    if fino not in BOLAS:
-        q = bmesh.new(); bmesh.ops.create_icosphere(q, subdivisions=fino, radius=1); BOLAS[fino] = [v.co.copy() for v in q.verts], [[v.index for v in f.verts] for f in q.faces]; q.free()
-    co, caras = BOLAS[fino]; off = Vector((rng.random()*50, rng.random()*50, 0)); vs = [m.bm.verts.new(Vector(p)+Vector([n[i]*t[i]/2 for i in range(3)])*(1+.55*noise.noise(n*1.6+off))) for n in co]
-    for q in caras:
-        f = m.cara([vs[i] for i in q], HIERBA, c); f.smooth = True
-        for l, i in zip(f.loops, q): l[m.col] = shade(c, .72+.34*co[i].z)
-
 def arbol(m, x, y, z, h, rng, fruta=None):
     """Tronco con ramas y copa de hojas sueltas sobre un relleno oscuro."""
     b = Vector((x, y, z)); c = b+Vector((rng.uniform(-.3, .3), rng.uniform(-.3, .3), h*.45)); m.tubo([b-Vector((0, 0, .3)), b.lerp(c, .5)+Vector((.12, 0, 0)), c], h*.05, CORTEZA, rgb(1.5, 1.2, .95), 8, h*.035); v = shade(rgb(.075, .19, .025), rng.uniform(.8, 1.25))
