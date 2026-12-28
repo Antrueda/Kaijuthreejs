@@ -52,6 +52,7 @@ export const ARENAS: ArenaDefinition[] = [
     name: 'Costa del Sol',
     subtitle: 'Faro, palmeras y olas · 60×60 m',
     accentColor: '#38bdf8',
+    modelUrl: '/assets/arenas/costa.glb',
     fogColor: 0x9ad0e8,
     fogDensity: 0.0056,
     sunColor: 0xfff0cc,
@@ -62,11 +63,11 @@ export const ARENAS: ArenaDefinition[] = [
     hemiIntensity: 1.05,
     rimColor: 0x45c4f9,
     structures: [
-      { x: -14.5, z: -14.0, shape: 'cylinder', style: 'lighthouse', width: 4.8, depth: 4.8, height: 12.8, maxHealth: 115, reflective: true },
-      { x: 0.5, z: -15.5, shape: 'box', style: 'beach_cabin', width: 6.2, depth: 4.8, height: 4.6, maxHealth: 75 },
-      { x: 16.5, z: -11.5, shape: 'cylinder', style: 'sea_rock', width: 5.4, depth: 5.4, height: 7.2, maxHealth: 110 },
-      { x: -16.8, z: 10.5, shape: 'cylinder', style: 'sea_rock', width: 4.4, depth: 4.4, height: 4.5, maxHealth: 90 },
-      { x: 15.8, z: 12.5, shape: 'box', style: 'beach_cabin', width: 5.0, depth: 4.4, height: 4.0, maxHealth: 70 },
+      { x: -14.5, z: -14.0, shape: 'cylinder', style: 'lighthouse', width: 4.8, depth: 4.8, height: 12.8, maxHealth: 115, reflective: true, model: 'faro' },
+      { x: 0.5, z: -15.5, shape: 'box', style: 'beach_cabin', width: 6.2, depth: 4.8, height: 4.6, maxHealth: 75, model: 'chiringuito' },
+      { x: 16.5, z: -11.5, shape: 'cylinder', style: 'sea_rock', width: 5.4, depth: 5.4, height: 7.2, maxHealth: 110, model: 'roca_grande' },
+      { x: -16.8, z: 10.5, shape: 'cylinder', style: 'sea_rock', width: 4.4, depth: 4.4, height: 4.5, maxHealth: 90, model: 'roca_baja' },
+      { x: 15.8, z: 12.5, shape: 'box', style: 'beach_cabin', width: 5.0, depth: 4.4, height: 4.0, maxHealth: 70, model: 'surf' },
     ],
     hazards: [
       { x: -8.5, z: 4.0, blastRadius: 9.0, blastDamage: 22.0 },
@@ -82,9 +83,12 @@ export const ARENAS: ArenaDefinition[] = [
       // Embarcadero que sale del mapa, con quiosco al final
       { x: 38, z: 1, width: 19, depth: 6, top: 0.5, style: 'wood', drop: 0.5 },
       { x: 44.5, z: 1, width: 5, depth: 5, top: 3.6, thin: true, drop: 0.35, style: 'wood' },
+      // Farallones en el mar, a un salto de la orilla
+      { x: 4, z: -37, width: 8, depth: 5.5, top: 2.6, style: 'rock', drop: 7 },
+      { x: -36, z: -24.5, width: 5.5, depth: 6, top: 3.4, style: 'rock', drop: 7 },
       // Barcas que se balancean
-      { x: -36, z: -8, width: 6, depth: 10, top: 0.5, style: 'boat', drop: 3, move: { y: 0.35, z: 5, period: 13 } },
-      { x: -36, z: 13, width: 6, depth: 9, top: 0.6, style: 'boat', drop: 3, move: { y: 0.3, x: 1.6, period: 9, phase: 0.4 } },
+      { x: -36, z: -8, width: 6, depth: 10, top: 0.5, style: 'boat', model: 'barca_azul', drop: 3, move: { y: 0.35, z: 5, period: 13 } },
+      { x: -36, z: 13, width: 6, depth: 9, top: 0.6, style: 'boat', model: 'barca_roja', drop: 3, move: { y: 0.3, x: 1.6, period: 9, phase: 0.4 } },
     ],
     blast: [54, 42],
   },
