@@ -42,7 +42,7 @@ const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
   },
   // Fast and light: it lives in the air, and must land many small cuts.
   cyber_drake: {
-    speed: 1.3, damage: 0.77, reach: 0.95, ultimateClip: 'Ultimate', glideTime: 2.4, overdrive: true,
+    speed: 1.3, damage: 0.73, reach: 0.95, ultimateClip: 'Ultimate', glideTime: 2.4, overdrive: true,
   },
   // Slow to start: it needs three cold hits before the big one.
   frost_yeti: { speed: 0.85, damage: 0.82, reach: 0.95, ultimateClip: 'Ultimate', frost: true },

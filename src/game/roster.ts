@@ -54,7 +54,7 @@ export const ROSTER: KaijuSpecies[] = [
     walkSpeed: 15.2,
     jumpVelocity: 15.6,
     airControl: 0.9,
-    attackPower: 1.4,
+    attackPower: 1.27,
     primaryColor: '#1af2ff',
     accentColor: '#e2f7ff',
     portraitSrc: portraitCyberDrake,
