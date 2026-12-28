@@ -11,7 +11,11 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
-import { ABYSSAL_PULL_TIME, getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
+import {
+  ABYSSAL_PULL_TIME, COLDLESS_HITS, FROST_FADE, FROST_HUG_STEP, FROST_IMMUNITY, FROST_LAYERS, FROST_SLOW, FROZEN_TIME,
+  getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, SHATTER_DAMAGE,
+} from './combat/kaijuMoves';
+import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { createDotMaterial, createIceMaterial, createPuddleGeometry, createPuddleMaterial, effectTime, type PuddleKind } from './render/effectMaterials';
 import { DEBRIS_BY_ARENA, getEffectGeometry, loadEffectModels, type EffectModels } from './render/effectModels';
@@ -402,6 +406,13 @@ interface FighterEntity {
   advantageLabel: string | null;
   advantageTimer: number;
   inkBlindTimer: number;
+  /** Cold hits taken (Frost Yeti); at FROST_LAYERS the fighter is frozen solid. */
+  frostLayers: number;
+  frostTimer: number;
+  frozenTimer: number;
+  frostImmuneTimer: number;
+  frostShown: number;
+  frostShell: THREE.Group;
 }
 
 interface TrailArcEntity {
@@ -1578,8 +1589,10 @@ export class KaijuArenaEngine {
       stunStarsGroup.add(star);
     }
     rig.root.add(stunStarsGroup);
+    const frostShell = buildFrostShell();
+    rig.root.add(frostShell);
     // Keep combat overlays and carried objects visible when the 11E skinned Pyroclast replaces procedural body meshes.
-    for (const persistentObject of [rubbleMesh, stunStarsGroup, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
+    for (const persistentObject of [rubbleMesh, stunStarsGroup, frostShell, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
       persistentObject.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) child.userData.keepVisibleWithPyroclast = true;
       });
@@ -1763,6 +1776,12 @@ export class KaijuArenaEngine {
       advantageLabel: null,
       advantageTimer: 0,
       inkBlindTimer: 0,
+      frostLayers: 0,
+      frostTimer: 0,
+      frozenTimer: 0,
+      frostImmuneTimer: 0,
+      frostShown: 0,
+      frostShell,
       teamId,
       eliminated: false,
       disposed: false,
@@ -3089,6 +3108,7 @@ export class KaijuArenaEngine {
     f.vel.z *= 0.25;
     f.activeStatus = null;
     f.statusTimer = 0;
+    this.clearFrost(f);
 
     for (const other of this.getHostilesInRange(f, f.pos, 9.5)) {
       const push = _vecC.set(other.pos.x - f.pos.x, 0.45, other.pos.z - f.pos.z);
@@ -3373,6 +3393,41 @@ export class KaijuArenaEngine {
     this.spawnFloatingDamage(target.pos, label, color);
   }
 
+  private clearFrost(f: FighterEntity): void {
+    f.frostLayers = 0;
+    f.frostTimer = 0;
+    f.frozenTimer = 0;
+    if (f.activeStatus === 'freeze') f.activeStatus = null;
+  }
+
+  /** One more layer of frost; the last one freezes the rival solid until it thaws or is hit. */
+  private addFrost(target: FighterEntity, source: FighterEntity | null): void {
+    if (target.frozenTimer > 0 || target.frostImmuneTimer > 0) return;
+    // A held rival is already helpless: the hug leaves it one cold hit away from freezing.
+    const held = target.combatState === CombatState.GRABBED;
+    target.frostLayers = Math.min(held ? FROST_LAYERS - 1 : FROST_LAYERS, target.frostLayers + 1);
+    target.frostTimer = FROST_FADE;
+    if (target.frostLayers < FROST_LAYERS) {
+      this.spawnFloatingDamage(target.pos, `ESCARCHA ${target.frostLayers}/${FROST_LAYERS}`, '#bae6fd');
+      return;
+    }
+    this.applyStatusEffect(target, 'freeze', FROZEN_TIME, source);
+    // Fire, poison, ink or sparks on the rival react with the ice instead of letting it set.
+    if (target.activeStatus !== 'freeze') {
+      this.clearFrost(target);
+      return;
+    }
+    target.frozenTimer = FROZEN_TIME;
+    target.frostImmuneTimer = FROZEN_TIME + FROST_IMMUNITY;
+    target.combatState = CombatState.HITSTUN;
+    target.stateTimer = FROZEN_TIME;
+    target.heavyChargeTimer = 0;
+    target.pendingStrike = null;
+    target.attackAnimTimer = 0;
+    target.rig.heavyChargeAura.visible = false;
+    target.vel.set(0, Math.min(0, target.vel.y), 0);
+  }
+
   private applySquash(f: FighterEntity, x: number, y: number, z: number): void {
     f.squashX = x;
     f.squashY = y;
@@ -3541,6 +3596,15 @@ export class KaijuArenaEngine {
     this.spawnShockRing(f.pos, new THREE.Color(f.species.primaryColor).getHex(), 9.2, 0.55);
     this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), new THREE.Color(f.species.accentColor).getHex(), 20, 14, false);
     this.postBanner(`¡${profile.ultimateName.toUpperCase()}!`, f.species.accentColor);
+    if (getKaijuMoves(f.species.speciesId).frost) {
+      // Rivals caught without guard freeze before the blast.
+      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
+        if (other.isInvulnerable || other.combatState === CombatState.SHIELDING || other.combatState === CombatState.PARRYING || other.combatState === CombatState.GRABBED) continue;
+        other.frostImmuneTimer = 0;
+        other.frostLayers = FROST_LAYERS - 1;
+        this.addFrost(other, f);
+      }
+    }
   }
 
   private executeUltimateEffect(f: FighterEntity): void {
@@ -3629,7 +3693,7 @@ export class KaijuArenaEngine {
         this.registerComboHit(f);
       }
     } else if (f.species.speciesId === 'frost_yeti') {
-      // Era Glacial: massive arctic crystal blast + shock + high launch
+      // Era Glacial: the howl already froze the rivals (triggerUltimate); now the blast shatters them.
       this.spawnShockRing(f.pos, 0x7dd3fc, 16.0, 0.68);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.8, f.pos.z), 0xe0f2fe, 32, 18, false);
       this.spawnSmokePlume(f.pos, 0xbae6fd, 12, 2.2, 7.6, 2.1, 1.8);
@@ -3641,8 +3705,7 @@ export class KaijuArenaEngine {
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 32.0, 26.0, 1.54 * kbBoost, dir, f, 'Era Glacial', 2.2, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.65, f.pos.z), other));
-        this.applyStatusEffect(other, 'shock', 2.6);
+        this.applyKaijuHit(other, 21.0, 20.0, 1.25 * kbBoost, dir, f, 'Era Glacial', 2.2, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.65, f.pos.z), other));
         this.registerComboHit(f);
       }
     } else if (f.species.speciesId === 'abyss_kraken') {
@@ -4076,9 +4139,8 @@ export class KaijuArenaEngine {
       this.triggerImpactFlash('#bae6fd');
       for (const other of this.getHostilesInRange(f, hitPos, 4.6, 1.35)) {
         const dir = _vecC.set(fwdX * 0.8, 0.62, fwdZ * 0.8).normalize();
-        this.applyKaijuHit(other, 21.0, 20.0, 1.36 * kbBoost, dir, f, 'Avalancha Polar', 1.65, this.resolveFighterContact(hitPos, other));
-        this.applyStatusEffect(other, 'freeze', 2.4, f);
-        this.registerComboHit(f, 21.0);
+        this.applyKaijuHit(other, 17.0, 16.0, 1.15 * kbBoost, dir, f, 'Avalancha Polar', 1.65, this.resolveFighterContact(hitPos, other));
+        this.registerComboHit(f, 17.0);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.072);
       }
       this.damageNearbyProps(hitPos, 5.2, 76.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
@@ -4502,7 +4564,7 @@ export class KaijuArenaEngine {
       const dir = new THREE.Vector3(fwdX * 0.42, 0.9, fwdZ * 0.42).normalize();
       this.applyKaijuHit(other, 18.0, 14.0, 0.95 * kbBoost, dir, f, 'Tirón Abisal', 1.45, this.resolveFighterContact(front, other));
       this.applyStatusEffect(other, 'ink', 2.6, f);
-      this.registerComboHit(f, 18.0);
+      this.registerComboHit(f, 17.0);
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
     };
     const caught: FighterEntity[] = [];
@@ -5091,7 +5153,7 @@ export class KaijuArenaEngine {
       mecha_kong: { arm: [0.47, 0.68, 0.43], leg: [0.39, 0.55, 0.42], tail: [0.26, 0.23, 0.72], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       bramble_titan: { arm: [0.43, 0.67, 0.41], leg: [0.41, 0.56, 0.4], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       cyber_drake: { arm: [0.28, 0.49, 0.28], leg: [0.27, 0.5, 0.29], tail: [0.22, 0.21, 0.86], wing: [0.88, 0.24, 0.17], tentacle: [0.13, 0.2, 0.13] },
-      frost_yeti: { arm: [0.49, 0.7, 0.47], leg: [0.43, 0.57, 0.45], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
+      frost_yeti: { arm: [0.49, 0.7, 0.47], leg: [0.43, 0.57, 0.45], tail: [0.2, 0.2, 0.2], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       abyss_kraken: { arm: [0.34, 0.62, 0.33], leg: [0.31, 0.45, 0.33], tail: [0.27, 0.23, 0.78], wing: [0.8, 0.25, 0.16], tentacle: [0.145, 0.22, 0.145] },
     }[speciesId] ?? { arm: [0.36, 0.6, 0.34], leg: [0.34, 0.5, 0.34], tail: [0.25, 0.22, 0.7], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] };
 
@@ -5318,6 +5380,22 @@ export class KaijuArenaEngine {
     }
 
     let effectiveDamage = target.shieldBuffTimer > 0 ? damage * 0.65 : damage;
+    // Any hit breaks the ice; the Yeti's heavy blow shatters it.
+    const shatters = target.frozenTimer > 0 && (label === 'Avalancha Polar' || label === 'Era Glacial');
+    if (target.frozenTimer > 0) {
+      this.clearFrost(target);
+      this.spawnBurst(_vecA.set(target.pos.x, target.pos.y + 1.7, target.pos.z), 0xe0f2fe, shatters ? 30 : 10, shatters ? 16 : 8, false);
+      if (shatters) {
+        effectiveDamage *= SHATTER_DAMAGE;
+        this.sound.playShieldBreak();
+        this.spawnShockRing(target.pos, 0xe0f2fe, 7.5, 0.4);
+        this.postBanner('¡FRACTURA!', '#bae6fd');
+      }
+    }
+    const chills = Boolean(attacker) && getKaijuMoves(attacker!.species.speciesId).frost && !shatters && !COLDLESS_HITS.has(label);
+    // The hit that freezes nails the rival to the spot instead of launching it.
+    const freezes = chills && target.frostLayers === FROST_LAYERS - 1 && target.frostImmuneTimer <= 0 &&
+      target.combatState !== CombatState.GRABBED;
     let isFinisherStrike = false;
 
     // Cinematic ¡REMATE! finisher against STAGGERED opponent!
@@ -5412,7 +5490,7 @@ export class KaijuArenaEngine {
             : '#fbbf24'
     );
 
-    const kbMult = isFinisherStrike ? 1.55 : target.activeStatus === 'freeze' ? 1.18 : 1.0;
+    const kbMult = freezes ? 0 : isFinisherStrike ? 1.55 : shatters ? 1.12 : 1.0;
     const kbSpeed = calculateKnockbackSpeed({
       damagePercent: target.damagePercent,
       effectiveDamage,
@@ -5508,6 +5586,8 @@ export class KaijuArenaEngine {
         target.vel.set(0, 0, 0);
       }
     }
+
+    if (chills) this.addFrost(target, attacker);
 
     const localSin = Math.sin(-target.yaw);
     const localCos = Math.cos(-target.yaw);
@@ -5796,7 +5876,7 @@ export class KaijuArenaEngine {
       }
     } else if (f.combatState === CombatState.NORMAL) {
       const slowMult =
-        f.activeStatus === 'freeze' ? 0.34 : f.activeStatus === 'poison' ? 0.68 : f.activeStatus === 'ink' ? 0.76 : 1.0;
+        f.frostLayers > 0 ? 1 - FROST_SLOW * f.frostLayers : f.activeStatus === 'poison' ? 0.68 : f.activeStatus === 'ink' ? 0.76 : 1.0;
       const len = Math.hypot(frame.moveX, frame.moveZ);
       const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0;
       f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.dashEnergy > 2;
@@ -6048,7 +6128,7 @@ export class KaijuArenaEngine {
     }
 
     const slowMult =
-      ai.activeStatus === 'freeze' ? 0.34 : ai.activeStatus === 'poison' ? 0.68 : ai.activeStatus === 'ink' ? 0.76 : 1.0;
+      ai.frostLayers > 0 ? 1 - FROST_SLOW * ai.frostLayers : ai.activeStatus === 'poison' ? 0.68 : ai.activeStatus === 'ink' ? 0.76 : 1.0;
     const mLen = Math.hypot(moveX, moveZ) || 1;
     const dirX = moveX / mLen;
     const dirZ = moveZ / mLen;
@@ -6084,6 +6164,14 @@ export class KaijuArenaEngine {
           return;
         }
       }
+    }
+
+    if (
+      getKaijuMoves(ai.species.speciesId).frost && target.frozenTimer > HEAVY_CHARGE && dist <= 5.5 &&
+      ai.heavyCooldown <= 0 && ai.attackCooldown <= 0 && Math.random() < smartRatio * dt * 9
+    ) {
+      this.startHeavyAttack(ai);
+      return;
     }
 
     if (ai.aiTimer <= 0) {
@@ -6281,6 +6369,17 @@ export class KaijuArenaEngine {
     if (f.impactDeformTimer <= 0) f.impactDeformStrength = 0;
     f.landingRecoveryTimer = Math.max(0, f.landingRecoveryTimer - dt);
     f.inkBlindTimer = Math.max(0, f.inkBlindTimer - dt);
+    f.frostImmuneTimer = Math.max(0, f.frostImmuneTimer - dt);
+    if (f.frozenTimer > 0) {
+      f.frozenTimer -= dt;
+      if (f.frozenTimer <= 0) this.clearFrost(f);
+    } else if (f.frostLayers > 0) {
+      f.frostTimer -= dt;
+      if (f.frostTimer <= 0) {
+        f.frostLayers -= 1;
+        f.frostTimer = 1;
+      }
+    }
     if (f.advantageTimer > 0) {
       f.advantageTimer -= dt;
       if (f.advantageTimer <= 0) f.advantageLabel = null;
@@ -6391,6 +6490,10 @@ export class KaijuArenaEngine {
         this.spawnBurst(_vecA.set(victim.pos.x, victim.pos.y + 1.5, victim.pos.z), 0xc084fc, 6, 5, false);
         this.spawnFloatingDamage(victim.pos, `CONSTRICCIÓN +${squeeze}%`, '#c084fc');
         this.sound.playHit(0.4);
+      }
+      if (getKaijuMoves(f.species.speciesId).frost && Math.floor((heldBefore + dt) / FROST_HUG_STEP) > Math.floor(heldBefore / FROST_HUG_STEP)) {
+        this.addFrost(victim, f);
+        this.spawnBurst(_vecA.set(victim.pos.x, victim.pos.y + 1.5, victim.pos.z), 0xe0f2fe, 6, 5, false);
       }
       f.grabGripStrength = Math.max(0, f.grabGripStrength - getGrappleGripDrain({
         escapeProgress: victim.grappleEscapeProgress,
@@ -7172,6 +7275,8 @@ export class KaijuArenaEngine {
       f.rig.parryRing.scale.setScalar(parryPulse);
     }
     const isStaggered = f.combatState === CombatState.STAGGERED;
+    f.frostShown = THREE.MathUtils.lerp(f.frostShown, f.frostLayers, Math.min(1, dt * 14));
+    poseFrostShell(f.frostShell, f.frostShown);
     f.stunStarsGroup.visible = isStaggered;
     if (isStaggered) {
       f.stunStarsGroup.rotation.y += dt * 4.4;
@@ -7220,7 +7325,8 @@ export class KaijuArenaEngine {
     // procedural rig remains as the combat/hurt-volume reference and fallback.
     const activeGlbRuntime = f.pyroclastRuntime ?? f.productionRuntime;
     activeGlbRuntime?.update({
-      dt,
+      // Frozen solid: the pose stops where the ice caught it.
+      dt: f.frozenTimer > 0 ? 0 : dt,
       combatState: f.combatState,
       grounded: f.isOnFloor,
       horizontalSpeed: horizSpeed,
@@ -7352,6 +7458,8 @@ export class KaijuArenaEngine {
     f.activeStatus = null;
     f.statusTimer = 0;
     f.inkBlindTimer = 0;
+    this.clearFrost(f);
+    f.frostImmuneTimer = 0;
     f.combatState = CombatState.NORMAL;
     f.respawnInvulnTimer = 1.35;
     f.tempInvulnTimer = 0;
@@ -7737,7 +7845,8 @@ export class KaijuArenaEngine {
           } else if (p.speciesId === 'mecha_kong') {
             this.applyStatusEffect(f, 'shock', 0.9, p.shooter);
           } else if (p.speciesId === 'frost_yeti') {
-            this.applyStatusEffect(f, 'freeze', 2.2, p.shooter);
+            // A lance hit by a Yeti already chills like any of its blows; one sent back by a rival chills too.
+            if (p.deflectCount > 0 || !getKaijuMoves(p.shooter.species.speciesId).frost) this.addFrost(f, p.shooter);
           } else if (p.speciesId === 'bramble_titan') {
             this.applyStatusEffect(f, 'poison', 3.0, p.shooter);
             this.spawnStatusZone(_vecA.set(p.pos.x, p.pos.y, p.pos.z), p.shooter, 'spores');
@@ -9064,6 +9173,7 @@ export class KaijuArenaEngine {
       activeRagdollMode: f.activeRagdoll.mode,
       activeStatus: f.activeStatus,
       statusRemaining: Math.max(0, f.statusTimer),
+      frostLayers: f.frostLayers,
       grabCooldown: f.grabCooldown,
       specialCooldown: f.specialCooldown,
       heavyCooldown: f.heavyCooldown,

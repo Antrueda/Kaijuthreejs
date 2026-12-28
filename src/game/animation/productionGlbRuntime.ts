@@ -199,8 +199,8 @@ export class ProductionGlbRuntimeController {
     const std = cloned as THREE.MeshStandardMaterial;
     if (skin) {
       if (std.color && skin.bodyTint) std.color.multiply(new THREE.Color(skin.bodyTint));
-      // Eyes keep their own colour whatever the skin glows with.
-      if (std.emissive && skin.emissiveHex && !material.name.includes('Eyes') && std.emissiveIntensity > 0.25) {
+      // Eyes keep their own colour whatever the skin glows with, and dull materials stay unlit.
+      if (std.emissive?.getHex() && skin.emissiveHex && !material.name.includes('Eyes') && std.emissiveIntensity > 0.25) {
         std.emissive.set(skin.emissiveHex);
       }
     }

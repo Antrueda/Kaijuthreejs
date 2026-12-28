@@ -362,6 +362,7 @@ export interface FighterSnapshot {
   activeRagdollMode: 'balanced' | 'off_balance' | 'falling' | 'downed' | 'recovering';
   activeStatus: StatusEffectType | null;
   statusRemaining: number;
+  frostLayers: number;
   grabCooldown: number;
   specialCooldown: number;
   heavyCooldown: number;

@@ -105,15 +105,6 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
     forwardAxis: '+Z',
     rigged: true,
     runtimeIntegrated: true,
-    textureSet: [
-      '/assets/kaiju/frost_yeti/textures/fur_basecolor.png',
-      '/assets/kaiju/frost_yeti/textures/fur_normal.png',
-      '/assets/kaiju/frost_yeti/textures/fur_roughness.png',
-      '/assets/kaiju/frost_yeti/textures/ice_basecolor.png',
-      '/assets/kaiju/frost_yeti/textures/ice_normal.png',
-      '/assets/kaiju/frost_yeti/textures/ice_roughness.png',
-      '/assets/kaiju/frost_yeti/textures/ice_emissive.png',
-    ],
     boneNames: [
       'FrostYeti_Root', 'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head', 'Jaw',
       'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Finger1.L', 'Finger2.L', 'Finger3.L',
@@ -122,7 +113,7 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
       'Hip.R', 'Knee.R', 'Ankle.R', 'Toe1.R', 'Toe2.R', 'Toe3.R',
       'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
     ],
-    weightingNotes: 'Layered snowy PBR fur mantle and glacial crystal spikes bound to shoulder/forearm/spine bones; species-authored arctic sway and howl clips.',
+    weightingNotes: 'Smooth-skinned hide under alpha-cut fur locks, with ice plates and crystals; 9 extra bones (Beard, Cape, ArmFur) let the loose fur lag behind in every clip. The tail bones carry no mesh.',
     animationClips: [
       'FrostYeti_Idle_Threat', 'FrostYeti_Gait_Heavy_Walk', 'FrostYeti_Gait_Sprint',
       'FrostYeti_Roar_Threat', 'FrostYeti_Attack_Heavy_Slam', 'FrostYeti_Attack_Claw_Cross',
@@ -132,7 +123,7 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
       'FrostYeti_Attack_Jab', 'FrostYeti_Attack_Lunge', 'FrostYeti_Attack_Finisher', 'FrostYeti_Attack_Airspin',
       'FrostYeti_Grab_Reach', 'FrostYeti_Grab_Hold', 'FrostYeti_Grab_Throw', 'FrostYeti_Grabbed_Struggle',
       'FrostYeti_Pickup_Rubble', 'FrostYeti_Carry_Rubble', 'FrostYeti_Rubble_Throw',
-      'FrostYeti_Special_Magma_Meteor', 'FrostYeti_Special_Tectonic_Eruption', 'FrostYeti_Air_Recovery',
+      'FrostYeti_Special_Magma_Meteor', 'FrostYeti_Special_Tectonic_Eruption', 'FrostYeti_Air_Recovery', 'FrostYeti_Special_Launch', 'FrostYeti_Ultimate',
     ],
     stage: '13B',
   },

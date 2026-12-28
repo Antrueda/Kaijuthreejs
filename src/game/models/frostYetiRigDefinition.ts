@@ -33,6 +33,6 @@ export const FROST_YETI_RIG_METADATA = {
   asset: '/assets/kaiju/frost_yeti/frost_yeti_runtime.glb',
   armature: 'FrostYeti_Armature_12B',
   jointCount: 40,
-  bindStrategy: 'organic-fur-tufts-with-smooth-torso',
+  bindStrategy: 'smooth-hide-with-loose-fur-bones',
   runtimeIntegrated: true,
 } as const;

@@ -402,6 +402,12 @@ export function FighterHUDCard({
                 </span>
               </>
             )}
+            {fighter.frostLayers > 0 && fighter.activeStatus !== 'freeze' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold whitespace-nowrap text-cyan-200">Escarcha {fighter.frostLayers}/3</span>
+              </>
+            )}
             {statusMeta && (
               <>
                 <span aria-hidden="true">·</span>
