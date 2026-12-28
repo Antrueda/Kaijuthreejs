@@ -194,14 +194,6 @@ def grua(nombre, C, seed):
     chatarra(m, rng, Rr, Hr, 34, C); acabar(objeto(m, f'{nombre}_escombros'), [])
 
 # ---------- almacen ----------
-def letrero(m, txt, M, c, tam):
-    cu = bpy.data.curves.new('t', 'FONT'); cu.body = txt; cu.align_x = 'CENTER'; cu.align_y = 'CENTER'; cu.size = tam; cu.extrude = .02; cu.resolution_u = 2
-    o = bpy.data.objects.new('t', cu); bpy.context.scene.collection.objects.link(o); me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
-    me.transform(M @ R(math.pi/2, 4, 'X')); n0 = len(m.bm.faces); m.bm.from_mesh(me); m.bm.faces.ensure_lookup_table()
-    for f in m.bm.faces[n0:]:
-        f.material_index = NEON
-        for l in f.loops: l[m.col] = c
-
 def nave(nv, rng):
     W, D, H = 8.4, 5.2, 6.0; S = Malla(); V = []; ze = 4.7; g = .09; AZ = rgb(.1, .27, .36)
     S.caja((-W/2, -D/2, 0), (W/2, D/2, .3), FACHADA, shade(GRIS, .7), 6)

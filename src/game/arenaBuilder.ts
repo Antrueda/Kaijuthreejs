@@ -633,6 +633,7 @@ export function buildArenaBiome(
       }
       root.add(p);
       palmGroups.push(p);
+      replacedByModel.push(p);
     });
 
     // Orbiting seagulls
@@ -650,7 +651,8 @@ export function buildArenaBiome(
     }
 
     animatedCallbacks.push((time) => {
-      palmGroups.forEach((p, idx) => {
+      const modelled = root.getObjectByName('plataformas')?.children.filter((c) => c.name.startsWith('palmera'));
+      (modelled ?? palmGroups).forEach((p, idx) => {
         p.rotation.z = Math.sin(time * 1.6 + idx) * 0.04;
       });
       birds.forEach((b, i) => {

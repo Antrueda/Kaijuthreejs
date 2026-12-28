@@ -56,3 +56,16 @@ for src, dst, a, b in (('rock_face_03', 'roca', 34, .62), ('snow_02', 'nieve', 1
     g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
     Image.merge('RGB', [g.point(lambda v, k=k: min(255, int((a + v*b)*k))) for k in (.95, .99, 1.06)]).save(f'{out}/{dst}_Diffuse.jpg', quality=92)
     for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)
+# Arena y paja para la costa, calculadas: ruido repetible con ondas (arena) o con fibras (paja)
+if not os.path.exists(f'{out}/arena_Diffuse.jpg'):
+    import numpy as np
+    n = 1024; rng = np.random.default_rng(3); f = np.fft.fftfreq(n)*n; fx, fy = np.meshgrid(f, f)
+    def ruido(kx, ky, p):                                    # espectro de potencia estirado: siempre repite sin costura
+        w = 1/(1+(fx/kx)**2+(fy/ky)**2)**p; h = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n)))*w).real; return (h-h.mean())/h.std()
+    def guardar(nombre, alto, tono, fuerza, a, b, rugoso):
+        dx = np.roll(alto, 1, 1)-np.roll(alto, -1, 1); dy = np.roll(alto, -1, 0)-np.roll(alto, 1, 0); N = np.dstack([dx*fuerza, dy*fuerza, np.ones_like(dx)]); N /= np.linalg.norm(N, axis=2, keepdims=True)
+        t = np.clip(tono, 0, 1)[..., None]; g = lambda v, s, q=92: Image.fromarray(np.clip(v, 0, 255).astype('uint8')).save(f'{out}/{nombre}_{s}.jpg', quality=q)
+        g(np.array(a)*(1-t)+np.array(b)*t, 'Diffuse'); g(N*127.5+127.5, 'nor_gl'); g(np.dstack([np.full((n, n), 255), np.full((n, n), rugoso), np.zeros((n, n))]), 'arm')
+    y = np.arange(n)/n; onda = np.sin(2*np.pi*(y[:, None]*22+ruido(5, 5, 2)*.55)); grano = rng.standard_normal((n, n)); manchas = ruido(6, 6, 1.6)
+    guardar('arena', onda*.8+ruido(40, 40, 1)*.5+grano*.16, .56+onda*.07+manchas*.09+grano*.06, 1.1, (166, 134, 92), (240, 217, 176), 235)
+    fibra = ruido(220, 5, 1.3); guardar('paja', fibra, .5+fibra*.23+ruido(9, 9, 2)*.1, 1.4, (92, 64, 30), (226, 188, 116), 240)

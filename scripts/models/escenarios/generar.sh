@@ -1,5 +1,5 @@
 #!/bin/sh
-# Uso: sh generar.sh <metropolis|puerto|cumbre> <carpeta de texturas> <salida.glb> [salida.blend]
+# Uso: sh generar.sh <metropolis|puerto|cumbre|costa> <carpeta de texturas> <salida.glb> [salida.blend]
 # Necesita python con bpy 5.3 y @gltf-transform/cli
 set -e
 D=$(dirname "$0"); python3 "$D/texturas.py" "$2"; python3 "$D/$1.py" -- "$2" "/tmp/$1_crudo.glb" "${4:-/tmp/$1.blend}"
