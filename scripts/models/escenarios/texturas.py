@@ -56,8 +56,8 @@ for src, dst, a, b in (('rock_face_03', 'roca', 34, .62), ('snow_02', 'nieve', 1
     g = ImageOps.autocontrast(Image.open(f'{out}/{src}_Diffuse.jpg').convert('L'), cutoff=1)
     Image.merge('RGB', [g.point(lambda v, k=k: min(255, int((a + v*b)*k))) for k in (.95, .99, 1.06)]).save(f'{out}/{dst}_Diffuse.jpg', quality=92)
     for m in ('nor_gl', 'arm'): Image.open(f'{out}/{src}_{m}.jpg').convert('RGB').save(f'{out}/{dst}_{m}.jpg', quality=92)
-# Arena y paja para la costa, calculadas: ruido repetible con ondas (arena) o con fibras (paja)
-if not os.path.exists(f'{out}/arena_Diffuse.jpg'):
+# Arena, paja, hierba y surcos, calculados: ruido repetible con ondas o con fibras
+if not os.path.exists(f'{out}/surco_Diffuse.jpg'):
     import numpy as np
     n = 1024; rng = np.random.default_rng(3); f = np.fft.fftfreq(n)*n; fx, fy = np.meshgrid(f, f)
     def ruido(kx, ky, p):                                    # espectro de potencia estirado: siempre repite sin costura
@@ -69,3 +69,8 @@ if not os.path.exists(f'{out}/arena_Diffuse.jpg'):
     y = np.arange(n)/n; onda = np.sin(2*np.pi*(y[:, None]*22+ruido(5, 5, 2)*.55)); grano = rng.standard_normal((n, n)); manchas = ruido(6, 6, 1.6)
     guardar('arena', onda*.8+ruido(40, 40, 1)*.5+grano*.16, .56+onda*.07+manchas*.09+grano*.06, 1.1, (166, 134, 92), (240, 217, 176), 235)
     fibra = ruido(220, 5, 1.3); guardar('paja', fibra, .5+fibra*.23+ruido(9, 9, 2)*.1, 1.4, (92, 64, 30), (226, 188, 116), 240)
+    def briznas(ang):                                        # fibras cortas en una direccion cualquiera
+        a, b = fx*np.cos(ang)+fy*np.sin(ang), fy*np.cos(ang)-fx*np.sin(ang); w = 1/(1+(a/110)**2+(b/16)**2)**1.4; h = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n)))*w).real; return (h-h.mean())/h.std()
+    h = np.max([briznas(a) for a in (.2, .9, 1.6, 2.4)], axis=0); h = (h-h.mean())/h.std()   # hierba y surcos salen casi grises: el color lo da el vertice
+    guardar('hierba', h, .5+h*.2+ruido(6, 6, 1.6)*.08, 1.0, (92, 96, 70), (236, 240, 205), 235)
+    s = np.sin(2*np.pi*5*(y[:, None]+ruido(4, 4, 2)*.003)); t = ruido(45, 45, 1); guardar('surco', s*3+t*.7, .5+s*.2+t*.13, .9, (84, 76, 70), (236, 228, 218), 240)

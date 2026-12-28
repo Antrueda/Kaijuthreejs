@@ -738,6 +738,7 @@ export function buildArenaBiome(
     valley.rotation.x = -Math.PI / 2;
     valley.position.y = -3.8;
     root.add(valley);
+    replacedByModel.push(valley);
 
     // Scenic farm pond with animated caustics & planar reflection at front-south meadow
     const pondMat = track(
@@ -770,6 +771,7 @@ export function buildArenaBiome(
       rock.scale.set(1.2, 0.52, 0.9 + (i % 3) * 0.2);
       rock.rotation.y = ang;
       root.add(rock);
+      replacedByModel.push(rock);
     }
 
     // Classic wooden farm windmill at perimeter corner
@@ -794,6 +796,7 @@ export function buildArenaBiome(
     }
     mill.add(tower, hub);
     root.add(mill);
+    replacedByModel.push(mill);
 
     // Instanced golden wheat / corn crop stalks swaying gently along left & right meadows
     const cropCount = 128;
@@ -818,6 +821,7 @@ export function buildArenaBiome(
     crops.instanceMatrix.needsUpdate = true;
     crops.computeBoundingSphere();
     root.add(crops);
+    replacedByModel.push(crops);
 
     // Drifting puffy clouds
     const cloudMat = track(new THREE.MeshBasicMaterial({ color: 0xfff8eb, transparent: true, opacity: 0.82 }));
@@ -836,12 +840,24 @@ export function buildArenaBiome(
     }
 
     animatedCallbacks.push((time) => {
+      const modelled = root.getObjectByName('plataformas')?.children;
+      const blades = modelled?.find((c) => c.name === 'aspas') ?? hub;
       const basket = platforms.find((p) => p.spec.move?.orbit);
-      if (basket) hub.rotation.z = Math.atan2(basket.y + 0.4 - mill.position.y - hub.position.y, basket.x - mill.position.x);
+      if (basket) blades.rotation.z = Math.atan2(basket.y + 0.4 - mill.position.y - hub.position.y, basket.x - mill.position.x);
       clouds.forEach((c, i) => {
         c.position.x += 0.025 + (i % 2) * 0.015;
         if (c.position.x > 75) c.position.x = -75;
       });
+      if (modelled) {
+        for (const row of modelled) {
+          if (row.name.startsWith('trigo')) row.rotation.z = Math.sin(time * 2.2 + row.position.x * 0.5) * 0.1;
+        }
+        const wagon = platforms.findIndex((p) => p.spec.model === 'carreta');
+        platformGroups[wagon].getObjectByName('carreta')?.children.forEach((c) => {
+          if (c.name.startsWith('rueda')) c.rotation.z = -platforms[wagon].x / 0.55;
+        });
+        return;
+      }
       for (let i = 0; i < cropCount; i++) {
         const [cx, cz] = coords[i];
         dummy.position.set(cx, 0.6, cz);

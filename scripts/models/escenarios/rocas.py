@@ -1,4 +1,4 @@
-"""Rocas, riscos y madera rota que comparten la cumbre y la costa. Cada escenario ajusta PIEDRA, CIMA, cubrir y remate."""
+"""Rocas, riscos, tablas y madera rota que comparten la cumbre, la costa y el valle. Cada escenario ajusta PIEDRA, CIMA, cubrir y remate."""
 import math, random
 from mathutils import Vector, Matrix, noise
 from comun import *
@@ -99,3 +99,43 @@ def bloque(m, x, y, w, d, z0, z1, seed, nieve=True, abre=0.):
         for i in range(n):
             e = (i+1) % n; a, b = filas[-1][i].co, filas[-1][e].co; ua, ub = [(p-Vector((x, y, p.z))).normalized()*.09 for p in (a, b)]; h = [.16+.14*abs(noise.noise(p*1.9+off)) for p in (a, b)]
             m.cara([m.bm.verts.new(p) for p in (a+ua-Vector((0, 0, h[0])), b+ub-Vector((0, 0, h[1])), b+ub*.6+Vector((0, 0, .02)), a+ua*.6+Vector((0, 0, .02)))], NIEVE, BLANCO)
+
+# ---------- piezas de caseta, faro y silo ----------
+def torno(m, perfil, mat, color, n=32, M=None):
+    """Solido de revolucion cerrado; perfil = [(radio, z)], color(i) por tramo."""
+    A = []
+    for r, z in perfil: A.append([m.bm.verts.new((M or Matrix()) @ Vector((r*math.cos(i/n*6.28319), r*math.sin(i/n*6.28319), z))) for i in range(n)])
+    for j, (a, b) in enumerate(zip(A, A[1:])):
+        for i in range(n): e = (i+1) % n; m.cara((a[i], a[e], b[e], b[i]), mat, color(j))
+    m.cara(A[0][::-1], mat, color(0)); m.cara(A[-1], mat, color(len(A)-2))
+
+def cascotes(m, rng, Rr, Hr, n, colores, mat=FACHADA):
+    for i in range(n):
+        a = rng.uniform(0, 6.283); r = Rr*rng.uniform(.1, 1.2)**.8; s = rng.uniform(.25, .95); z = Hr*max(0, 1-(r/(Rr*1.12))**2.2)
+        m.casco((r*math.cos(a), r*math.sin(a), z+s*.12), (s*1.4, s*1.1, s*.6), mat, rng.choice(colores), rng, R(rng.uniform(0, 6.28), 4, 'Z') @ R(rng.uniform(-.6, .6), 4, 'X'), 12)
+
+def pared(m, L, E, z0, z1, hue, M, color, rng, mat=TABLON, marco=BLANCO):
+    """Tablas horizontales con huecos (x, z0, z1, ancho) y marco."""
+    n = round((z1-z0)/.24)
+    for i in range(n):
+        a, b = [z0+(z1-z0)*k/n for k in (i, i+1)]; xs = [-L/2, L/2]
+        for x, h0, h1, w in hue:
+            if h0-.05 < (a+b)/2 < h1+.05: xs += [x-w/2, x+w/2]
+        xs.sort()
+        for p, q in zip(xs[::2], xs[1::2]):
+            if q-p > .05: m.caja((p, -E-.05, a+.012), (q, -E+.07, b-.012), mat, shade(color, rng.uniform(.8, 1.15)), max(1, round((q-p)/1.2)), None, M)
+    for x, h0, h1, w in hue:
+        for p, q in (((x-w/2-.07, h0-.07), (x-w/2+.03, h1+.07)), ((x+w/2-.03, h0-.07), (x+w/2+.07, h1+.07)), ((x-w/2, h1-.02), (x+w/2, h1+.07)), ((x-w/2, h0-.07), (x+w/2, h0+.02))):
+            m.caja((p[0], -E-.1, p[1]), (q[0], -E+.1, q[1]), PINTURA, marco, 1, None, M)
+
+def tablones(m, rng, n, radio, Hr, colores):
+    for i in range(n):
+        a = rng.uniform(0, 6.283); r = radio*rng.uniform(.15 if Hr else .95, 1.2); L = rng.uniform(.6, 2.) if Hr else rng.uniform(.4, .9); z = Hr*max(0, 1-(r/(radio*1.12))**2.2)+.1
+        M = T((r*math.cos(a), r*math.sin(a), z)) @ R(rng.uniform(0, 6.28), 4, 'Z') @ R(rng.uniform(-.5, .5) if Hr else rng.uniform(-.1, .1), 4, 'Y'); m.caja((-L/2, -.12, -.035), (L/2, .12, .035), TABLON, shade(rng.choice(colores), rng.uniform(.65, 1.1)), 2, None, M)
+
+def mata(m, x, y, z, rng, n=9, h=.7, c=(.16, .34, .07)):
+    """Hierba: hojas de dos caras."""
+    for i in range(n):
+        a = rng.uniform(0, 6.283); L = h*rng.uniform(.6, 1.2); u = Vector((math.cos(a), math.sin(a), 0)); s = u.cross(Vector((0, 0, 1)))*.045; b = Vector((x, y, z))+u*rng.uniform(0, .14)
+        p, q = b+u*L*.25+Vector((0, 0, L*.6)), b+u*L*.6+Vector((0, 0, L*.85)); k = shade(c, rng.uniform(.7, 1.4))
+        for d in (s, -s): m.cara([m.bm.verts.new(v) for v in (b+d, b-d, p-d*.8, p+d*.8)], PINO, k); m.cara([m.bm.verts.new(v) for v in (p+d*.8, p-d*.8, q)], PINO, k)
