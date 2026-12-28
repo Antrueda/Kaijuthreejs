@@ -3,10 +3,10 @@ Uso de cada escenario: python3 <escenario>.py -- <carpeta de texturas> <salida.g
 import bpy, bmesh, math, os, random, sys
 from mathutils import Vector, Matrix, noise
 TEX, OUT_GLB, OUT_BLEND = sys.argv[-3:]
-FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO = range(13)
+FACHADA, LADRILLO, VENTANA, METAL, ESCOMBRO, NEON, ASFALTO, ACERA, FONDO, CHAPA, PINTURA, HORMIGON, CHARCO, ROCA, NIEVE, TABLON, CORTEZA, PINO = range(18)
 POLVO = (.62, .6, .6, 1.)                                    # tinte de los escombros; cada escenario puede cambiarlo
-TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1}
-MATS = [None]*13
+TILE = {FACHADA: 2.6, LADRILLO: 1.15, METAL: 2.4, ESCOMBRO: 1.7, NEON: 1, ASFALTO: 9.0, ACERA: 2.0, CHAPA: 1.6, PINTURA: 2.2, HORMIGON: 7.0, CHARCO: 1, ROCA: 4.5, NIEVE: 5.0, TABLON: 2.2, CORTEZA: 1.2, PINO: 1}
+MATS = [None]*18
 
 def preparar(materiales):
     """Escena vacia y solo los materiales que usa el escenario: {id: argumentos de material()}."""
@@ -47,6 +47,7 @@ def material(name, tex=None, rough=.8, metal=0., emis=None, nstr=1., small=512, 
 def rgb(*c): return (*c, 1.)
 def shade(c, k): return (c[0]*k, c[1]*k, c[2]*k, 1.)
 GRIS, OSCURO, OXIDO, NEGRO = rgb(.6, .6, .7), rgb(.1, .1, .12), rgb(.42, .2, .11), rgb(.05, .055, .065)
+CORTE = {METAL: OXIDO}                                      # color de las caras que deja un corte, por material
 
 class Malla:
     """bmesh con capas de color y uv; `solido` se corta con booleanos y `vidrio` se quita ventana a ventana."""
@@ -157,7 +158,7 @@ def acabar(o, heridas, suciedad=True):
             if not propia:
                 T = TILE[m]; l[uv].uv = ((p.y if k == 0 else p.x)/T, (p.z if k < 2 else p.y)/T)
             if m == NEON: continue
-            if m == METAL and sum(l[col][:3]) < .01: l[col] = OXIDO   # canto de chapa cortada
+            if m in CORTE and sum(l[col][:3]) < .01: l[col] = CORTE[m]
             s = 1.
             for (c, r) in heridas: s = min(s, .13 + .87*min(1, max(0, ((p-Vector(c)).length - r*.85)/(r*.7+.35))))
             if m == ESCOMBRO: s = .45+.4*s

@@ -679,6 +679,7 @@ export function buildArenaBiome(
       cap.scale.set(13, h * 0.4, 13);
       cap.position.set(Math.cos(a) * r, -14 + h * 0.8, Math.sin(a) * r);
       root.add(cap);
+      replacedByModel.push(peak, cap);
     }
 
     // Pine trees along 60x60 perimeter
@@ -699,6 +700,7 @@ export function buildArenaBiome(
       c2.position.y = 5.4;
       tree.add(tr, c1, c2);
       root.add(tree);
+      replacedByModel.push(tree);
     }
 
     // Drifting snow particles covering full 60x60 arena
