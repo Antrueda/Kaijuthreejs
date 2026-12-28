@@ -402,6 +402,12 @@ export function FighterHUDCard({
                 </span>
               </>
             )}
+            {fighter.overdrive > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold whitespace-nowrap text-cyan-300">Sobremarcha ×{fighter.overdrive}</span>
+              </>
+            )}
             {fighter.frostLayers > 0 && fighter.activeStatus !== 'freeze' && (
               <>
                 <span aria-hidden="true">·</span>

@@ -12,6 +12,7 @@ export interface PlayerActionFrame {
   guardJustPressed: boolean;
   guardJustReleased: boolean;
   jumpJustPressed: boolean;
+  jumpHeld: boolean;
   attackJustPressed: boolean;
   heavyJustPressed: boolean;
   specialJustPressed: boolean;
@@ -35,6 +36,7 @@ export function emptyActionFrame(): PlayerActionFrame {
     guardJustPressed: false,
     guardJustReleased: false,
     jumpJustPressed: false,
+    jumpHeld: false,
     attackJustPressed: false,
     heavyJustPressed: false,
     specialJustPressed: false,
@@ -164,6 +166,7 @@ export interface TouchInputState {
   moveZ: number;
   guardHeld: boolean;
   runHeld: boolean;
+  jumpHeld: boolean;
   queued: Set<'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
 }
 
@@ -181,6 +184,7 @@ export class UnifiedInputManager {
     moveZ: 0,
     guardHeld: false,
     runHeld: false,
+    jumpHeld: false,
     queued: new Set(),
   };
   private prevTouchGuard = false;
@@ -279,6 +283,10 @@ export class UnifiedInputManager {
     this.touch.runHeld = held;
   }
 
+  public setTouchJump(held: boolean): void {
+    this.touch.jumpHeld = held;
+  }
+
   public triggerTouchAction(
     action: 'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'
   ): void {
@@ -337,6 +345,7 @@ export class UnifiedInputManager {
       frame.guardJustPressed = this.keyJustPressed.has(b1.guard);
       frame.guardJustReleased = this.keyJustReleased.has(b1.guard);
       frame.jumpJustPressed = this.keyJustPressed.has(b1.jump);
+      frame.jumpHeld = this.keys.has(b1.jump);
       frame.attackJustPressed =
         this.keyJustPressed.has(b1.attack) || (allowMouseForP1 && this.mouseJustPressed.has('attack'));
       frame.heavyJustPressed = this.keyJustPressed.has(b1.heavy) || this.keyJustPressed.has('KeyE');
@@ -365,6 +374,7 @@ export class UnifiedInputManager {
       frame.guardJustPressed = this.keyJustPressed.has(b2.guard) || this.keyJustPressed.has('KeyM');
       frame.guardJustReleased = this.keyJustReleased.has(b2.guard) || this.keyJustReleased.has('KeyM');
       frame.jumpJustPressed = this.keyJustPressed.has(b2.jump) || this.keyJustPressed.has('Numpad0');
+      frame.jumpHeld = this.keys.has(b2.jump) || this.keys.has('Numpad0');
       frame.attackJustPressed = this.keyJustPressed.has(b2.attack) || this.keyJustPressed.has('KeyI');
       frame.specialJustPressed = this.keyJustPressed.has(b2.special) || this.keyJustPressed.has('KeyO');
       frame.heavyJustPressed = this.keyJustPressed.has(b2.heavy) || this.keyJustPressed.has('KeyH');
@@ -392,6 +402,7 @@ export class UnifiedInputManager {
       }
       if (this.touch.guardHeld) frame.guardHeld = true;
       if (this.touch.runHeld) frame.runHeld = true;
+      if (this.touch.jumpHeld) frame.jumpHeld = true;
       if (this.touch.guardHeld && !this.prevTouchGuard) frame.guardJustPressed = true;
       if (!this.touch.guardHeld && this.prevTouchGuard) frame.guardJustReleased = true;
 
@@ -459,6 +470,7 @@ export class UnifiedInputManager {
     // 10: L3             -> Run while held
     // 11: R3             -> Ultimate
     frame.jumpJustPressed = just(0);
+    frame.jumpHeld = Boolean(cur[0]);
     frame.attackJustPressed = just(2);
     frame.specialJustPressed = just(3);
     frame.heavyJustPressed = just(1);

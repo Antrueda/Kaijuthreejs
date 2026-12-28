@@ -7,6 +7,7 @@ interface TouchControlsOverlayProps {
   onMove: (x: number, z: number) => void;
   onGuard: (held: boolean) => void;
   onRun: (held: boolean) => void;
+  onJumpHold: (held: boolean) => void;
   onAction: (
     action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ) => void;
@@ -21,6 +22,7 @@ export function TouchControlsOverlay({
   onMove,
   onGuard,
   onRun,
+  onJumpHold,
   onAction,
 }: TouchControlsOverlayProps) {
   const padRef = useRef<HTMLDivElement>(null);
@@ -244,7 +246,14 @@ export function TouchControlsOverlay({
           </button>
           <button
             type="button"
-            onPointerDown={(e) => fireAction(e, 'jump')}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onJumpHold(true);
+              fireAction(e, 'jump');
+            }}
+            onPointerUp={() => onJumpHold(false)}
+            onPointerCancel={() => onJumpHold(false)}
+            onLostPointerCapture={() => onJumpHold(false)}
             className="min-w-[58px] min-h-[52px] px-3 rounded-xl bg-slate-800/90 border border-white/25 text-xs font-bold text-slate-100 active:bg-slate-600 whitespace-nowrap touch-none cursor-pointer"
           >
             Salto

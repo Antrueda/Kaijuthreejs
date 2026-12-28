@@ -19,11 +19,15 @@ export interface KaijuMoves {
   squeeze: number;
   /** Its unguarded hits leave a layer of frost (see FROST_LAYERS). */
   frost: boolean;
+  /** Seconds it can glide per jump by holding the jump button; 0 if it cannot. */
+  glideTime: number;
+  /** Each blow it lands in the air gives it another jump and dodge, and speeds it up (see OVERDRIVE_MAX). */
+  overdrive: boolean;
 }
 
 const SHARED: KaijuMoves = {
   speed: 1, damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, magneticReach: 0,
-  pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false,
+  pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false, glideTime: 0, overdrive: false,
 };
 
 const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
@@ -35,6 +39,10 @@ const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
   // Whips reach far but hurt less: it wins by dragging rivals in and wearing them down.
   abyss_kraken: {
     speed: 1.05, damage: 0.9, reach: 1.3, ultimateClip: 'Ultimate', pullReach: 7.5, inkedPullReach: 11, squeeze: 3,
+  },
+  // Fast and light: it lives in the air, and must land many small cuts.
+  cyber_drake: {
+    speed: 1.3, damage: 0.73, reach: 0.95, ultimateClip: 'Ultimate', glideTime: 2.4, overdrive: true,
   },
   // Slow to start: it needs three cold hits before the big one.
   frost_yeti: { speed: 0.85, damage: 0.82, reach: 0.95, ultimateClip: 'Ultimate', frost: true },
@@ -51,6 +59,16 @@ export const MAGNETIC_FLIGHT_TIME = 0.24;
 
 /** Seconds that Kraken's tentacles take to haul a rival in once they close. */
 export const ABYSSAL_PULL_TIME = 0.24;
+
+/** Falling speed while gliding (m/s) and walking speed gained. */
+export const GLIDE_FALL = 1.7;
+export const GLIDE_SPEED = 1.25;
+/** Aerial blows that count towards Cyber-Drake's overdrive, the speed each adds and how long it lasts. */
+export const OVERDRIVE_MAX = 3;
+export const OVERDRIVE_SPEED = 0.08;
+export const OVERDRIVE_TIME = 4;
+/** Glide seconds given back by an aerial blow. */
+export const OVERDRIVE_GLIDE = 0.8;
 
 /** Cold hits that freeze a rival solid. */
 export const FROST_LAYERS = 3;

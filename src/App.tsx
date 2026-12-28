@@ -749,6 +749,7 @@ export function App() {
               onMove={(x, z) => engineRef.current?.setTouchJoystick(x, z)}
               onGuard={(held) => engineRef.current?.setTouchGuard(held)}
               onRun={(held) => engineRef.current?.setTouchRun(held)}
+              onJumpHold={(held) => engineRef.current?.setTouchJump(held)}
               onAction={(action) => engineRef.current?.triggerActionButton(action)}
             />
           )}
@@ -840,6 +841,7 @@ export function App() {
                     <span><strong className="text-white">WASD</strong> Mover</span>
                     <span aria-hidden="true" className="text-slate-600">·</span>
                     <span><strong className="text-white">Espacio ×2</strong> Doble Salto</span>
+                    {snap.player.species.speciesId === 'cyber_drake' && <span><strong className="text-white">Mantener Espacio</strong> Planear</span>}
                     <span aria-hidden="true" className="text-slate-600">·</span>
                     <button
                       onClick={() => engineRef.current?.triggerActionButton('attack')}

@@ -12,6 +12,6 @@ export const CYBER_DRAKE_RIG_METADATA = {
   asset: '/assets/kaiju/cyber_drake/cyber_drake_runtime.glb',
   armature: 'CyberDrake_Armature_13D',
   jointCount: 40,
-  bindStrategy: 'pearl-titanium-plates-and-shoulder-bound-plasma-wings',
+  bindStrategy: 'rigid-plates-with-folding-wing-bones',
   runtimeIntegrated: true,
 } as const;

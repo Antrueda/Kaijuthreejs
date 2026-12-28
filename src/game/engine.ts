@@ -13,7 +13,8 @@ import { createPyroclastRuntime, type PyroclastRuntimeController } from './anima
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import {
   ABYSSAL_PULL_TIME, COLDLESS_HITS, FROST_FADE, FROST_HUG_STEP, FROST_IMMUNITY, FROST_LAYERS, FROST_SLOW, FROZEN_TIME,
-  getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, SHATTER_DAMAGE,
+  getKaijuMoves, GLIDE_FALL, GLIDE_SPEED, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, OVERDRIVE_GLIDE, OVERDRIVE_MAX, OVERDRIVE_SPEED,
+  OVERDRIVE_TIME, SHATTER_DAMAGE,
 } from './combat/kaijuMoves';
 import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
@@ -115,6 +116,7 @@ const _vecC = new THREE.Vector3();
 const _vecD = new THREE.Vector3();
 /** Scratch values of the effects; spawn helpers must not receive them back. */
 const _fxPoint = new THREE.Vector3();
+const _wingTrailColor = new THREE.Color();
 const _fxColor = new THREE.Color();
 const _projVec = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
@@ -413,6 +415,13 @@ interface FighterEntity {
   frostImmuneTimer: number;
   frostShown: number;
   frostShell: THREE.Group;
+  /** Cyber-Drake: glides while jump is held and fuel (seconds) lasts; aerial blows stack overdrive. */
+  jumpHeld: boolean;
+  gliding: boolean;
+  glideFuel: number;
+  wingTrailDebt: number;
+  overdrive: number;
+  overdriveTimer: number;
 }
 
 interface TrailArcEntity {
@@ -1782,6 +1791,12 @@ export class KaijuArenaEngine {
       frostImmuneTimer: 0,
       frostShown: 0,
       frostShell,
+      jumpHeld: false,
+      gliding: false,
+      glideFuel: 0,
+      wingTrailDebt: 0,
+      overdrive: 0,
+      overdriveTimer: 0,
       teamId,
       eliminated: false,
       disposed: false,
@@ -2460,6 +2475,10 @@ export class KaijuArenaEngine {
 
   public setTouchRun(held: boolean): void {
     this.inputManager.setTouchRun(held);
+  }
+
+  public setTouchJump(held: boolean): void {
+    this.inputManager.setTouchJump(held);
   }
 
   private postBanner(text: string, color: string): void {
@@ -4161,6 +4180,7 @@ export class KaijuArenaEngine {
         const dir = _vecC.set(fwdX * 0.9, 0.52, fwdZ * 0.9).normalize();
         this.applyKaijuHit(other, 17.5, 18.0, 1.28 * kbBoost, dir, f, 'Corte Supersónico', 1.25, this.resolveFighterContact(hitPos, other));
         this.registerComboHit(f);
+        this.gainOverdrive(f);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.058);
       }
       this.damageNearbyProps(hitPos, 4.0, 56.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
@@ -4382,6 +4402,7 @@ export class KaijuArenaEngine {
           const isAirExchange = !f.isOnFloor || !cand.isOnFloor;
           this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, strikeDir, f, moveName, shieldMult, contact);
           this.registerComboHit(f, dmg);
+          this.gainOverdrive(f);
           hitAny = true;
           if (isAirExchange && f.attackPose !== 'meteor') {
             airHitLanded = true;
@@ -4431,6 +4452,38 @@ export class KaijuArenaEngine {
 
       this.damageNearbyProps(attackCenter, range * 0.92, bldgDmg * demoMult, _vecC.set(fwdX, 0, fwdZ));
     });
+  }
+
+  /** A blow landed in the air gives the Drake its impulse back: one jump, one dodge, some glide and more speed. */
+  private gainOverdrive(f: FighterEntity): void {
+    if (f.isOnFloor || !getKaijuMoves(f.species.speciesId).overdrive) return;
+    f.overdrive = Math.min(OVERDRIVE_MAX, f.overdrive + 1);
+    f.overdriveTimer = OVERDRIVE_TIME;
+    f.jumpsRemaining = Math.max(1, f.jumpsRemaining);
+    f.canAirDodge = true;
+    f.glideFuel = Math.min(getKaijuMoves(f.species.speciesId).glideTime, f.glideFuel + OVERDRIVE_GLIDE);
+    this.spawnShockRing(_vecB.set(f.pos.x, f.pos.y + 1.2, f.pos.z), 0x1af2ff, 3 + f.overdrive * 0.8, 0.26);
+    this.spawnFloatingDamage(_vecB.set(f.pos.x, f.pos.y + 3, f.pos.z), `SOBREMARCHA ×${f.overdrive}`, '#67e8f9');
+  }
+
+  /** Plasma left behind by the wing tips while gliding or in overdrive. */
+  private updateWingTrail(f: FighterEntity, dt: number): void {
+    const strength = f.gliding ? 1 : f.overdrive / OVERDRIVE_MAX;
+    if (strength <= 0 || Math.hypot(f.vel.x, f.vel.z) < 3) return;
+    f.wingTrailDebt += 46 * strength * this.getVisualQualityScale() * dt;
+    const trail = PROJECTILE_TRAILS[f.species.speciesId];
+    const color = _wingTrailColor.set(trail.color);
+    for (; f.wingTrailDebt >= 1; f.wingTrailDebt -= 1) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const span = f.gliding ? 2.5 : 0.9;
+      const back = 0.6 + Math.random() * 0.5;
+      _fxPoint.set(
+        f.pos.x + Math.cos(f.yaw) * side * span - Math.sin(f.yaw) * back,
+        f.pos.y + (f.gliding ? 1.75 : 1.9),
+        f.pos.z - Math.sin(f.yaw) * side * span - Math.cos(f.yaw) * back,
+      );
+      this.spawnTrailPuff(_fxPoint, color, trail, 0.4);
+    }
   }
 
   private registerComboHit(attacker: FighterEntity, hitDamage = 0): void {
@@ -5152,7 +5205,7 @@ export class KaijuArenaEngine {
       pyroclast: { arm: [0.39, 0.62, 0.36], leg: [0.34, 0.52, 0.36], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       mecha_kong: { arm: [0.47, 0.68, 0.43], leg: [0.39, 0.55, 0.42], tail: [0.26, 0.23, 0.72], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       bramble_titan: { arm: [0.43, 0.67, 0.41], leg: [0.41, 0.56, 0.4], tail: [0.27, 0.24, 0.74], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
-      cyber_drake: { arm: [0.28, 0.49, 0.28], leg: [0.27, 0.5, 0.29], tail: [0.22, 0.21, 0.86], wing: [0.88, 0.24, 0.17], tentacle: [0.13, 0.2, 0.13] },
+      cyber_drake: { arm: [0.28, 0.49, 0.28], leg: [0.27, 0.5, 0.29], tail: [0.22, 0.21, 0.86], wing: [0.55, 0.3, 0.34], tentacle: [0.13, 0.2, 0.13] },
       frost_yeti: { arm: [0.49, 0.7, 0.47], leg: [0.43, 0.57, 0.45], tail: [0.2, 0.2, 0.2], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] },
       abyss_kraken: { arm: [0.34, 0.62, 0.33], leg: [0.31, 0.45, 0.33], tail: [0.27, 0.23, 0.78], wing: [0.8, 0.25, 0.16], tentacle: [0.145, 0.22, 0.145] },
     }[speciesId] ?? { arm: [0.36, 0.6, 0.34], leg: [0.34, 0.5, 0.34], tail: [0.25, 0.22, 0.7], wing: [0.8, 0.25, 0.16], tentacle: [0.13, 0.2, 0.13] };
@@ -5202,8 +5255,8 @@ export class KaijuArenaEngine {
       pushVolume(rig.tail, new THREE.Vector3(0, -0.02, -0.76), profile.tail, 'tail', 'lower', 1);
     }
     if (rig.wings) {
-      pushVolume(rig.wings, new THREE.Vector3(-0.98, 0.22, -0.18), profile.wing, 'leftWing', 'torso', -1);
-      pushVolume(rig.wings, new THREE.Vector3(0.98, 0.22, -0.18), profile.wing, 'rightWing', 'torso', 1);
+      pushVolume(rig.wings, new THREE.Vector3(-0.7, 0.22, -0.3), profile.wing, 'leftWing', 'torso', -1);
+      pushVolume(rig.wings, new THREE.Vector3(0.7, 0.22, -0.3), profile.wing, 'rightWing', 'torso', 1);
     }
 
     // Kraken's four chains expose three separately animated pivots each.
@@ -5860,6 +5913,7 @@ export class KaijuArenaEngine {
       }
     }
 
+    f.jumpHeld = frame.jumpHeld;
     if (f.combatState === CombatState.DODGING) {
       // Preserve the dash momentum instead of overwriting it with the walk lerp.
       f.isSprinting = false;
@@ -5887,7 +5941,8 @@ export class KaijuArenaEngine {
         const sprintMultiplier = f.species.speciesId === 'pyroclast' ? 1.62 : 1.48;
         const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
         const accel = f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl;
-        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult;
+        const airMultiplier = (f.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * f.overdrive);
+        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult * airMultiplier;
         f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
         f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * targetSpeed, accel);
         const targetYaw = Math.atan2(ix, iz);
@@ -6088,6 +6143,8 @@ export class KaijuArenaEngine {
     let moveX = target.pos.x - ai.pos.x;
     let moveZ = target.pos.z - ai.pos.z;
     const dist = Math.hypot(moveX, moveZ);
+    // Glides back to the arena, over a gap, or towards a rival who is still far.
+    ai.jumpHeld = offEdge || crossing || dist > 6;
 
     if (ai.dashCancelWindow > 0.14 && dist > 3.2 && dist < 10.0 && ai.dashEnergy >= 40 && Math.random() < smartRatio * 0.42) {
       this.performDodge(ai, moveX / Math.max(0.1, dist), moveZ / Math.max(0.1, dist), true);
@@ -6139,8 +6196,8 @@ export class KaijuArenaEngine {
     ai.yaw += diff * 0.18;
 
     if (dist > 3.2 || offEdge || recentering) {
-      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
-      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult, 0.2);
+      ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * (1 + OVERDRIVE_SPEED * ai.overdrive), 0.2);
+      ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * (1 + OVERDRIVE_SPEED * ai.overdrive), 0.2);
     } else {
       ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -dirZ * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
       ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirX * ai.aiStrafeSign * ai.walkSpeed * 0.48 * slowMult, 0.16);
@@ -6370,6 +6427,9 @@ export class KaijuArenaEngine {
     f.landingRecoveryTimer = Math.max(0, f.landingRecoveryTimer - dt);
     f.inkBlindTimer = Math.max(0, f.inkBlindTimer - dt);
     f.frostImmuneTimer = Math.max(0, f.frostImmuneTimer - dt);
+    f.overdriveTimer = Math.max(0, f.overdriveTimer - dt);
+    if (f.overdriveTimer <= 0) f.overdrive = 0;
+    this.updateWingTrail(f, dt);
     if (f.frozenTimer > 0) {
       f.frozenTimer -= dt;
       if (f.frozenTimer <= 0) this.clearFrost(f);
@@ -6596,6 +6656,7 @@ export class KaijuArenaEngine {
       f.pos.z += f.platform.dz;
       roofSupportY = f.platform.y;
     }
+    f.gliding = false;
     if (f.combatState === CombatState.HANGING_ON_LEDGE) {
       f.ledgeHangTimer -= dt;
       f.vel.set(0, 0, 0);
@@ -6611,7 +6672,17 @@ export class KaijuArenaEngine {
       f.isOnFloor = true;
       onPlateau = Math.abs(f.pos.x) <= ARENA_HALF_W + 0.55 && Math.abs(f.pos.z) <= ARENA_HALF_D + 0.55;
     } else if (f.combatState !== CombatState.GRABBED && !this.joltPrototype.hasActiveRagdoll(f.id)) {
-      if (!f.isOnFloor) f.vel.y -= GRAVITY * dt;
+      const { glideTime } = getKaijuMoves(f.species.speciesId);
+      if (f.isOnFloor) f.glideFuel = glideTime;
+      f.gliding = f.jumpHeld && f.glideFuel > 0 && !f.isOnFloor && f.vel.y < 0 && f.combatState === CombatState.NORMAL &&
+        f.attackAnimTimer <= 0 && f.heavyChargeTimer <= 0 && !f.meteorActive && !f.grabTarget && !f.carryingRubble;
+      if (f.gliding) {
+        f.glideFuel -= dt;
+        // The wings brake a fast fall instead of stopping it dead.
+        f.vel.y = THREE.MathUtils.damp(f.vel.y, -GLIDE_FALL, f.vel.y < -GLIDE_FALL ? 9 : 3, dt);
+      } else if (!f.isOnFloor) {
+        f.vel.y -= GRAVITY * dt;
+      }
       f.pos.addScaledVector(f.vel, dt);
 
       roofSupportY = this.resolveStructureCollisions(f);
@@ -6688,6 +6759,7 @@ export class KaijuArenaEngine {
           f.jumpsRemaining = MAX_JUMPS;
           f.recoveryAvailable = true;
           f.canAirDodge = true;
+          f.glideFuel = getKaijuMoves(f.species.speciesId).glideTime;
           f.tempInvulnTimer = Math.max(f.tempInvulnTimer, 0.65);
           f.stateTimer = 0.65;
           this.syncFighterInvulnerability(f);
@@ -7332,6 +7404,7 @@ export class KaijuArenaEngine {
       horizontalSpeed: horizSpeed,
       walkSpeed: f.walkSpeed,
       sprinting: f.isSprinting,
+      gliding: f.gliding,
       verticalSpeed: f.vel.y,
       dodgeSide: f.dodgeSide,
       dodgeDirection: f.dodgeDirection,
@@ -7460,6 +7533,9 @@ export class KaijuArenaEngine {
     f.inkBlindTimer = 0;
     this.clearFrost(f);
     f.frostImmuneTimer = 0;
+    f.overdrive = 0;
+    f.overdriveTimer = 0;
+    f.glideFuel = getKaijuMoves(f.species.speciesId).glideTime;
     f.combatState = CombatState.NORMAL;
     f.respawnInvulnTimer = 1.35;
     f.tempInvulnTimer = 0;
@@ -9174,6 +9250,7 @@ export class KaijuArenaEngine {
       activeStatus: f.activeStatus,
       statusRemaining: Math.max(0, f.statusTimer),
       frostLayers: f.frostLayers,
+      overdrive: f.overdrive,
       grabCooldown: f.grabCooldown,
       specialCooldown: f.specialCooldown,
       heavyCooldown: f.heavyCooldown,
