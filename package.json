@@ -10,6 +10,7 @@
     "lint": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "verify:balance": "node scripts/verify-balance.mjs",
+    "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
     "verify:performance": "node scripts/verify-performance.mjs",
     "verify:stability": "node scripts/verify-stability.mjs",
     "verify:multiplayer-vfx": "node scripts/verify-multiplayer-vfx.mjs",

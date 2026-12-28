@@ -1,3 +1,4 @@
+import { planStrikeClip } from '../combat/strikeTiming';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -32,6 +33,10 @@ export interface PyroclastRuntimeFrame {
   localVelocityZ: number;
   attackSide: number;
   specialActive: boolean;
+  /** Clip suffix that replaces the one of attackPose. */
+  attackClip: string | null;
+  attackSequence: number;
+  strikeDelay: number;
   moveLabel: string;
   isGrabbing: boolean;
   isGrabbed: boolean;
@@ -109,6 +114,7 @@ export class PyroclastRuntimeController {
   private previousGrounded = true;
   private jumpTakeoffActive = false;
   private attackProgressPrevious = 0;
+  private lastAttackSequence = 0;
   private readonly syncPosition = new THREE.Vector3();
   private readonly syncQuaternion = new THREE.Quaternion();
   private readonly parentQuaternion = new THREE.Quaternion();
@@ -208,7 +214,7 @@ export class PyroclastRuntimeController {
     }
   }
 
-  private play(name: string, loop: boolean, timeScale = 1, forceRestart = false): void {
+  private play(name: string, loop: boolean, timeScale = 1, forceRestart = false, startTime = 0, maxBlend = Infinity): void {
     if (!forceRestart && this.currentKey === name) {
       // Gait calls arrive every frame. Update the active loop rate in place so
       // its foot cadence follows real movement speed instead of freezing at
@@ -227,6 +233,7 @@ export class PyroclastRuntimeController {
       ? ((previous!.time % previousClip.duration) + previousClip.duration) % previousClip.duration / previousClip.duration
       : 0;
     next.reset();
+    next.time = startTime;
     if (preserveGaitPhase) next.time = normalizedPhase * next.getClip().duration;
     next.enabled = true;
     next.paused = false;
@@ -241,7 +248,7 @@ export class PyroclastRuntimeController {
       const blendSeconds = isLocomotionTransition
         ? 0.22
         : THREE.MathUtils.clamp(effectiveClipDuration * (loop ? 0.22 : 0.18), 0.09, 0.18);
-      next.crossFadeFrom(previous, blendSeconds, false);
+      next.crossFadeFrom(previous, Math.min(blendSeconds, maxBlend), false);
     }
     this.currentAction = next;
     this.currentKey = name;
@@ -361,22 +368,13 @@ export class PyroclastRuntimeController {
 
     if (frame.attackActive) {
       this.jumpTakeoffActive = false;
-      let attackName: string;
-      if (frame.specialActive) {
-        attackName = frame.moveLabel.toLowerCase().includes('erupción')
-          ? 'Pyroclast_Special_Tectonic_Eruption'
-          : 'Pyroclast_Special_Magma_Meteor';
-      } else {
-        attackName = clipNameForAttack(frame.attackPose);
+      const suffix = frame.attackClip ?? clipNameForAttack(frame.attackPose).replace('Pyroclast_', '');
+      const attackName = `Pyroclast_${suffix}`;
+      if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
+        const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
+        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay);
       }
-      const restarted = frame.attackProgress + 0.18 < this.attackProgressPrevious;
-      if (this.currentKey !== attackName || restarted) {
-        const clip = this.clips.get(attackName);
-        const nominal = clip?.duration ?? 0.72;
-        const desiredDuration = THREE.MathUtils.clamp(frame.attackDuration * 1.08, 0.28, nominal);
-        const rate = nominal / Math.max(0.24, desiredDuration);
-        this.play(attackName, false, rate, true);
-      }
+      this.lastAttackSequence = frame.attackSequence;
       this.attackProgressPrevious = frame.attackProgress;
       return;
     }

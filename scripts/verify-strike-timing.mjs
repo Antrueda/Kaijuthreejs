@@ -1,0 +1,83 @@
+// Plays the real clips of the six kaijus and checks that damage lands when the blow is at the rival.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import ts from 'typescript';
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url));
+const js = ts.transpileModule(read('src/game/combat/strikeTiming.ts').toString(), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const { STRIKE_DELAY, SPECIAL_DELAY, HEAVY_CHARGE, planStrikeClip } =
+  await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+
+const TOLERANCE = 0.03;
+const models = {
+  Pyroclast: 'pyroclast/pyroclast_optimized.glb', MechaKong: 'mecha_kong/mecha_kong_runtime.glb',
+  FrostYeti: 'frost_yeti/frost_yeti_runtime.glb', BrambleTitan: 'bramble_titan/bramble_titan_runtime.glb',
+  CyberDrake: 'cyber_drake/cyber_drake_runtime.glb', AbyssKraken: 'abyss_kraken/abyss_kraken_runtime.glb',
+};
+const hands = ['Hand.L', 'Hand.R'];
+const moves = [
+  ['Attack_Jab', 0.2, STRIKE_DELAY.jab, hands], ['Attack_Claw_Cross', 0.22, STRIKE_DELAY.cross, hands],
+  ['Attack_Finisher', 0.32, STRIKE_DELAY.finisher, hands], ['Attack_Uppercut', 0.28, STRIKE_DELAY.uppercut, hands],
+  ['Attack_Tail_Sweep', 0.26, STRIKE_DELAY.sweep, ['Tail_Tip']], ['Attack_Lunge', 0.28, STRIKE_DELAY.lunge, hands],
+  ['Attack_Airspin', 0.28, STRIKE_DELAY.airspin, hands], ['Special_Magma_Meteor', 0.34, STRIKE_DELAY.meteor, hands],
+  ['Attack_Heavy_Slam', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands],
+  ['Special_Magma_Meteor', 0.4, SPECIAL_DELAY, hands],
+  // Pyroclast's heavy: the eruption comes when the raised hands slam down and back.
+  ['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands, -1],
+];
+
+/** Skeleton and clips only: Node cannot decode the textures. */
+async function loadRig(file) {
+  const glb = read(`public/assets/kaiju/${file}`);
+  const length = glb.readUInt32LE(12);
+  const gltf = JSON.parse(glb.subarray(20, 20 + length));
+  for (const node of gltf.nodes) { delete node.mesh; delete node.skin; }
+  for (const key of ['meshes', 'skins', 'materials', 'textures', 'images', 'samplers', 'extensionsUsed', 'extensionsRequired']) delete gltf[key];
+  // GLTFLoader only needs fetch for external buffers, so rebuild a binary file.
+  const json = Buffer.from(JSON.stringify(gltf).padEnd(Math.ceil((JSON.stringify(gltf).length + 4) / 4) * 4));
+  const header = Buffer.from(glb.subarray(0, 20));
+  header.writeUInt32LE(20 + json.length + glb.length - 20 - length, 8);
+  header.writeUInt32LE(json.length, 12);
+  const file2 = Buffer.concat([header, json, glb.subarray(20 + length)]);
+  return new GLTFLoader().parseAsync(file2.buffer.slice(file2.byteOffset, file2.byteOffset + file2.length), '');
+}
+
+let worst = 0;
+const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) => {
+  const { scene, animations } = await loadRig(file);
+  const out = [];
+  for (const [suffix, duration, delay, limbs, side = 1] of moves) {
+    const clip = animations.find((c) => c.name.endsWith(suffix));
+    const bones = limbs.map((name) => scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)));
+    const mixer = new THREE.AnimationMixer(scene);
+    mixer.clipAction(clip).play();
+    const p = new THREE.Vector3();
+    const samples = 240;
+    // The blow is "at the rival" while its striking limb is within 15 % of its furthest reach.
+    const tracks = bones.map(() => []);
+    for (let i = 0; i <= samples; i += 1) {
+      mixer.setTime(Math.min(clip.duration - 1e-4, (i / samples) * clip.duration));
+      scene.updateMatrixWorld(true);
+      bones.forEach((b, k) => { b.getWorldPosition(p); tracks[k].push(p.z * side); });
+    }
+    mixer.uncacheRoot(scene);
+    const { rate, contact } = planStrikeClip(suffix, clip.duration, duration, delay);
+    let gap = Infinity;
+    for (const t of tracks) {
+      const max = Math.max(...t), min = Math.min(...t);
+      const near = t.flatMap((v, i) => (v >= max - 0.15 * (max - min) ? [(i / samples) * clip.duration] : []));
+      gap = Math.min(gap, ...near.map((s) => Math.abs(s - contact) / rate));
+    }
+    out.push([suffix, gap]);
+  }
+  return [kaiju, out];
+}));
+for (const [kaiju, out] of rows) for (const [suffix, gap] of out) {
+  worst = Math.max(worst, gap);
+  assert.ok(gap <= TOLERANCE, `${kaiju} ${suffix}: el daño y el golpe visible difieren ${gap.toFixed(3)} s`);
+}
+console.log(`Golpes sincronizados OK: ${rows.length} kaijus, ${moves.length} golpes, diferencia máxima ${worst.toFixed(3)} s.`);
