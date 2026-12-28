@@ -10,6 +10,8 @@ export interface KaijuMoves {
   heavyClip: string | null;
   specialClip: string;
   ultimateClip: string | null;
+  /** How far the ultimate hits, in metres; its shock ring grows to the same size. */
+  ultimateReach: number;
   /** How far an overloaded (shock) rival can be pulled into a grab; 0 if it cannot. */
   magneticReach: number;
   /** How far the heavy blow catches rivals and hauls them in; 0 if it does not. Inked rivals are caught from further. */
@@ -30,20 +32,20 @@ export interface KaijuMoves {
 }
 
 const SHARED: KaijuMoves = {
-  speed: 1, damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, magneticReach: 0,
+  speed: 1, damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, ultimateReach: 9, magneticReach: 0,
   pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false, glideTime: 0, overdrive: false, heat: false,
   rootReach: 0,
 };
 
 const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
-  pyroclast: { speed: 0.85, damage: 1.25, heavyClip: 'Special_Tectonic_Eruption', ultimateClip: 'Ultimate', heat: true },
+  pyroclast: { speed: 0.85, damage: 1.25, heavyClip: 'Special_Tectonic_Eruption', ultimateClip: 'Ultimate', ultimateReach: 9.5, heat: true },
   // Hits harder but shorter: rivals that keep away are its weak point.
   mecha_kong: {
     damage: 1.05, reach: 0.95, specialClip: 'Special_Tesla', ultimateClip: 'Ultimate', magneticReach: 14,
   },
   // Whips reach far but hurt less: it wins by dragging rivals in and wearing them down.
   abyss_kraken: {
-    speed: 1.05, damage: 0.9, reach: 1.3, ultimateClip: 'Ultimate', pullReach: 7.5, inkedPullReach: 11, squeeze: 3,
+    speed: 1.05, damage: 0.9, reach: 1.3, ultimateClip: 'Ultimate', ultimateReach: 10, pullReach: 7.5, inkedPullReach: 11, squeeze: 3,
   },
   // Fast and light: it lives in the air, and must land many small cuts.
   cyber_drake: {
@@ -52,7 +54,7 @@ const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
   // Slow and heavy: it plants itself, poisons and holds rivals instead of chasing them.
   bramble_titan: { speed: 0.8, damage: 1.15, reach: 1.1, ultimateClip: 'Ultimate', rootReach: 9 },
   // Slow to start: it needs three cold hits before the big one.
-  frost_yeti: { speed: 0.85, damage: 0.82, reach: 0.95, ultimateClip: 'Ultimate', frost: true },
+  frost_yeti: { speed: 0.85, damage: 0.82, reach: 0.95, ultimateClip: 'Ultimate', ultimateReach: 9.5, frost: true },
 };
 
 export function getKaijuMoves(speciesId: KaijuSpecies['speciesId']): KaijuMoves {
