@@ -10,7 +10,7 @@ const references = [
   'docs/references/pyroclast_rubble_throw_reference_user.webp',
 ];
 const checks = [
-  ['runtime loads the refined flexible Pyroclast GLB', runtime.includes('pyroclast_stage11f_11i4_flexible.glb')],
+  ['runtime loads the refined flexible Pyroclast GLB', runtime.includes('pyroclast_optimized.glb')],
   ['character grip samples the palm surface beyond wrist origin', engine.includes('_characterGripPalmOffset = new THREE.Vector3(0, -0.015, 0.14)') && engine.includes('getCharacterGripHandPose')],
   ['classic surface tether updates after current animation pose', engine.includes('this.syncClassicCharacterGrip(f);') && engine.includes('AFTER the current visible animation pose')],
   ['rubble throw starts as a staged attached prop instead of immediate projectile', engine.includes('f.rubbleThrowPending = true;') && engine.includes('f.attackAnimDuration = 0.72;')],

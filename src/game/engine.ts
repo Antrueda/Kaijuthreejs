@@ -10,6 +10,7 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
+import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
@@ -452,7 +453,9 @@ interface FloatingDamageEntity {
 }
 
 interface ParticleEntity {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  color: THREE.Color;
+  isDebris: boolean;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   life: number;
@@ -498,7 +501,8 @@ interface AfterimageEntity {
 }
 
 interface DebrisChunkEntity {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  color: THREE.Color;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   settled: boolean;
@@ -596,6 +600,7 @@ export class KaijuArenaEngine {
   private studioEnvMap: THREE.Texture | null = null;
   private cubeRenderTarget!: THREE.WebGLCubeRenderTarget;
   private cubeCamera!: THREE.CubeCamera;
+  private reflectionFace = -1;
   private envRefreshTimer = 0;
 
   private frameId = 0;
@@ -666,6 +671,7 @@ export class KaijuArenaEngine {
   private secondaryMotionQualityScale = 1;
   private frameTimeAverage = 16.7;
   private slowFrameDuration = 0;
+  private qualityRestoreDelay = 8;
   private stableFrameDuration = 0;
   private adaptiveQualityLabelTimer = 0;
   private visualBudgetTimer = 0;
@@ -723,6 +729,9 @@ export class KaijuArenaEngine {
   private groundDecals: GroundDecalEntity[] = [];
   private afterimages: AfterimageEntity[] = [];
   private debrisChunks: DebrisChunkEntity[] = [];
+  private sparkInstances!: InstancedEffect;
+  private shardInstances!: InstancedEffect;
+  private chunkInstances!: InstancedEffect;
   private orbitalBeams: OrbitalBeamEntity[] = [];
 
   private hazardTex!: THREE.CanvasTexture;
@@ -750,6 +759,8 @@ export class KaijuArenaEngine {
   private webglError: string | null = null;
   private impactDebugEnabled = false;
   private impactDebugHud: HTMLDivElement | null = null;
+  private perfHud: HTMLDivElement | null = null;
+  private perfFrames: number[] = [];
   private impactDebugLastLabel = 'Sin impactos registrados';
 
   constructor(
@@ -1065,6 +1076,9 @@ export class KaijuArenaEngine {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // tick() asks for one update per frame, shared by the water reflection and the final image.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.info.autoReset = false;
 
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
@@ -1096,6 +1110,7 @@ export class KaijuArenaEngine {
     this.reflectCam = new THREE.PerspectiveCamera(48, width / height, 0.1, 420);
 
     this.camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 420);
+    this.camera.layers.enable(EFFECTS_LAYER);
     this.camera.position.set(0, 18, 34);
     this.camera.lookAt(0, 2, 0);
     _camCurrentLook.set(0, 2, 0);
@@ -1139,6 +1154,14 @@ export class KaijuArenaEngine {
     this.sharedDecalGeo = new THREE.PlaneGeometry(1.0, 1.0);
     this.sharedAfterimageGeo = new THREE.CapsuleGeometry(0.72, 1.75, 4, 8);
     this.sharedChunkGeo = new THREE.DodecahedronGeometry(0.36, 0);
+
+    // Unlit and brighter than the source colour, matching the former emissive sparks.
+    this.sparkInstances = new InstancedEffect(this.sharedSparkGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.6, 1.6) }), 220);
+    this.shardInstances = new InstancedEffect(this.sharedDebrisGeo, new THREE.MeshStandardMaterial({ roughness: 0.86 }), 220);
+    this.chunkInstances = new InstancedEffect(this.sharedChunkGeo, new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.14 }), 80);
+    this.chunkInstances.mesh.castShadow = !this.isSoftwareGl;
+    this.chunkInstances.mesh.receiveShadow = true;
+    this.scene.add(this.sparkInstances.mesh, this.shardInstances.mesh, this.chunkInstances.mesh);
   }
 
   private getActiveEnvMap(): THREE.Texture | null {
@@ -1227,8 +1250,29 @@ export class KaijuArenaEngine {
     capMat.dispose();
   }
 
+  /** Renders one cube face per frame, so a refresh never lands on a single frame. */
+  private stepDynamicReflections(): void {
+    if (this.reflectionFace < 0 || this.isSoftwareGl || !this.renderer) return;
+    const target = this.cubeRenderTarget;
+    const isLastFace = this.reflectionFace === 5;
+    const fighters = this.getAllFighters();
+    const wasVisible = fighters.map((f) => f.rig.root.visible);
+    for (const f of fighters) f.rig.root.visible = false;
+    const previousTarget = this.renderer.getRenderTarget();
+    target.texture.generateMipmaps = isLastFace;
+    this.renderer.setRenderTarget(target, this.reflectionFace);
+    this.renderer.render(this.scene, this.cubeCamera.children[this.reflectionFace] as THREE.PerspectiveCamera);
+    this.renderer.setRenderTarget(previousTarget);
+    target.texture.generateMipmaps = true;
+    if (isLastFace) target.texture.needsPMREMUpdate = true;
+    fighters.forEach((f, i) => { f.rig.root.visible = wasVisible[i]; });
+    this.reflectionFace = isLastFace ? -1 : this.reflectionFace + 1;
+  }
+
+  /** Full refresh for arena or fighter changes; during a match stepDynamicReflections spreads the cost. */
   private refreshDynamicReflections(): void {
     if (this.isSoftwareGl || !this.renderer || this.disposed) return;
+    this.reflectionFace = -1;
     if (this.player) this.player.rig.root.visible = false;
     if (this.enemy) this.enemy.rig.root.visible = false;
     this.cubeCamera.update(this.renderer, this.scene);
@@ -2369,6 +2413,39 @@ export class KaijuArenaEngine {
     );
   };
 
+  private handlePerfHudHotkey = (event: KeyboardEvent): void => {
+    if (event.code !== 'F4' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (this.perfHud) {
+      this.perfHud.remove();
+      this.perfHud = null;
+      return;
+    }
+    const hud = document.createElement('div');
+    hud.style.cssText = 'position:absolute;left:12px;top:64px;z-index:30;padding:9px 12px;border-radius:8px;' +
+      'background:rgba(3,10,20,0.88);color:#e5f3ff;font:600 12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-line;pointer-events:none';
+    this.container.appendChild(hud);
+    this.perfHud = hud;
+    this.perfFrames = [];
+  };
+
+  /** Uses the raw timestamps: realDelta is clamped and would hide the worst frames. */
+  private updatePerfHud(frameMs: number): void {
+    const { calls, triangles } = this.renderer.info.render;
+    this.renderer.info.reset();
+    if (!this.perfHud) return;
+    this.perfFrames.push(frameMs);
+    const total = this.perfFrames.reduce((sum, ms) => sum + ms, 0);
+    if (total < 500) return;
+    this.perfHud.textContent = [
+      `FPS ${Math.round((this.perfFrames.length * 1000) / total)} · peor fotograma ${Math.max(...this.perfFrames).toFixed(0)} ms`,
+      `Dibujos ${calls} · triángulos ${Math.round(triangles / 1000)} mil`,
+      `Calidad ${this.adaptiveQualityLevel}/2 · efectos ${this.particles.length + this.smokeSprites.length + this.debrisChunks.length}`,
+      'F4 para ocultar',
+    ].join('\n');
+    this.perfFrames = [];
+  }
+
   private updateImpactDebugHud(): void {
     if (!this.impactDebugHud || !this.impactDebugEnabled) return;
     this.impactDebugHud.textContent = [
@@ -2399,6 +2476,7 @@ export class KaijuArenaEngine {
     this.renderer?.domElement.addEventListener('webglcontextlost', this.handleWebGLContextLost);
     this.renderer?.domElement.addEventListener('webglcontextrestored', this.handleWebGLContextRestored);
     window.addEventListener('keydown', this.handleImpactDebugHotkey);
+    window.addEventListener('keydown', this.handlePerfHudHotkey);
     this.createImpactDebugHud();
     this.detachInput = this.inputManager.attach(this.container);
   }
@@ -2435,21 +2513,16 @@ export class KaijuArenaEngine {
     const available = Math.max(0, 220 - this.particles.length);
     const spawnCount = Math.min(qualityCount, available);
     for (let i = 0; i < spawnCount; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: isDebris ? 0x000000 : colorHex,
-        emissiveIntensity: isDebris ? 0 : 1.1,
-        roughness: isDebris ? 0.86 : 0.32,
-      });
-      const mesh = new THREE.Mesh(isDebris ? this.sharedDebrisGeo : this.sharedSparkGeo, mat);
+      const mesh = new THREE.Object3D();
       mesh.position.copy(pos);
       const angle = Math.random() * Math.PI * 2;
       const elev = Math.random() * 0.85 + 0.15;
       const spd = speed * (0.45 + Math.random() * 0.85);
       const vel = new THREE.Vector3(Math.cos(angle) * spd, elev * spd, Math.sin(angle) * spd);
-      this.scene.add(mesh);
       this.particles.push({
         mesh,
+        color: new THREE.Color(colorHex),
+        isDebris,
         vel,
         rotVel: new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9),
         life: 0,
@@ -2472,6 +2545,7 @@ export class KaijuArenaEngine {
     const mesh = new THREE.Mesh(this.sharedRingGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(pos.x, Math.max(0.12, pos.y + 0.4), pos.z);
+    mesh.layers.set(EFFECTS_LAYER);
     this.scene.add(mesh);
     this.shockRings.push({ mesh, life: 0, maxLife: duration, maxScale });
   }
@@ -2496,6 +2570,7 @@ export class KaijuArenaEngine {
     mesh.position.set(pos.x, pos.y + 1.45, pos.z);
     mesh.rotation.set(-Math.PI * 0.5 + tiltX, yaw + Math.PI * 0.5, (Math.random() - 0.5) * 0.4);
     mesh.scale.setScalar(scale * 0.7);
+    mesh.layers.set(EFFECTS_LAYER);
     this.scene.add(mesh);
     this.trailArcs.push({
       mesh,
@@ -2584,6 +2659,7 @@ export class KaijuArenaEngine {
     mesh.rotation.y = f.yaw;
     const s = f.rig.root.scale;
     mesh.scale.set(s.x * 1.05, s.y * 1.05, s.z * 0.95);
+    mesh.layers.set(EFFECTS_LAYER);
     this.scene.add(mesh);
     this.afterimages.push({ mesh, life: 0, maxLife: 0.28 });
     while (this.afterimages.length > 24) {
@@ -2596,22 +2672,13 @@ export class KaijuArenaEngine {
   }
 
   private clearDebrisChunks(): void {
-    for (const c of this.debrisChunks) {
-      this.scene.remove(c.mesh);
-      (c.mesh.material as THREE.Material).dispose();
-    }
     this.debrisChunks = [];
   }
 
   private spawnBouncingDebris(pos: THREE.Vector3, colorHex: number, count = 6): void {
     const cap = Math.min(this.isSoftwareGl ? Math.min(count, 4) : count, Math.ceil(count * this.getVisualQualityScale()), Math.max(0, 80 - this.debrisChunks.length));
     for (let i = 0; i < cap; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: 0.88,
-        metalness: 0.14,
-      });
-      const mesh = new THREE.Mesh(this.sharedChunkGeo, mat);
+      const mesh = new THREE.Object3D();
       const scale = 0.65 + Math.random() * 1.15;
       mesh.scale.set(scale * (0.85 + Math.random() * 0.4), scale * 0.72, scale * (0.8 + Math.random() * 0.45));
       mesh.position.set(
@@ -2619,13 +2686,11 @@ export class KaijuArenaEngine {
         Math.max(0.8, pos.y + Math.random() * 1.8),
         pos.z + (Math.random() - 0.5) * 2.2
       );
-      mesh.castShadow = !this.isSoftwareGl;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
       const angle = Math.random() * Math.PI * 2;
       const spd = 4.2 + Math.random() * 7.8;
       this.debrisChunks.push({
         mesh,
+        color: new THREE.Color(colorHex),
         vel: new THREE.Vector3(Math.cos(angle) * spd, 6.2 + Math.random() * 7.5, Math.sin(angle) * spd),
         rotVel: new THREE.Vector3(
           (Math.random() - 0.5) * 9,
@@ -2635,13 +2700,7 @@ export class KaijuArenaEngine {
         settled: false,
       });
     }
-    while (this.debrisChunks.length > 45) {
-      const old = this.debrisChunks.shift();
-      if (old) {
-        this.scene.remove(old.mesh);
-        (old.mesh.material as THREE.Material).dispose();
-      }
-    }
+    while (this.debrisChunks.length > 45) this.debrisChunks.shift();
   }
 
   private pushWaterRipple(x: number, z: number, strength = 1.0): void {
@@ -2677,6 +2736,7 @@ export class KaijuArenaEngine {
         pos.z + (Math.random() - 0.5) * 2.2
       );
       sprite.scale.setScalar(scaleStart * (0.8 + Math.random() * 0.45));
+      sprite.layers.set(EFFECTS_LAYER);
       this.scene.add(sprite);
       this.smokeSprites.push({
         sprite,
@@ -2714,6 +2774,7 @@ export class KaijuArenaEngine {
     const mesh = new THREE.Mesh(this.sharedHazeGeo, mat);
     mesh.position.set(pos.x, Math.max(size * 0.42, pos.y + size * 0.36), pos.z);
     mesh.scale.set(size, size * 1.15, 1);
+    mesh.layers.set(EFFECTS_LAYER);
     this.scene.add(mesh);
     this.heatHazeMeshes.push({
       mesh,
@@ -2762,6 +2823,7 @@ export class KaijuArenaEngine {
       );
       const s0 = 0.65 + Math.random() * 0.6;
       sprite.scale.setScalar(s0);
+      sprite.layers.set(EFFECTS_LAYER);
       this.scene.add(sprite);
       this.smokeSprites.push({
         sprite,
@@ -8064,7 +8126,8 @@ export class KaijuArenaEngine {
     this.frameTimeAverage = THREE.MathUtils.lerp(this.frameTimeAverage, frameMs, 0.08);
     this.adaptiveQualityLabelTimer = Math.max(0, this.adaptiveQualityLabelTimer - realDelta);
 
-    if (this.frameTimeAverage > 33) {
+    // Below about 45 FPS the player already feels it.
+    if (this.frameTimeAverage > 22) {
       this.slowFrameDuration += realDelta;
       this.stableFrameDuration = 0;
     } else if (this.frameTimeAverage < 19) {
@@ -8078,13 +8141,15 @@ export class KaijuArenaEngine {
     // Hysteresis prevents quality from oscillating during short bursts.
     if (this.slowFrameDuration >= 2.5 && this.adaptiveQualityLevel > 0) {
       this.adaptiveQualityLevel = (this.adaptiveQualityLevel - 1) as 0 | 1 | 2;
+      // Wait longer after each drop so the level does not bounce up and down.
+      this.qualityRestoreDelay = Math.min(64, this.qualityRestoreDelay * 2);
       this.slowFrameDuration = 0;
       this.stableFrameDuration = 0;
       this.adaptiveQualityLabelTimer = 3;
       this.applyAdaptiveRendererSettings();
       console.warn(`[Kaiju Brawler] Calidad adaptativa reducida a nivel ${this.adaptiveQualityLevel}. Frame medio: ${this.frameTimeAverage.toFixed(1)} ms. Efectos: partículas=${this.particles.length}, humo=${this.smokeSprites.length}, proyectiles=${this.projectiles.length}, escombros=${this.debrisChunks.length}.`);
       this.pruneVisualEffectsToBudget();
-    } else if (this.stableFrameDuration >= 8 && this.adaptiveQualityLevel < 2) {
+    } else if (this.stableFrameDuration >= this.qualityRestoreDelay && this.adaptiveQualityLevel < 2) {
       this.adaptiveQualityLevel = (this.adaptiveQualityLevel + 1) as 0 | 1 | 2;
       this.stableFrameDuration = 0;
       this.adaptiveQualityLabelTimer = 3;
@@ -8100,15 +8165,23 @@ export class KaijuArenaEngine {
     }
   }
 
+  private syncInstancedEffects(): void {
+    this.sparkInstances.begin();
+    this.shardInstances.begin();
+    this.chunkInstances.begin();
+    for (const p of this.particles) (p.isDebris ? this.shardInstances : this.sparkInstances).push(p);
+    for (const c of this.debrisChunks) this.chunkInstances.push(c);
+    this.sparkInstances.commit();
+    this.shardInstances.commit();
+    this.chunkInstances.commit();
+  }
+
   private pruneVisualEffectsToBudget(): void {
     const scale = this.adaptiveQualityLevel === 0 ? 0.45 : this.adaptiveQualityLevel === 1 ? 0.7 : 1;
     const trim = <T,>(items: T[], base: number, cleanup: (item: T) => void) =>
       this.trimOldest(items, Math.max(4, Math.floor(base * scale)), cleanup);
 
-    trim(this.particles, 220, (p) => {
-      this.scene.remove(p.mesh);
-      (p.mesh.material as THREE.Material).dispose();
-    });
+    trim(this.particles, 220, () => {});
     trim(this.shockRings, 32, (r) => {
       this.scene.remove(r.mesh);
       (r.mesh.material as THREE.Material).dispose();
@@ -8125,10 +8198,7 @@ export class KaijuArenaEngine {
       this.scene.remove(ghost.mesh);
       (ghost.mesh.material as THREE.Material).dispose();
     });
-    trim(this.debrisChunks, 80, (chunk) => {
-      this.scene.remove(chunk.mesh);
-      (chunk.mesh.material as THREE.Material).dispose();
-    });
+    trim(this.debrisChunks, 80, () => {});
     trim(this.trailArcs, 36, (arc) => {
       this.scene.remove(arc.mesh);
       arc.mesh.geometry.dispose();
@@ -8173,8 +8243,6 @@ export class KaijuArenaEngine {
       const p = this.particles[i];
       p.life += dt;
       if (p.life >= p.maxLife) {
-        this.scene.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -8290,6 +8358,7 @@ export class KaijuArenaEngine {
         c.settled = true;
       }
     }
+    this.syncInstancedEffects();
 
     // Update orbital laser relic beams
     for (let i = this.orbitalBeams.length - 1; i >= 0; i--) {
@@ -8704,6 +8773,7 @@ export class KaijuArenaEngine {
 
   private tick = (now = performance.now()): void => {
     if (this.disposed || !this.renderer) return;
+    this.updatePerfHud(now - this.lastTimestamp);
     const realDelta = Math.min(0.05, Math.max(0.001, (now - this.lastTimestamp) / 1000));
     this.lastTimestamp = now;
     this.elapsedClock += realDelta;
@@ -8911,8 +8981,9 @@ export class KaijuArenaEngine {
       this.envRefreshTimer += realDelta;
       if (!this.isSoftwareGl && this.envRefreshTimer >= 1.8) {
         this.envRefreshTimer = 0;
-        this.refreshDynamicReflections();
+        this.reflectionFace = 0;
       }
+      this.stepDynamicReflections();
     } else {
       this.inputManager.endFrame();
       if (this.phase === 'select' && this.lobbyScreen === 'fighters') {
@@ -8942,6 +9013,7 @@ export class KaijuArenaEngine {
       this.updateEffects(dt, realDelta);
       this.updateImpactDebugVisuals(realDelta);
       this.updateCamera(realDelta);
+      this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
       this.renderWaterPlanarReflection();
       this.renderer.render(this.scene, this.camera);
     }
@@ -8971,7 +9043,13 @@ export class KaijuArenaEngine {
     window.removeEventListener('error', this.handleRuntimeError);
     window.removeEventListener('unhandledrejection', this.handleUnhandledRejection);
     window.removeEventListener('keydown', this.handleImpactDebugHotkey);
+    window.removeEventListener('keydown', this.handlePerfHudHotkey);
     this.impactDebugHud?.remove();
+    this.perfHud?.remove();
+    this.perfHud = null;
+    this.sparkInstances?.dispose();
+    this.shardInstances?.dispose();
+    this.chunkInstances?.dispose();
     this.impactDebugHud = null;
     this.renderer?.domElement.removeEventListener('webglcontextlost', this.handleWebGLContextLost);
     this.renderer?.domElement.removeEventListener('webglcontextrestored', this.handleWebGLContextRestored);
