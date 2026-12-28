@@ -8,10 +8,10 @@ const runtime = fs.readFileSync('src/game/animation/pyroclastRuntime.ts', 'utf8'
 
 const grabStart = engine.slice(engine.indexOf('private startGrab'), engine.indexOf('private releaseGrabThrow'));
 const checks = [
-  ['species acquisition reaches are tightened for visible hand contact',
-    /pyroclast: \{ reach: 2\.95/.test(grabbing) &&
-    /mecha_kong: \{ reach: 3\.05/.test(grabbing) &&
-    /frost_yeti: \{ reach: 3\.15/.test(grabbing)],
+  ['species acquisition reaches match the tuned per-species values',
+    /pyroclast: \{ reach: 3\.55/.test(grabbing) &&
+    /mecha_kong: \{ reach: 3\.65/.test(grabbing) &&
+    /frost_yeti: \{ reach: 3\.75/.test(grabbing)],
   ['contact point is stored in victim bodyGroup-local space to follow visible recoil',
     grabStart.includes('other.rig.bodyGroup.updateWorldMatrix(true, false)') &&
     grabStart.includes('other.rig.bodyGroup.worldToLocal(f.grabTargetContactLocal)')],

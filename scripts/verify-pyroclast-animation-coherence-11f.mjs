@@ -113,7 +113,7 @@ for (const name of ['Shoulder.L', 'Shoulder.R', 'Hip.L', 'Finger3.R', 'Tail_Tip'
 const runtime = read('src/game/animation/pyroclastRuntime.ts');
 const manifest = read('src/game/models/pyroclastAnimationManifest.ts');
 const production = read('src/game/models/productionAssetManifest.ts');
-assert.ok(runtime.includes('pyroclast_stage11f_coherent_runtime.glb'), 'El runtime no carga el GLB 11F.');
+assert.ok(runtime.includes('pyroclast_stage11f_11i4_flexible.glb'), 'El runtime no carga el GLB 11F.');
 assert.ok(runtime.includes('getPerformanceOverlayStrength') && runtime.includes('applyPyroclastPerformance(\n      this.bones,'), 'El overlay coordinado debe alcanzar toda la cadena corporal.');
 assert.ok(runtime.includes('this.capturePreOverlayPose()') && runtime.includes('this.restorePreOverlayPose()'), 'El overlay completo debe reconstruirse desde la pose base para evitar acumulación.');
 assert.ok(runtime.includes('this.currentAction?.setEffectiveTimeScale(') && runtime.includes('foot cadence follows real movement speed'), 'El tiempo del ciclo de marcha debe actualizarse con la velocidad real, sin reiniciar el clip.');

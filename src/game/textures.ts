@@ -261,7 +261,7 @@ export function createArenaFloorPBR(
       }
     }
     ctx.putImageData(img, 0, 0);
-  } else {
+  } else if (biome === 'farm') {
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const i = y * size + x;

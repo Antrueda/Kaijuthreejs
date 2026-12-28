@@ -22,8 +22,9 @@ check('Jolt pinned to 1.1.2 in package.json', pkg.dependencies?.['jolt-physics']
 check('package lock root dependency matches package.json', lock.packages?.['']?.dependencies?.['jolt-physics'] === '1.1.2');
 check('package lock contains exact Jolt release', lock.packages?.['node_modules/jolt-physics']?.version === '1.1.2');
 check('Official package root entrypoint is lazy loaded', bridge.includes("import('jolt-physics')"));
-check('Jolt requires development build, environment gate and lab URL opt-in', engine.includes("get('joltPhysics') === 'lab'") && engine.includes("VITE_ENABLE_JOLT_LAB === 'true'") && engine.includes('import.meta.env.DEV') && engine.includes('this.isJoltPrototypeExplicitlyEnabled() && !this.isMultiFighterMode()'));
-check('Jolt still restricted to Pyroclast / Mecha-Kong test pair', engine.includes("selectedPair.has('pyroclast')") && engine.includes("selectedPair.has('mecha_kong')"));
+check('Jolt requires development build, environment gate and lab URL opt-in', engine.includes("get('joltPhysics') === 'lab'") && engine.includes("VITE_ENABLE_JOLT_LAB === 'true'") && engine.includes('import.meta.env.DEV') && engine.includes('!this.isJoltPrototypeExplicitlyEnabled() || this.isMultiFighterMode()) return false'));
+const eligibility = engine.slice(engine.indexOf('private isJoltTestPairSelected'), engine.indexOf('private refreshJoltPrototypeForSelection'));
+check('Jolt lab accepts all six species and checks both fighters', ['pyroclast', 'mecha_kong', 'frost_yeti', 'bramble_titan', 'cyber_drake', 'abyss_kraken'].every((id) => eligibility.includes(`'${id}'`)) && eligibility.includes('eligible.has(this.selectedPlayerId) && eligible.has(this.selectedEnemyId)'));
 check('default matches keep classic grab fallback', engine.includes('Jolt no está disponible; se mantiene el agarre clásico'));
 check('Jolt lab is disabled unless the explicit Vite environment flag is true', env.includes('VITE_ENABLE_JOLT_LAB?: string') && engine.includes("import.meta.env.VITE_ENABLE_JOLT_LAB === 'true'"));
 check('PointConstraint uses two world-space RVec3 anchors', bridge.includes('new Jolt.RVec3(worldPoint.x, worldPoint.y, worldPoint.z)') && bridge.includes('settings.mPoint1 = point1') && bridge.includes('settings.mPoint2 = point2'));

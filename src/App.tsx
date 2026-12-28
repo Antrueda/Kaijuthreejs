@@ -125,6 +125,14 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Series modes overwrite the engine's rival, arena and difficulty; restore the menu's choice.
+  useEffect(() => {
+    if (snap?.phase !== 'select') return;
+    engineRef.current?.setSelection(playerId, enemyId, mutation, arenaId, playerSkinId);
+    engineRef.current?.setCpuDifficulty(cpuDifficulty);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap?.phase]);
+
   const persistSettings = (
     audio: AudioSettings,
     keys: KeyBindings,
