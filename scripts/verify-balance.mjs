@@ -23,6 +23,6 @@ assert.match(special, /const tuning = getKaijuAbilityProfile/);
 for (const field of ['projectileSpeed', 'verticalSpeed', 'gravityScale', 'damage', 'knockback', 'shieldMult', 'radius', 'lifetime']) {
   assert.ok(special.includes(`tuning.${field}`), `engine.ts no consume tuning.${field}`);
 }
-assert.match(special, /angles = \[-0\.11, 0\.11\]/, 'Cyber Drake debe mantener sus dos orbes');
+assert.match(special, /projectileCount === 2;[\s\S]*\[-0\.11, 0\.11\]/, 'Cyber Drake debe mantener sus dos orbes');
 
 console.log('Balance OK: 6 perfiles completos, rangos válidos y motor conectado a los parámetros.');
