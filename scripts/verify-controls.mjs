@@ -42,4 +42,13 @@ assert.match(engine, /hitstopTimer - realDelta\);[\s\S]{0,160}inputManager\.hold
 assert.match(engine, /PARRYING && f\.guardHeld && f\.isOnFloor\) \{\s*f\.combatState = CombatState\.SHIELDING/, 'la parada pasa a escudo');
 const steering = engine.slice(engine.indexOf('private applyActionFrame('), engine.indexOf('private resolveStructureCollisions('));
 assert.doesNotMatch(steering, /\*= 0\.\d+;|lerp\([^;]*, 0\.\d+\);|diff \* 0\.|Yaw \* 0\./, 'movimiento ajustado por fotograma: usa at60()');
-console.log('Controles OK: pulsaciones en la pausa de impacto, escudo y movimiento por tiempo.');
+
+// The combo while walking: a held direction must not turn every attack into an uppercut, sweep or lunge.
+const pick = steering.match(/const picksBlow = (.*);/)?.[1];
+const tapTime = Number(engine.match(/DIRECTION_TAP_TIME = ([\d.]+)/)?.[1]);
+const picksBlow = (f) => new Function('f', 'DIRECTION_TAP_TIME', `return ${pick}`)(f, tapTime);
+assert.ok(picksBlow({ isOnFloor: true, moveHeldTime: 0.1 }), 'dirección recién pulsada: golpe direccional');
+assert.ok(!picksBlow({ isOnFloor: true, moveHeldTime: 0.4 }), 'caminando: combo');
+assert.ok(picksBlow({ isOnFloor: false, moveHeldTime: 0.4 }), 'en el aire: abajo sigue siendo el meteoro');
+for (const held of ['frame.upHeld', 'frame.downHeld', 'lateralHeld']) assert.ok(steering.includes(`picksBlow && ${held}`), held);
+console.log('Controles OK: pulsaciones en la pausa de impacto, escudo, combo al caminar y movimiento por tiempo.');

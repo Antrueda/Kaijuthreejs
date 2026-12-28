@@ -109,6 +109,10 @@ const STARTING_STOCKS = 3;
 const MAX_JUMPS = 2;
 const GRAB_HOLD_DURATION = 2.85;
 const GRAB_THROW_MIN_HOLD = 0.24;
+/** A direction pressed this recently picks the blow; held for longer the kaiju is walking, and attack gives the combo. */
+const DIRECTION_TAP_TIME = 0.2;
+/** Fighters do not block each other: a walking combo stops here instead of passing through the rival and missing. */
+const COMBO_STOP_RANGE = 2.6;
 
 const KILL_CAM_SLOW_SCALE = 0.16;
 const KILL_CAM_REAL_DURATION = 0.68;
@@ -323,6 +327,7 @@ interface FighterEntity {
   bufferedUp: boolean;
   bufferedDown: boolean;
   bufferedLateral: boolean;
+  moveHeldTime: number;
   heavyChargeTimer: number;
   meteorActive: boolean;
   attackAnimTimer: number;
@@ -1739,6 +1744,7 @@ export class KaijuArenaEngine {
       bufferedUp: false,
       bufferedDown: false,
       bufferedLateral: false,
+      moveHeldTime: 0,
       heavyChargeTimer: 0,
       meteorActive: false,
       attackAnimTimer: 0,
@@ -5941,6 +5947,7 @@ export class KaijuArenaEngine {
   private applyActionFrame(f: FighterEntity, frame: PlayerActionFrame, dt: number): void {
     f.isSprinting = false;
     const lateralHeld = frame.leftHeld || frame.rightHeld;
+    f.moveHeldTime = lateralHeld || frame.upHeld || frame.downHeld ? f.moveHeldTime + dt : 0;
 
     if (f.grabTarget) {
       f.grabUpHeld = frame.upHeld;
@@ -6094,9 +6101,10 @@ export class KaijuArenaEngine {
     ) {
       const canFireBuffered = f.attackCooldown <= 0 || f.dashCancelWindow > 0.24;
       if (frame.attackJustPressed || canFireBuffered) {
-        const useUp = frame.attackJustPressed ? frame.upHeld : f.bufferedUp;
-        const useDown = frame.attackJustPressed ? frame.downHeld : f.bufferedDown;
-        const useLat = frame.attackJustPressed ? lateralHeld : f.bufferedLateral;
+        const picksBlow = !f.isOnFloor || f.moveHeldTime <= DIRECTION_TAP_TIME;
+        const useUp = frame.attackJustPressed ? picksBlow && frame.upHeld : f.bufferedUp;
+        const useDown = frame.attackJustPressed ? picksBlow && frame.downHeld : f.bufferedDown;
+        const useLat = frame.attackJustPressed ? picksBlow && lateralHeld : f.bufferedLateral;
         f.bufferedAttack = false;
         f.bufferedUp = false;
         f.bufferedDown = false;
@@ -6166,7 +6174,12 @@ export class KaijuArenaEngine {
         const speedMultiplier = f.isSprinting ? sprintMultiplier : 1.0;
         const accel = at60(f.isOnFloor ? (f.isSprinting ? 0.42 : 0.34) : 0.34 * f.airControl, dt);
         const kitMultiplier = (f.gliding ? GLIDE_SPEED : 1) * (1 + OVERDRIVE_SPEED * f.overdrive) * (f.coolingTimer > 0 ? COOLING_SPEED : 1);
-        const targetSpeed = f.walkSpeed * speedMultiplier * slowMult * kitMultiplier;
+        const reachedRival =
+          f.comboStep > 0 && f.isOnFloor &&
+          this.getHostilesInRange(f, f.pos, COMBO_STOP_RANGE).some(
+            (o) => (o.pos.x - f.pos.x) * ix + (o.pos.z - f.pos.z) * iz > 0
+          );
+        const targetSpeed = reachedRival ? 0 : f.walkSpeed * speedMultiplier * slowMult * kitMultiplier;
         f.vel.x = THREE.MathUtils.lerp(f.vel.x, ix * targetSpeed, accel);
         f.vel.z = THREE.MathUtils.lerp(f.vel.z, iz * targetSpeed, accel);
         const targetYaw = Math.atan2(ix, iz);
