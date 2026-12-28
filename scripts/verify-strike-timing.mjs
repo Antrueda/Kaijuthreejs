@@ -30,6 +30,9 @@ const moves = [
   ['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands, -1],
 ];
 
+// Clips that only one kaiju has replace the shared ones for it.
+const own = { MechaKong: [['Special_Tesla', 0.4, SPECIAL_DELAY, hands], ['Ultimate', 0.72, 0.065, hands]] };
+
 /** Skeleton and clips only: Node cannot decode the textures. */
 async function loadRig(file) {
   const glb = read(`public/assets/kaiju/${file}`);
@@ -50,8 +53,9 @@ let worst = 0;
 const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) => {
   const { scene, animations } = await loadRig(file);
   const out = [];
-  for (const [suffix, duration, delay, limbs, side = 1] of moves) {
+  for (const [suffix, duration, delay, limbs, side = 1] of [...moves, ...(own[kaiju] ?? [])]) {
     const clip = animations.find((c) => c.name.endsWith(suffix));
+    assert.ok(clip, `${kaiju}: falta la animación ${suffix}`);
     const bones = limbs.map((name) => scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)));
     const mixer = new THREE.AnimationMixer(scene);
     mixer.clipAction(clip).play();
@@ -80,4 +84,4 @@ for (const [kaiju, out] of rows) for (const [suffix, gap] of out) {
   worst = Math.max(worst, gap);
   assert.ok(gap <= TOLERANCE, `${kaiju} ${suffix}: el daño y el golpe visible difieren ${gap.toFixed(3)} s`);
 }
-console.log(`Golpes sincronizados OK: ${rows.length} kaijus, ${moves.length} golpes, diferencia máxima ${worst.toFixed(3)} s.`);
+console.log(`Golpes sincronizados OK: ${rows.length} kaijus, ${rows.flatMap(([, out]) => out).length} golpes, diferencia máxima ${worst.toFixed(3)} s.`);

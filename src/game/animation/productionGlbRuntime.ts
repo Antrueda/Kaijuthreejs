@@ -368,7 +368,7 @@ export class ProductionGlbRuntimeController {
       const attackName = this.clip(suffix);
       if (this.currentKey !== attackName || frame.attackSequence !== this.lastAttackSequence) {
         const plan = planStrikeClip(suffix, this.clips.get(attackName)?.duration ?? 0.72, frame.attackDuration, frame.strikeDelay);
-        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay);
+        this.play(attackName, false, plan.rate, true, plan.startTime, frame.strikeDelay * 0.6);
       }
       this.lastAttackSequence = frame.attackSequence;
       this.attackProgressPrevious = frame.attackProgress;

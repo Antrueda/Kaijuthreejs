@@ -26,6 +26,8 @@ const CLIP_CONTACT: Record<string, number> = {
   Attack_Airspin: 0.4,
   Attack_Heavy_Slam: 0.41,
   Special_Magma_Meteor: 0.32,
+  Special_Tesla: 0.32,
+  Ultimate: 0.19,
   Special_Tectonic_Eruption: 0.6,
 };
 
