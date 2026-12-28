@@ -1,0 +1,46 @@
+"""Pinta el atlas de 16 ventanas (color + emision). Uso: python3 ventanas.py <carpeta de texturas>"""
+import sys, random
+from PIL import Image, ImageDraw, ImageFilter
+out = sys.argv[1]; C = 256; random.seed(7)
+col = Image.new('RGB', (C*4, C*4)); emi = Image.new('RGB', (C*4, C*4))
+LIT = {2: (255, 196, 120), 5: (190, 215, 255), 8: (255, 214, 150), 11: (255, 170, 95), 14: (205, 225, 255)}
+for i in range(16):
+    c = Image.new('RGB', (C, C)); d = ImageDraw.Draw(c); e = Image.new('RGB', (C, C)); de = ImageDraw.Draw(e)
+    base = random.uniform(.8, 1.2)
+    for y in range(C):
+        t = 1 - y / C
+        d.line([(0, y), (C, y)], fill=tuple(int(v*base) for v in (34+44*t, 44+54*t, 54+60*t)))
+    if i in LIT:
+        r, g, b = LIT[i]
+        for y in range(C):
+            k = .55 + .45 * (1 - y / C)
+            d.line([(0, y), (C, y)], fill=(int(r*k*.8), int(g*k*.8), int(b*k*.8)))
+            de.line([(0, y), (C, y)], fill=(int(r*k), int(g*k), int(b*k)))
+        for _ in range(3):                                   # muebles y siluetas a contraluz
+            x = random.randint(20, 200); w = random.randint(18, 55); h = random.randint(40, 110)
+            for q in (d, de): q.rectangle([x, C-h, x+w, C], fill=(38, 30, 26))
+        for q in (d, de): q.rectangle([50, 26, 206, 34], fill=(255, 250, 235))
+    elif i % 4 == 0:                                         # persiana
+        h = random.randint(70, 190)
+        for y in range(0, h, 12): d.rectangle([0, y, C, y+8], fill=(150, 146, 134)); d.rectangle([0, y+8, C, y+12], fill=(84, 82, 78))
+    elif i % 4 == 1:                                         # cortinas
+        w = random.randint(40, 90)
+        for x in range(0, w, 14):
+            s = random.randint(95, 135)
+            d.rectangle([x, 0, x+12, C], fill=(s, s-10, s-22)); d.rectangle([C-x-12, 0, C-x, C], fill=(s, s-10, s-22))
+    refl = Image.new('L', (C, C)); dr = ImageDraw.Draw(refl); x = random.randint(20, 150)
+    dr.polygon([(x, 0), (x+60, 0), (x-40, C), (x-100, C)], fill=46); dr.polygon([(x+78, 0), (x+92, 0), (x-8, C), (x-22, C)], fill=34)
+    c.paste((205, 225, 240), (0, 0), refl.filter(ImageFilter.GaussianBlur(3)))
+    for q, f in ((ImageDraw.Draw(c), (30, 33, 37)), (de, (0, 0, 0))):
+        q.rectangle([0, 0, C-1, C-1], outline=f, width=11); q.rectangle([C//2-4, 0, C//2+4, C], fill=f); q.rectangle([0, 70, C, 76], fill=f)
+    p = (i % 4 * C, i // 4 * C); col.paste(c, p); emi.paste(e, p)
+col.save(f'{out}/ventanas_color.png'); emi.save(f'{out}/ventanas_emision.png')
+# Fachada repetible de 16 x 16 ventanas con muro entre ellas, para la ciudad de fondo
+n, c = 16, 32; col = Image.new('RGB', (n*c, n*c), (92, 94, 100)); emi = Image.new('RGB', (n*c, n*c)); d = ImageDraw.Draw(col); e = ImageDraw.Draw(emi)
+for i in range(n):
+    d.rectangle([0, i*c, n*c, i*c+3], fill=(70, 72, 78))
+    for j in range(n):
+        q = [j*c+8, i*c+9, j*c+24, i*c+27]; on = random.random() < .13; s = random.randint(24, 46)
+        d.rectangle(q, fill=(s, s+7, s+16))
+        if on: k = random.uniform(.5, 1); f = random.choice([(255, 200, 130), (255, 220, 170), (200, 218, 255)]); f = tuple(int(v*k) for v in f); d.rectangle(q, fill=f); e.rectangle(q, fill=f)
+col.save(f'{out}/fondo_color.png'); emi.save(f'{out}/fondo_emision.png')

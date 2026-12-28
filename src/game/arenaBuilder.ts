@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { attachArenaModel } from './arenaModels';
 import { createCausticWaterMaterial, createClearcoatFlakeMaterial } from './shaders';
 import { createArenaFloorPBR, createBuildingFacadeTexture, createBuildingNormalTexture } from './textures';
 import { ArenaDefinition, ArenaStructureSpec } from './types';
@@ -33,6 +34,8 @@ export interface BuiltStructure {
   rubbleChunksLeft: number;
   rubbleBeacon: THREE.Mesh;
   shakeTimer: number;
+  /** Blender models for damage levels 0, 1 and 2, once loaded. */
+  stages: THREE.Object3D[] | null;
 }
 
 export interface WaterSurfaceInfo {
@@ -44,11 +47,13 @@ export interface WaterSurfaceInfo {
 export interface BuiltBiome {
   root: THREE.Group;
   structures: BuiltStructure[];
-  reflectiveMaterials: THREE.MeshPhysicalMaterial[];
+  reflectiveMaterials: THREE.MeshStandardMaterial[];
   waterMeshes: WaterSurfaceInfo[];
   weatherLabel: string;
   pushWaterRipple: (x: number, z: number, strength?: number) => void;
   updateAmbient: (time: number, dt: number) => void;
+  /** Resolves when the arena's Blender models are in place; null without them. */
+  modelReady: Promise<void> | null;
   dispose: () => void;
 }
 
@@ -87,7 +92,9 @@ export function buildArenaBiome(
 ): BuiltBiome {
   const root = new THREE.Group();
   const structures: BuiltStructure[] = [];
-  const reflectiveMaterials: THREE.MeshPhysicalMaterial[] = [];
+  const reflectiveMaterials: THREE.MeshStandardMaterial[] = [];
+  const replacedByModel: THREE.Object3D[] = [];
+  let disposed = false;
   const waterMeshes: WaterSurfaceInfo[] = [];
   const disposables: Array<{ dispose: () => void }> = [];
   const animatedCallbacks: Array<(time: number, dt: number) => void> = [];
@@ -490,6 +497,7 @@ export function buildArenaBiome(
       rubbleChunksLeft: 3,
       rubbleBeacon,
       shakeTimer: 0,
+      stages: null,
     });
   }
 
@@ -538,6 +546,7 @@ export function buildArenaBiome(
     if (skyline.instanceColor) skyline.instanceColor.needsUpdate = true;
     skyline.computeBoundingSphere();
     root.add(skyline);
+    replacedByModel.push(skyline);
 
     // Orbiting glowing traffic lights around the outer ring
     const trafficCount = 28;
@@ -1096,6 +1105,13 @@ export function buildArenaBiome(
     }
   };
 
+  const modelReady = arena.modelUrl
+    ? attachArenaModel(arena.modelUrl, root, structures, replacedByModel, reflectiveMaterials, envMap, () => disposed).then(() => {
+        // The modelled floor takes y = 0; the box stays as the cliff underneath it.
+        ground.position.y -= 0.04;
+      })
+    : null;
+
   return {
     root,
     structures,
@@ -1103,11 +1119,13 @@ export function buildArenaBiome(
     waterMeshes,
     weatherLabel,
     pushWaterRipple,
+    modelReady,
     updateAmbient: (time: number, dt: number) => {
       currentTime = time;
       for (const fn of animatedCallbacks) fn(time, dt);
     },
     dispose: () => {
+      disposed = true;
       disposables.forEach((d) => d.dispose());
     },
   };
