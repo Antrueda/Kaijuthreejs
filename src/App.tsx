@@ -780,7 +780,7 @@ export function App() {
                   <FighterHUDCard
                     fighter={snap.player}
                     sideLabel="P1"
-                    inputLabel={snap.p1InputLabel}
+                    inputLabel={snap.introLabel ? snap.p1InputLabel : undefined}
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
                     align="left"
                     highContrast={accessibility.highContrast}
@@ -795,11 +795,13 @@ export function App() {
                           : 'CPU'
                     }
                     inputLabel={
-                      snap.gameMode === 'local_2p'
-                        ? snap.p2InputLabel
-                        : snap.gameMode === 'versus' || snap.gameMode === 'arcade'
-                          ? DIFFICULTY_LABEL[snap.cpuDifficulty]
-                          : undefined
+                      !snap.introLabel
+                        ? undefined
+                        : snap.gameMode === 'local_2p'
+                          ? snap.p2InputLabel
+                          : snap.gameMode === 'versus' || snap.gameMode === 'arcade'
+                            ? DIFFICULTY_LABEL[snap.cpuDifficulty]
+                            : undefined
                     }
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
                     align="right"
