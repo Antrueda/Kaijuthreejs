@@ -11,7 +11,7 @@ export const ABYSS_KRAKEN_RIG_METADATA = {
   stage: '13E',
   asset: '/assets/kaiju/abyss_kraken/abyss_kraken_runtime.glb',
   armature: 'AbyssKraken_Armature_13E',
-  jointCount: 40,
-  bindStrategy: 'chitin-carapace-biolum-tentacles-with-smooth-torso',
+  jointCount: 40, // shared rig; the GLB adds 50 tentacle bones that only its own clips drive
+  bindStrategy: 'smooth-muscle-body-rigid-plates-tentacle-chains',
   runtimeIntegrated: true,
 } as const;

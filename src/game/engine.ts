@@ -10,7 +10,7 @@ import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
 import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
-import { getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
+import { ABYSSAL_PULL_TIME, getKaijuMoves, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME } from './combat/kaijuMoves';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { EFFECTS_LAYER, InstancedEffect } from './render/instancedEffects';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
@@ -304,6 +304,8 @@ interface FighterEntity {
   pendingStrike: { timer: number; land: () => void } | null;
   /** Overloaded rival flying towards this fighter's hands. */
   magnetTarget: FighterEntity | null;
+  /** Rivals that Kraken's tentacles are hauling in. */
+  hauledTargets: FighterEntity[];
   /** Changes with every attack, so repeating one restarts its clip. */
   attackSequence: number;
   attackClip: string | null;
@@ -443,12 +445,14 @@ interface ProjectileEntity {
   isRubble?: boolean;
 }
 
+type StatusZoneKind = 'lava' | 'spores' | 'ink';
+
 interface StatusZoneEntity {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
   radius: number;
   owner: FighterEntity;
-  kind: 'lava' | 'spores';
+  kind: StatusZoneKind;
   life: number;
   maxLife: number;
   damageTickTimer: number;
@@ -1549,6 +1553,7 @@ export class KaijuArenaEngine {
       attackAnimTimer: 0,
       pendingStrike: null,
       magnetTarget: null,
+      hauledTargets: [],
       attackSequence: 0,
       attackClip: null,
       strikeDelay: 0,
@@ -3053,14 +3058,15 @@ export class KaijuArenaEngine {
     saveProgress(this.progress);
   }
 
-  private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: 'lava' | 'spores'): void {
+  private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: StatusZoneKind): void {
     const isLava = kind === 'lava';
+    const isInk = kind === 'ink';
     const radius = isLava ? 3.8 : 4.2;
-    const duration = isLava ? 3.5 : 3.0;
+    const duration = isLava ? 3.5 : isInk ? 4.0 : 3.0;
     const mat = new THREE.MeshBasicMaterial({
-      color: isLava ? 0xff4500 : 0x33e64d,
+      color: isLava ? 0xff4500 : isInk ? 0x2a0f52 : 0x33e64d,
       transparent: true,
-      opacity: isLava ? 0.62 : 0.42,
+      opacity: isLava ? 0.62 : isInk ? 0.7 : 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -3079,12 +3085,12 @@ export class KaijuArenaEngine {
       maxLife: duration,
       damageTickTimer: 0.2,
     });
-    this.spawnBurst(_vecA.set(pos.x, pos.y + 0.4, pos.z), isLava ? 0xff6b00 : 0x4dff6b, 10, 7, false);
+    this.spawnBurst(_vecA.set(pos.x, pos.y + 0.4, pos.z), isLava ? 0xff6b00 : isInk ? 0xa855f7 : 0x4dff6b, 10, 7, false);
     if (isLava) {
       this.spawnHeatHaze(_vecA.set(pos.x, pos.y + 0.2, pos.z), 6.2, duration, 0xff7b29, 0.85);
       this.spawnSmokePlume(_vecA.set(pos.x, pos.y + 0.4, pos.z), 0x4b5563, 4, 1.2, 4.2, 2.4, 1.4);
     } else {
-      this.spawnSmokePlume(_vecA.set(pos.x, pos.y + 0.4, pos.z), 0x4ade80, 5, 1.4, 4.6, 1.6, 1.7);
+      this.spawnSmokePlume(_vecA.set(pos.x, pos.y + 0.4, pos.z), isInk ? 0x1e1b4b : 0x4ade80, 5, 1.4, 4.6, 1.6, 1.7);
     }
   }
 
@@ -3245,6 +3251,9 @@ export class KaijuArenaEngine {
   private updateKillCam(realDelta: number): void {
     if (this.ultimateActive) {
       this.ultimateTimer += realDelta;
+      if (!this.ultimateTriggered && this.ultimateCaster?.species.speciesId === 'abyss_kraken') {
+        this.updateWhirlpool(this.ultimateCaster, realDelta);
+      }
       if (!this.ultimateTriggered && this.ultimateTimer >= 0.36 && this.ultimateCaster) {
         this.ultimateTriggered = true;
         this.executeUltimateEffect(this.ultimateCaster);
@@ -3481,7 +3490,7 @@ export class KaijuArenaEngine {
         this.registerComboHit(f);
       }
     } else if (f.species.speciesId === 'abyss_kraken') {
-      // Furia del Abismo: pulls opponent inward briefly, spawns spore clouds, shocks & poisons
+      // Furia del Abismo: the whirlpool already dragged rivals in (updateWhirlpool); now it bursts.
       this.spawnShockRing(f.pos, 0xc084fc, 15.5, 0.65);
       this.spawnShockRing(f.pos, 0x38bdf8, 10.5, 0.45);
       this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 1.6, f.pos.z), 0xc084fc, 30, 16, false);
@@ -3493,7 +3502,7 @@ export class KaijuArenaEngine {
         this.spawnStatusZone(
           _vecA.set(f.pos.x + Math.sin(ang) * 4.8, 0, f.pos.z + Math.cos(ang) * 4.8),
           f,
-          'spores'
+          'ink'
         );
       }
       this.damageNearbyProps(f.pos, 12.5, 155.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
@@ -3502,9 +3511,8 @@ export class KaijuArenaEngine {
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 30.0, 23.0, 1.44 * kbBoost, dir, f, 'Furia del Abismo', 1.8, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.45, f.pos.z), other));
-        this.applyStatusEffect(other, 'poison', 3.8);
-        this.applyStatusEffect(other, 'shock', 1.6);
+        this.applyKaijuHit(other, 33.0, 23.0, 1.44 * kbBoost, dir, f, 'Furia del Abismo', 1.8, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.45, f.pos.z), other));
+        this.applyStatusEffect(other, 'ink', 4.0, f);
         this.registerComboHit(f);
       }
     } else {
@@ -3818,6 +3826,7 @@ export class KaijuArenaEngine {
     f.attackClip = clip;
     f.strikeDelay = delay;
     f.magnetTarget = null;
+    f.hauledTargets = [];
     f.pendingStrike = land ? { timer: delay, land } : null;
   }
 
@@ -3933,21 +3942,9 @@ export class KaijuArenaEngine {
       }
       this.damageNearbyProps(hitPos, 5.2, 76.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
     } else if (f.species.speciesId === 'abyss_kraken') {
-      // Maelstrom Abisal: sweeping tentacle whirl pulling opponent inward + ink blind
-      f.currentMoveLabel = 'Maelstrom Abisal';
-      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.2, f.pos.y + 1.3, f.pos.z + fwdZ * 3.2);
-      this.spawnShockRing(hitPos, 0xc084fc, 6.6, 0.36);
-      this.spawnBurst(hitPos, 0x38bdf8, 16, 12, false);
-      this.spawnSpeciesParticles(hitPos, 'abyss_kraken', 10);
-      this.triggerImpactFlash('#c084fc');
-      for (const other of this.getHostilesInRange(f, f.pos, 6.2)) {
-        const dir = _vecC.set(fwdX * 0.72, 0.56, fwdZ * 0.72).normalize();
-        this.applyKaijuHit(other, 18.0, 17.5, 1.28 * kbBoost, dir, f, 'Maelstrom Abisal', 1.45, this.resolveFighterContact(hitPos, other));
-        this.applyStatusEffect(other, 'ink', 3.4, f);
-        this.registerComboHit(f, 18.0);
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
-      }
-      this.damageNearbyProps(hitPos, 4.8, 62.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      // Tirón Abisal: the four tentacles shoot out, close on every rival ahead and haul them in.
+      f.currentMoveLabel = 'Tirón Abisal';
+      this.startAbyssalPull(f, kbBoost, demoMult);
     } else {
       // Cyber-Drake: Corte Supersónico dashing aerial/ground plasma slash
       f.currentMoveLabel = 'Corte Supersónico';
@@ -4134,9 +4131,12 @@ export class KaijuArenaEngine {
     const moves = getKaijuMoves(f.species.speciesId);
     dmg *= moves.damage;
     range *= moves.reach;
+    f.attackCooldown /= moves.speed;
+    f.attackAnimDuration /= moves.speed;
+    f.attackAnimTimer = f.attackAnimDuration;
     f.currentMoveLabel = moveName;
     const strikeDir = launchDir.clone();
-    this.beginStrike(f, STRIKE_DELAY[f.attackPose as StrikePose], null, () => {
+    this.beginStrike(f, STRIKE_DELAY[f.attackPose as StrikePose] / moves.speed, null, () => {
       f.rig.attackFlash.visible = true;
       f.meleeActiveTimer = 0.2;
       f.meleePower = f.attackPose === 'finisher' ? 1.5 : 1.0;
@@ -4341,16 +4341,104 @@ export class KaijuArenaEngine {
     });
     f.magnetTarget = target;
     f.currentMoveLabel = 'Agarre magnético';
+    this.holdForPull(target, MAGNETIC_PULL_TIME + 0.1);
+    this.sound.playHeavyCharge();
+    this.spawnShockRing(_vecA.set(f.pos.x, f.pos.y + 1.4, f.pos.z), 0x38bdf8, 4.2, MAGNETIC_PULL_TIME);
+    this.spawnFloatingDamage(_vecA.set(target.pos.x, target.pos.y + 2.6, target.pos.z), '¡IMÁN!', '#7ce8ff');
+  }
+
+  /** Kraken's heavy: rivals ahead are caught and dragged to its feet; a guard holds its ground. */
+  private startAbyssalPull(f: FighterEntity, kbBoost: number, demoMult: number): void {
+    const { pullReach, inkedPullReach } = getKaijuMoves(f.species.speciesId);
+    const fwdX = Math.sin(f.yaw);
+    const fwdZ = Math.cos(f.yaw);
+    const front = new THREE.Vector3(f.pos.x + fwdX * 3.2, f.pos.y + 1.3, f.pos.z + fwdZ * 3.2);
+    this.spawnShockRing(front, 0xc084fc, 6.6, 0.36);
+    this.spawnSpeciesParticles(front, 'abyss_kraken', 10);
+    this.sound.playDodge();
+    const hit = (other: FighterEntity): void => {
+      // Mostly upwards: the rival stays close for the next whip.
+      const dir = new THREE.Vector3(fwdX * 0.42, 0.9, fwdZ * 0.42).normalize();
+      this.applyKaijuHit(other, 18.0, 14.0, 0.95 * kbBoost, dir, f, 'Tirón Abisal', 1.45, this.resolveFighterContact(front, other));
+      this.applyStatusEffect(other, 'ink', 2.6, f);
+      this.registerComboHit(f, 18.0);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
+    };
+    const caught: FighterEntity[] = [];
+    for (const other of this.getLivingFighters()) {
+      if (!this.isHostile(f, other) || other.isInvulnerable) continue;
+      if (other.combatState === CombatState.DODGING || other.combatState === CombatState.GRABBED) continue;
+      const dx = other.pos.x - f.pos.x;
+      const dz = other.pos.z - f.pos.z;
+      const distance = Math.hypot(dx, dz);
+      const reach = other.activeStatus === 'ink' ? inkedPullReach : pullReach;
+      if (distance > reach || Math.abs(other.pos.y - f.pos.y) > 4) continue;
+      if (distance > 2 && (dx * fwdX + dz * fwdZ) / distance < 0.4) continue;
+      if (other.combatState === CombatState.SHIELDING || other.combatState === CombatState.PARRYING) {
+        if (distance <= pullReach) hit(other);
+        continue;
+      }
+      if (other.grabTarget) this.escapeCharacterGrab(other.grabTarget, other);
+      this.holdForPull(other, ABYSSAL_PULL_TIME + 0.12);
+      caught.push(other);
+    }
+    this.damageNearbyProps(front, 4.8, 62.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+    // The clip goes on from the charge, so the strike is set without restarting it.
+    f.hauledTargets = caught;
+    f.pendingStrike = {
+      timer: ABYSSAL_PULL_TIME,
+      land: () => {
+        if (caught.length > 0) this.triggerImpactFlash('#c084fc');
+        caught.filter((other) => !other.eliminated && other.combatState === CombatState.HITSTUN).forEach(hit);
+        f.hauledTargets = [];
+      },
+    };
+  }
+
+  /** Stops whatever a rival was doing, so that only the pull moves it. */
+  private holdForPull(target: FighterEntity, seconds: number): void {
     target.pendingStrike = null;
     target.guardHeld = false;
     target.activeRagdoll = createActiveRagdollState();
     target.activeRagdollJoltTimer = 0;
     this.joltPrototype.releaseActiveRagdoll(target.id);
     target.combatState = CombatState.HITSTUN;
-    target.stateTimer = MAGNETIC_PULL_TIME + 0.1;
-    this.sound.playHeavyCharge();
-    this.spawnShockRing(_vecA.set(f.pos.x, f.pos.y + 1.4, f.pos.z), 0x38bdf8, 4.2, MAGNETIC_PULL_TIME);
-    this.spawnFloatingDamage(_vecA.set(target.pos.x, target.pos.y + 2.6, target.pos.z), '¡IMÁN!', '#7ce8ff');
+    target.stateTimer = seconds;
+  }
+
+  /** Moves a held rival a fraction `step` of the way to `stop` metres in front of the puller. */
+  private reelIn(f: FighterEntity, target: FighterEntity, step: number, stop: number): void {
+    const dx = f.pos.x - target.pos.x;
+    const dz = f.pos.z - target.pos.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const travel = (Math.max(0, distance - stop) / distance) * step;
+    target.pos.x += dx * travel;
+    target.pos.z += dz * travel;
+    target.vel.set(0, 0, 0);
+  }
+
+  private updateAbyssalPull(f: FighterEntity, dt: number): void {
+    const step = Math.min(1, dt / Math.max(dt, f.pendingStrike?.timer ?? 0));
+    for (const target of f.hauledTargets) {
+      if (target.eliminated || target.combatState !== CombatState.HITSTUN) continue;
+      this.reelIn(f, target, step, 2.7);
+      target.pos.y = Math.max(target.pos.y, THREE.MathUtils.lerp(target.pos.y, f.pos.y + 0.5, step));
+      this.spawnBurst(_vecA.set(target.pos.x, target.pos.y + 1.4, target.pos.z), 0xa855f7, 2, 4, false);
+    }
+  }
+
+  /** Kraken's ultimate: rivals circle inwards while the scene is slowed down, before the burst. */
+  private updateWhirlpool(f: FighterEntity, realDelta: number): void {
+    const step = Math.min(1, realDelta * 5);
+    for (const other of this.getHostilesInRange(f, f.pos, 15.5)) {
+      if (other.combatState === CombatState.GRABBED) continue;
+      this.reelIn(f, other, step, 3.2);
+      const angle = Math.atan2(other.pos.x - f.pos.x, other.pos.z - f.pos.z) + realDelta * 2.6;
+      const distance = Math.hypot(other.pos.x - f.pos.x, other.pos.z - f.pos.z);
+      other.pos.x = f.pos.x + Math.sin(angle) * distance;
+      other.pos.z = f.pos.z + Math.cos(angle) * distance;
+      this.spawnBurst(_vecA.set(other.pos.x, other.pos.y + 1.2, other.pos.z), 0x38bdf8, 1, 4, false);
+    }
   }
 
   private updateMagneticPull(f: FighterEntity, target: FighterEntity, dt: number): void {
@@ -4363,17 +4451,11 @@ export class KaijuArenaEngine {
     const locking = remaining > MAGNETIC_FLIGHT_TIME;
     // Reach 2.4 in front of the hands when the pull ends, whatever the starting distance.
     const step = locking ? 0 : Math.min(1, dt / Math.max(dt, remaining));
-    const dx = f.pos.x - target.pos.x;
-    const dz = f.pos.z - target.pos.z;
-    const distance = Math.hypot(dx, dz) || 1;
-    const travel = (Math.max(0, distance - 2.4) / distance) * step;
-    target.pos.x += dx * travel;
-    target.pos.z += dz * travel;
+    f.yaw = Math.atan2(target.pos.x - f.pos.x, target.pos.z - f.pos.z);
+    this.reelIn(f, target, step, 2.4);
     target.pos.y = locking
       ? target.pos.y + dt * 2.2
       : THREE.MathUtils.lerp(target.pos.y, f.pos.y + 0.35, step);
-    target.vel.set(0, 0, 0);
-    f.yaw = Math.atan2(-dx, -dz);
     const chest = new THREE.Vector3(target.pos.x, target.pos.y + 1.6, target.pos.z);
     this.getCharacterGripHandPose(f, _joltWorldPosition, _joltWorldQuaternion);
     const right = _joltWorldPosition.clone();
@@ -5665,7 +5747,7 @@ export class KaijuArenaEngine {
       }
     } else if (f.combatState === CombatState.NORMAL) {
       const slowMult =
-        f.activeStatus === 'freeze' ? 0.34 : f.activeStatus === 'poison' ? 0.68 : 1.0;
+        f.activeStatus === 'freeze' ? 0.34 : f.activeStatus === 'poison' ? 0.68 : f.activeStatus === 'ink' ? 0.76 : 1.0;
       const len = Math.hypot(frame.moveX, frame.moveZ);
       const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0;
       f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.dashEnergy > 2;
@@ -5770,7 +5852,7 @@ export class KaijuArenaEngine {
     const cfg = CPU_DIFFICULTIES[this.cpuDifficulty];
 
     if (ai.grabTarget) {
-      if (ai.grabHoldTimer < GRAB_HOLD_DURATION - 0.5) {
+      if (ai.grabHoldTimer < GRAB_HOLD_DURATION - (getKaijuMoves(ai.species.speciesId).squeeze > 0 ? 1.55 : 0.5)) {
         const toTargetX = target.pos.x - ai.pos.x;
         const toTargetZ = target.pos.z - ai.pos.z;
         const length = Math.hypot(toTargetX, toTargetZ) || 1;
@@ -5897,7 +5979,7 @@ export class KaijuArenaEngine {
     }
 
     const slowMult =
-      ai.activeStatus === 'freeze' ? 0.34 : ai.activeStatus === 'poison' ? 0.68 : 1.0;
+      ai.activeStatus === 'freeze' ? 0.34 : ai.activeStatus === 'poison' ? 0.68 : ai.activeStatus === 'ink' ? 0.76 : 1.0;
     const mLen = Math.hypot(moveX, moveZ) || 1;
     const dirX = moveX / mLen;
     const dirZ = moveZ / mLen;
@@ -5939,13 +6021,15 @@ export class KaijuArenaEngine {
       ai.aiTimer = cfg.aiDelayMin + Math.random() * cfg.aiDelaySpan;
       ai.aiStrafeSign = Math.random() < 0.5 ? -1 : 1;
       const roll = Math.random();
+      const moves = getKaijuMoves(ai.species.speciesId);
+      const pullReach = target.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach;
       if (!ai.isOnFloor && dist <= 4.6 && roll < cfg.attackChance + 0.25) {
         // Aerial juggle follow-up or meteor slam when opponent is lower
         this.performComboOrDirectionalAttack(ai, false, target.pos.y + 1.2 < ai.pos.y, false);
-      } else if (dist <= 3.9 && roll < cfg.attackChance) {
+      } else if (dist <= 3.9 * moves.reach && roll < cfg.attackChance) {
         const useUpper = roll < 0.18 && target.damagePercent < 95;
         this.performComboOrDirectionalAttack(ai, useUpper, !useUpper && roll > 0.36, false);
-      } else if (dist <= 4.8 && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
+      } else if (dist <= Math.max(4.8, pullReach) && roll < cfg.attackChance + cfg.heavyChance && ai.heavyCooldown <= 0) {
         this.startHeavyAttack(ai);
       } else if (dist > 4.8 && target.activeStatus === 'shock' && this.findCharacterGrabTarget(ai) === target) {
         this.startGrab(ai);
@@ -6116,6 +6200,7 @@ export class KaijuArenaEngine {
     if (f.attackAnimTimer <= 0) f.attackClip = null;
     if (f.pendingStrike) {
       if (f.magnetTarget) this.updateMagneticPull(f, f.magnetTarget, dt);
+      if (f.hauledTargets.length > 0) this.updateAbyssalPull(f, dt);
       f.pendingStrike.timer -= dt;
       if (f.combatState !== CombatState.NORMAL || f.attackAnimTimer <= 0) {
         f.pendingStrike = null;
@@ -6204,7 +6289,17 @@ export class KaijuArenaEngine {
 
     if (f.grabTarget) {
       const victim = f.grabTarget;
+      const { squeeze } = getKaijuMoves(f.species.speciesId);
+      const heldBefore = GRAB_HOLD_DURATION - f.grabHoldTimer;
       f.grabHoldTimer -= dt;
+      if (squeeze > 0 && Math.floor((heldBefore + dt) / 0.5) > Math.floor(heldBefore / 0.5)) {
+        victim.damagePercent = Math.min(999, victim.damagePercent + squeeze);
+        f.damagePercent = Math.max(0, f.damagePercent - squeeze / 2);
+        this.applySquash(victim, 0.84, 1.14, 0.84);
+        this.spawnBurst(_vecA.set(victim.pos.x, victim.pos.y + 1.5, victim.pos.z), 0xc084fc, 6, 5, false);
+        this.spawnFloatingDamage(victim.pos, `CONSTRICCIÓN +${squeeze}%`, '#c084fc');
+        this.sound.playHit(0.4);
+      }
       f.grabGripStrength = Math.max(0, f.grabGripStrength - getGrappleGripDrain({
         escapeProgress: victim.grappleEscapeProgress,
         attackerSpeciesId: f.species.speciesId,
@@ -7536,7 +7631,7 @@ export class KaijuArenaEngine {
             this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
           } else if (p.speciesId === 'abyss_kraken') {
             this.applyStatusEffect(f, 'ink', 3.0, p.shooter);
-            this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
+            this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'ink');
           }
 
           if (p.shooter.isPlayer && this.selectedMutation.effectType === MutationEffectType.EXPLOSIVE_THROWS) {
@@ -7562,7 +7657,8 @@ export class KaijuArenaEngine {
               this.spawnShockRing(p.pos, 0xf59e0b, 4.8, 0.3);
             } else {
               if (p.speciesId === 'pyroclast') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'lava');
-              if (p.speciesId === 'bramble_titan' || p.speciesId === 'abyss_kraken') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
+              if (p.speciesId === 'bramble_titan') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'spores');
+              if (p.speciesId === 'abyss_kraken') this.spawnStatusZone(_vecA.set(p.pos.x, 0, p.pos.z), p.shooter, 'ink');
             }
             remove = true;
             break;
@@ -7607,7 +7703,7 @@ export class KaijuArenaEngine {
       }
 
       const fade = 1 - z.life / z.maxLife;
-      (z.mesh.material as THREE.MeshBasicMaterial).opacity = (z.kind === 'lava' ? 0.65 : 0.45) * Math.min(1, fade * 2.2);
+      (z.mesh.material as THREE.MeshBasicMaterial).opacity = (z.kind === 'lava' ? 0.65 : z.kind === 'ink' ? 0.7 : 0.45) * Math.min(1, fade * 2.2);
 
       z.damageTickTimer -= dt;
       if (z.damageTickTimer <= 0) {
@@ -7615,7 +7711,12 @@ export class KaijuArenaEngine {
         for (const f of this.getLivingFighters()) {
           if (!this.isHostile(z.owner, f) || f.pos.y > 2.2) continue;
           if (Math.hypot(f.pos.x - z.pos.x, f.pos.z - z.pos.z) <= z.radius) {
-            this.applyStatusEffect(f, z.kind === 'lava' ? 'burn' : 'poison', z.kind === 'lava' ? 1.8 : 2.0);
+            if (z.kind !== 'ink') {
+              this.applyStatusEffect(f, z.kind === 'lava' ? 'burn' : 'poison', z.kind === 'lava' ? 1.8 : 2.0);
+            } else if (f.activeStatus !== 'ink' || f.statusTimer < 0.5) {
+              // Renewed only when it is about to end, so the blindness does not flash twice a second.
+              this.applyStatusEffect(f, 'ink', 1.4, z.owner);
+            }
           }
         }
       }
