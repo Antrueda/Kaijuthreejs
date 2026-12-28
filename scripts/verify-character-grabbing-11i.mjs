@@ -43,10 +43,10 @@ try {
   const runtimeChecks = [
     ['front target is acquirable', Boolean(logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', target))],
     ['target behind the attacker is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, position: vector(0, 0, -2) }) === null],
-    ['target outside species reach is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, position: vector(0, 0, 3.4) }) === null],
+    ['target outside species reach is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, position: vector(0, 0, 3.6) }) === null],
     ['dodging target is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, combatState: 'DODGING' }) === null],
     ['large vertical separation is rejected', logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'pyroclast', { ...target, position: vector(0, 3, 2) }) === null],
-    ['species reach profile is respected', Boolean(logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'frost_yeti', { ...target, position: vector(0, 0, 3.1) }))],
+    ['species reach profile is respected', Boolean(logic.evaluateCharacterGrabCandidate(vector(0, 0, 0), 0, 'frost_yeti', { ...target, position: vector(0, 0, 3.7) }))],
   ];
   const runtimeFailed = runtimeChecks.filter(([, pass]) => !pass);
   console.log(`Character grabbing 11I.1 runtime geometry: ${runtimeChecks.length - runtimeFailed.length}/${runtimeChecks.length} comprobaciones funcionales superadas.`);

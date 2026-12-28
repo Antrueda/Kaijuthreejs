@@ -22,7 +22,7 @@ for (const token of [
 ]) assert.ok(layer.includes(`'${token}'`), `Performance chain: missing ${token}`);
 
 for (const token of [
-  'Ground locomotion', 'Jump anticipation/extension/air control',
+  'frame.gaitPhase', 'const ascending =', 'const apex =', 'const descending =',
   "case 'jab'", "case 'cross'", "case 'uppercut'", "case 'sweep'",
   "case 'heavy'", "case 'airspin'", "case 'grab'",
   'frame.specialActive', 'frame.isGrabbing', 'frame.isGrabbed', 'frame.carryingRubble',
