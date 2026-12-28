@@ -8,7 +8,7 @@ export const SKINS: KaijuSkin[] = [
     name: 'Magma Clásico',
     bodyTint: '#ffffff',
     accentHex: '#ffb347',
-    emissiveHex: '#ff3b00',
+    emissiveHex: '#ff7a1c',
     unlockRequirementLabel: 'Disponible desde el inicio',
     unlockedByDefault: true,
   },

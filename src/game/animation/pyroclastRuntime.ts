@@ -126,6 +126,7 @@ export class PyroclastRuntimeController {
   private lastJumpSequence = 0;
   private hasReceivedFirstFrame = false;
   private overlayStrength = 0;
+  private glow = 1;
 
   constructor(rig: KaijuRig, source: GLTF, skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string }) {
     this.rig = rig;
@@ -192,7 +193,7 @@ export class PyroclastRuntimeController {
     const standard = cloned as THREE.MeshStandardMaterial;
     if (skin) {
       if (standard.color && skin.bodyTint) standard.color.multiply(new THREE.Color(skin.bodyTint));
-      if (standard.emissive && skin.emissiveHex && standard.emissiveIntensity > 0.25) {
+      if (standard.emissive?.getHex() && skin.emissiveHex && !material.name.includes('Eyes')) {
         standard.emissive.set(skin.emissiveHex);
       }
     }
@@ -206,8 +207,10 @@ export class PyroclastRuntimeController {
     return cloned;
   }
 
-  /** Apply real-time visual hit-flash and respawn invulnerability blink on skinned GLB meshes. */
-  public setSurfaceFeedback(hitFlash: boolean, respawnInvuln: boolean, elapsedTime: number): void {
+  /** Hit flash, respawn blink and, as `glow`, how hot the lava in the cracks is (1 is its usual light). */
+  public setSurfaceFeedback(hitFlash: boolean, respawnInvuln: boolean, elapsedTime: number, glow = 1): void {
+    this.glow = THREE.MathUtils.lerp(this.glow, glow, 0.08);
+    const lava = this.glow * (1 + 0.09 * this.glow * Math.sin(elapsedTime * 7));
     const blinkOn = respawnInvuln && Math.sin(elapsedTime * 22) > 0;
     for (let i = 0; i < this.baseMaterialStates.length; i++) {
       const state = this.baseMaterialStates[i];
@@ -219,7 +222,7 @@ export class PyroclastRuntimeController {
         state.mat.emissiveIntensity = Math.max(state.emissiveIntensity, 0.95);
       } else {
         state.mat.emissive.setHex(state.emissiveHex);
-        state.mat.emissiveIntensity = state.emissiveIntensity;
+        state.mat.emissiveIntensity = state.emissiveIntensity * lava;
       }
     }
   }

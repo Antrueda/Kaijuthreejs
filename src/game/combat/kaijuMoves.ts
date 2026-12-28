@@ -23,15 +23,17 @@ export interface KaijuMoves {
   glideTime: number;
   /** Each blow it lands in the air gives it another jump and dodge, and speeds it up (see OVERDRIVE_MAX). */
   overdrive: boolean;
+  /** Blows given and taken heat it up until it glows (see HEAT_MAX). */
+  heat: boolean;
 }
 
 const SHARED: KaijuMoves = {
   speed: 1, damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, magneticReach: 0,
-  pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false, glideTime: 0, overdrive: false,
+  pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false, glideTime: 0, overdrive: false, heat: false,
 };
 
 const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
-  pyroclast: { heavyClip: 'Special_Tectonic_Eruption' },
+  pyroclast: { speed: 0.85, damage: 1.25, heavyClip: 'Special_Tectonic_Eruption', ultimateClip: 'Ultimate', heat: true },
   // Hits harder but shorter: rivals that keep away are its weak point.
   mecha_kong: {
     damage: 1.05, reach: 0.95, specialClip: 'Special_Tesla', ultimateClip: 'Ultimate', magneticReach: 14,
@@ -69,6 +71,22 @@ export const OVERDRIVE_SPEED = 0.08;
 export const OVERDRIVE_TIME = 4;
 /** Glide seconds given back by an aerial blow. */
 export const OVERDRIVE_GLIDE = 0.8;
+
+/** Pyroclast's heat: gained per point of damage given and taken, and per half second on its own lava. */
+export const HEAT_MAX = 100;
+export const HEAT_PER_DAMAGE_DEALT = 1.2;
+export const HEAT_PER_DAMAGE_TAKEN = 0.8;
+export const HEAT_ON_LAVA = 6;
+/** Seconds without gaining heat until it starts to cool, and how much it loses per second. */
+export const HEAT_GRACE = 3;
+export const HEAT_FADE = 10;
+/** Red hot: seconds it lasts, damage it adds and seconds its blows burn. */
+export const MOLTEN_TIME = 5;
+export const MOLTEN_DAMAGE = 1.15;
+export const MOLTEN_BURN = 2;
+/** The crust hardens again afterwards: seconds, and walking speed meanwhile. */
+export const COOLING_TIME = 3;
+export const COOLING_SPEED = 0.82;
 
 /** Cold hits that freeze a rival solid. */
 export const FROST_LAYERS = 3;

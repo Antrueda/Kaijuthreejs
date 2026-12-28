@@ -12,6 +12,7 @@ export const ROSTER: KaijuSpecies[] = [
     monsterName: 'Pyroclast',
     archetype: 'Heavy Brawler',
     baseWeight: 125.0,
+    attackPower: 0.82,
     walkSpeed: 12.0,
     jumpVelocity: 13.0,
     airControl: 0.68,

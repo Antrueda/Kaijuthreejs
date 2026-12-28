@@ -408,6 +408,14 @@ export function FighterHUDCard({
                 <span className="font-semibold whitespace-nowrap text-cyan-300">Sobremarcha ×{fighter.overdrive}</span>
               </>
             )}
+            {(fighter.heat > 0 || fighter.heatState !== 'warming') && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className={`font-semibold whitespace-nowrap ${fighter.heatState === 'cooling' ? 'text-slate-300' : fighter.heatState === 'molten' ? 'text-yellow-300' : 'text-orange-400'}`}>
+                  {fighter.heatState === 'cooling' ? 'Enfriándose' : fighter.heatState === 'molten' ? '¡Al rojo vivo!' : `Calor ${Math.round(fighter.heat)}%`}
+                </span>
+              </>
+            )}
             {fighter.frostLayers > 0 && fighter.activeStatus !== 'freeze' && (
               <>
                 <span aria-hidden="true">·</span>
