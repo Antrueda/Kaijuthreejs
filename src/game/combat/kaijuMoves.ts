@@ -25,11 +25,14 @@ export interface KaijuMoves {
   overdrive: boolean;
   /** Blows given and taken heat it up until it glows (see HEAT_MAX). */
   heat: boolean;
+  /** How far its heavy blow sends roots along the ground; it also takes root by standing still (see ROOT_TIME). 0 if it does not. */
+  rootReach: number;
 }
 
 const SHARED: KaijuMoves = {
   speed: 1, damage: 1, reach: 1, heavyClip: null, specialClip: 'Special_Launch', ultimateClip: null, magneticReach: 0,
   pullReach: 0, inkedPullReach: 0, squeeze: 0, frost: false, glideTime: 0, overdrive: false, heat: false,
+  rootReach: 0,
 };
 
 const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
@@ -46,6 +49,8 @@ const OWN: Partial<Record<KaijuSpecies['speciesId'], Partial<KaijuMoves>>> = {
   cyber_drake: {
     speed: 1.3, damage: 0.73, reach: 0.95, ultimateClip: 'Ultimate', glideTime: 2.4, overdrive: true,
   },
+  // Slow and heavy: it plants itself, poisons and holds rivals instead of chasing them.
+  bramble_titan: { speed: 0.8, damage: 1.15, reach: 1.1, ultimateClip: 'Ultimate', rootReach: 9 },
   // Slow to start: it needs three cold hits before the big one.
   frost_yeti: { speed: 0.85, damage: 0.82, reach: 0.95, ultimateClip: 'Ultimate', frost: true },
 };
@@ -87,6 +92,17 @@ export const MOLTEN_BURN = 2;
 /** The crust hardens again afterwards: seconds, and walking speed meanwhile. */
 export const COOLING_TIME = 3;
 export const COOLING_SPEED = 0.82;
+
+/** Bramble Titan: seconds standing still until it takes root, damage healed per second then, and weight gained. */
+export const ROOT_TIME = 0.9;
+export const ROOT_HEAL = 1.5;
+export const ROOT_WEIGHT = 1.35;
+/** Rooted, its line of roots reaches this much further. */
+export const ROOTED_REACH = 1.3;
+export const ROOT_WAVE_SPEED = 30;
+/** Seconds a poisoned rival is held by the roots, and seconds afterwards without being held again. */
+export const SNARE_TIME = 1.2;
+export const SNARE_IMMUNITY = 4;
 
 /** Cold hits that freeze a rival solid. */
 export const FROST_LAYERS = 3;

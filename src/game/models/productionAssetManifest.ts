@@ -136,15 +136,6 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
     forwardAxis: '+Z',
     rigged: true,
     runtimeIntegrated: true,
-    textureSet: [
-      '/assets/kaiju/bramble_titan/textures/bark_basecolor.png',
-      '/assets/kaiju/bramble_titan/textures/bark_normal.png',
-      '/assets/kaiju/bramble_titan/textures/bark_roughness.png',
-      '/assets/kaiju/bramble_titan/textures/moss_basecolor.png',
-      '/assets/kaiju/bramble_titan/textures/moss_normal.png',
-      '/assets/kaiju/bramble_titan/textures/moss_roughness.png',
-      '/assets/kaiju/bramble_titan/textures/moss_emissive.png',
-    ],
     boneNames: [
       'BrambleTitan_Root', 'Pelvis', 'Spine_Lower', 'Spine_Upper', 'Chest', 'Neck', 'Head', 'Jaw',
       'Shoulder.L', 'UpperArm.L', 'Forearm.L', 'Hand.L', 'Finger1.L', 'Finger2.L', 'Finger3.L',
@@ -153,7 +144,7 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
       'Hip.R', 'Knee.R', 'Ankle.R', 'Toe1.R', 'Toe2.R', 'Toe3.R',
       'Tail_Base', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_Tip',
     ],
-    weightingNotes: 'Grooved ancient bark plates, coiled vines, moss canopy shoulders, and glowing emerald spore pods; grounded colossus clips.',
+    weightingNotes: 'Bark plates blended over the spine and limbs; branch antlers rigid on Head, stone slabs on Shoulder, vines weighted per vertex; root-tail over six bones.',
     animationClips: [
       'BrambleTitan_Idle_Threat', 'BrambleTitan_Gait_Heavy_Walk', 'BrambleTitan_Gait_Sprint',
       'BrambleTitan_Roar_Threat', 'BrambleTitan_Attack_Heavy_Slam', 'BrambleTitan_Attack_Claw_Cross',
@@ -163,7 +154,7 @@ export const PRODUCTION_CHARACTER_ASSETS: Partial<Record<string, ProductionChara
       'BrambleTitan_Attack_Jab', 'BrambleTitan_Attack_Lunge', 'BrambleTitan_Attack_Finisher', 'BrambleTitan_Attack_Airspin',
       'BrambleTitan_Grab_Reach', 'BrambleTitan_Grab_Hold', 'BrambleTitan_Grab_Throw', 'BrambleTitan_Grabbed_Struggle',
       'BrambleTitan_Pickup_Rubble', 'BrambleTitan_Carry_Rubble', 'BrambleTitan_Rubble_Throw',
-      'BrambleTitan_Special_Magma_Meteor', 'BrambleTitan_Special_Tectonic_Eruption', 'BrambleTitan_Air_Recovery',
+      'BrambleTitan_Special_Magma_Meteor', 'BrambleTitan_Special_Tectonic_Eruption', 'BrambleTitan_Air_Recovery', 'BrambleTitan_Special_Launch', 'BrambleTitan_Grab_Slam', 'BrambleTitan_Ultimate',
     ],
     stage: '13C',
   },

@@ -34,11 +34,12 @@ const wingTips = ['Blade_1.R', 'Blade_1.L'];
 const own = {
   Pyroclast: [['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands], ['Ultimate', 0.72, 0.065, hands]],
   MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]],
+  BrambleTitan: [['Special_Tectonic_Eruption', HEAVY_CHARGE + 0.36, HEAVY_CHARGE, hands], ['Ultimate', 0.72, 0.065, hands]],
   AbyssKraken: [['Ultimate', 0.72, 0.065, hands]],
   FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
   CyberDrake: [['Ultimate', 0.72, 0.065, wingTips]],
 };
-/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and feet; the Yeti has no tail and sweeps with an arm. */
+/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and feet; Bramble charges with its antlers; the Yeti and Bramble sweep with an arm. */
 const strikers = (kaiju, suffix, limbs) => {
   if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix)) return whips;
   if (kaiju === 'CyberDrake') {
@@ -48,7 +49,8 @@ const strikers = (kaiju, suffix, limbs) => {
   }
   if (kaiju === 'Pyroclast' && /Uppercut|Lunge/.test(suffix)) return ['Head'];
   if (kaiju === 'Pyroclast' && /Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
-  return kaiju === 'FrostYeti' && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
+  if (kaiju === 'BrambleTitan' && suffix === 'Attack_Lunge') return ['Head'];
+  return (kaiju === 'FrostYeti' || kaiju === 'BrambleTitan') && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
 };
 
 /** Skeleton and clips only: Node cannot decode the textures. */

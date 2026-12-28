@@ -364,6 +364,8 @@ export interface FighterSnapshot {
   statusRemaining: number;
   frostLayers: number;
   overdrive: number;
+  rooted: boolean;
+  snareRemaining: number;
   heat: number;
   heatState: 'warming' | 'molten' | 'cooling';
   grabCooldown: number;
