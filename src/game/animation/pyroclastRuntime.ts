@@ -15,6 +15,8 @@ export interface PyroclastRuntimeFrame {
   horizontalSpeed: number;
   walkSpeed: number;
   sprinting: boolean;
+  /** Wings open and jump held (Cyber-Drake). */
+  gliding?: boolean;
   verticalSpeed: number;
   dodgeSide: -1 | 1;
   dodgeDirection: 'left' | 'right' | 'forward' | 'backward';

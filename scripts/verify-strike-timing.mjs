@@ -32,14 +32,21 @@ const moves = [
 
 // Clips that only one kaiju has replace the shared ones for it.
 const whips = ['Back1_5_R', 'Back1_5_L', 'Back2_5_R', 'Back2_5_L'];
+const wingTips = ['Blade_1.R', 'Blade_1.L'];
 const own = {
   MechaKong: [['Special_Tesla', 0.4, 0, hands], ['Ultimate', 0.72, 0.065, hands]],
   AbyssKraken: [['Ultimate', 0.72, 0.065, hands]],
   FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
+  CyberDrake: [['Ultimate', 0.72, 0.065, wingTips]],
 };
-/** Kraken strikes with its tentacles instead of its hands; the Yeti has no tail and sweeps with an arm. */
+/** Kraken strikes with its tentacles, the Drake with wings, feet and head; the Yeti has no tail and sweeps with an arm. */
 const strikers = (kaiju, suffix, limbs) => {
   if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix)) return whips;
+  if (kaiju === 'CyberDrake') {
+    if (/Jab|Cross|Finisher/.test(suffix)) return wingTips;
+    if (/Uppercut|Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
+    if (/Lunge|Heavy/.test(suffix)) return ['Head'];
+  }
   return kaiju === 'FrostYeti' && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
 };
 

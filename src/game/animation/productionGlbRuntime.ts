@@ -27,7 +27,6 @@ const CLIP_PREFIX_BY_SPECIES: Record<ProductionGlbSpecies, string> = {
 interface SpeciesOverlayProfile {
   tailWaveAmp: number;
   tailWaveFreq: number;
-  wingFlapAmp?: number;
   overlayScale: number;
 }
 
@@ -35,7 +34,7 @@ const SPECIES_OVERLAY_PROFILES: Record<ProductionGlbSpecies, SpeciesOverlayProfi
   mecha_kong: { tailWaveAmp: 0.06, tailWaveFreq: 2.2, overlayScale: 0.92 },
   frost_yeti: { tailWaveAmp: 0.08, tailWaveFreq: 2.4, overlayScale: 0.96 },
   bramble_titan: { tailWaveAmp: 0.05, tailWaveFreq: 1.8, overlayScale: 0.85 },
-  cyber_drake: { tailWaveAmp: 0.14, tailWaveFreq: 4.2, wingFlapAmp: 0.16, overlayScale: 0.98 },
+  cyber_drake: { tailWaveAmp: 0.14, tailWaveFreq: 4.2, overlayScale: 0.98 },
   abyss_kraken: { tailWaveAmp: 0.20, tailWaveFreq: 3.6, overlayScale: 1.0 },
 };
 
@@ -389,7 +388,7 @@ export class ProductionGlbRuntimeController {
     }
     this.attackProgressPrevious = 0;
 
-    if (this.oneShotActive && !this.oneShotFinished && !justLeftGround && !justLanded) return;
+    if (this.oneShotActive && !this.oneShotFinished && !justLeftGround && !justLanded && !frame.gliding) return;
     if (this.oneShotActive && this.oneShotFinished) this.oneShotActive = false;
 
     if (justLanded) {
@@ -398,14 +397,14 @@ export class ProductionGlbRuntimeController {
       return;
     }
     if (!frame.grounded) {
-      if (jumpTriggered || justLeftGround) {
+      if ((jumpTriggered || justLeftGround) && !frame.gliding) {
         this.jumpTakeoffActive = true;
         this.play(this.clip('Jump_Takeoff'), false, 1.0, true);
         return;
       }
-      if (this.jumpTakeoffActive && !this.oneShotFinished) return;
+      if (this.jumpTakeoffActive && !this.oneShotFinished && !frame.gliding) return;
       this.jumpTakeoffActive = false;
-      this.play(this.clip('Jump_Air'), true, 1.0);
+      this.play(this.clip(frame.gliding ? 'Glide' : 'Jump_Air'), true, 1.0);
       return;
     }
     this.jumpTakeoffActive = false;
@@ -464,12 +463,6 @@ export class ProductionGlbRuntimeController {
     addRot('Tail_01', 0, wave * p.tailWaveAmp * 0.65 * tailBoost, 0);
     addRot('Tail_02', 0, Math.sin(t * waveFreq - 0.65) * p.tailWaveAmp * tailBoost, 0);
     addRot('Tail_03', 0, Math.sin(t * waveFreq - 1.25) * p.tailWaveAmp * 1.15 * tailBoost, 0);
-
-    if (p.wingFlapAmp && (isDodging || !frame.grounded)) {
-      const flap = Math.sin(t * (isDodging ? 11.0 : 8.2)) * p.wingFlapAmp * 1.7;
-      addRot('Shoulder.L', 0, 0, flap);
-      addRot('Shoulder.R', 0, 0, -flap);
-    }
   }
 
   private restorePreOverlayPose(): void {

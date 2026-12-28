@@ -363,6 +363,7 @@ export interface FighterSnapshot {
   activeStatus: StatusEffectType | null;
   statusRemaining: number;
   frostLayers: number;
+  overdrive: number;
   grabCooldown: number;
   specialCooldown: number;
   heavyCooldown: number;
