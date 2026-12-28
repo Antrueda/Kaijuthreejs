@@ -15,6 +15,20 @@ if (import.meta.env.VITE_TURN_URLS) {
     credential: import.meta.env.VITE_TURN_CREDENTIAL,
   });
 }
+/** Short-lived relay passwords from server/turn-worker.js; without them, the servers above. */
+async function findIceServers(): Promise<RTCIceServer[]> {
+  if (!import.meta.env.VITE_ICE_URL) return ICE_SERVERS;
+  try {
+    const answer = await fetch(import.meta.env.VITE_ICE_URL, { signal: AbortSignal.timeout(5000) });
+    const { iceServers } = await answer.json();
+    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return iceServers;
+    console.warn('[Kaiju Brawler] El servidor intermedio no ha dado acceso.', answer.status);
+  } catch (error) {
+    console.warn('[Kaiju Brawler] No se ha podido pedir acceso al servidor intermedio.', error);
+  }
+  return ICE_SERVERS;
+}
+
 /** Two browsers find each other through PeerJS's public server with a short code, then talk directly. */
 const PEER_PREFIX = 'kaijubrawler-';
 /** Without letters and digits that look alike. */
@@ -101,12 +115,12 @@ export class OnlineRoom {
   }
 
   private async open(): Promise<void> {
-    const { Peer: PeerClass } = await import('peerjs');
+    const [{ Peer: PeerClass }, iceServers] = await Promise.all([import('peerjs'), findIceServers()]);
     if (this.closed) return;
     const code = this.state.isHost ? newCode() : this.state.code;
     const server = import.meta.env.VITE_PEER_SERVER as string | undefined;
     const [host, port] = server?.split(':') ?? [];
-    const options = { config: { iceServers: ICE_SERVERS }, ...(server && { host, port: Number(port), secure: false }) };
+    const options = { config: { iceServers }, ...(server && { host, port: Number(port), secure: false }) };
     const peer = this.state.isHost ? new PeerClass(PEER_PREFIX + code, options) : new PeerClass(options);
     this.peer = peer;
     peer.on('open', () => {

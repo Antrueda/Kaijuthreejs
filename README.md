@@ -88,7 +88,7 @@ En FFA y 2v2, los impactos fuertes pueden activar Kill Cam cuando quedan dos luc
 - Todo lo aleatorio que cambie la pelea debe usar `this.simRandom()`, nunca `Math.random()`, y no puede depender de la calidad gráfica, la cámara ni el reloj. Si no, las dos pantallas se separan y el combate se interrumpe.
 - Los dos jugadores necesitan la misma compilación del juego.
 - `npm run verify:online` prueba el intercambio con retardo y pérdidas. `VITE_PEER_SERVER=host:puerto` usa otro servidor de encuentro, por ejemplo uno local del paquete `peer`.
-- Hay redes que no dejan conectar directamente a dos jugadores. Para ellas hace falta un servidor intermedio (TURN), que se indica al compilar con `VITE_TURN_URLS` (separadas por comas), `VITE_TURN_USERNAME` y `VITE_TURN_CREDENTIAL`. Los tres quedan visibles en la página publicada: usa una cuenta gratuita con límite, nunca una de pago.
+- Hay redes que no dejan conectar directamente a dos jugadores. Para ellas hace falta un servidor intermedio (TURN), que se indica al compilar con `VITE_TURN_URLS` (separadas por comas), `VITE_TURN_USERNAME` y `VITE_TURN_CREDENTIAL`. Los tres quedan visibles en la página publicada: usa una cuenta gratuita con límite, nunca una de pago. Con `VITE_ICE_URL` el juego pide antes un acceso temporal al programa de `server/turn-worker.js` (Cloudflare Workers), y los otros tres quedan de reserva.
 
 ## Calidad audiovisual adaptativa
 
