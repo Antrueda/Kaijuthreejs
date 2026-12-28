@@ -109,6 +109,8 @@ export interface ArenaStructureSpec {
   height: number;
   maxHealth: number;
   reflective?: boolean;
+  /** Name of this building in the arena's modelUrl: `<model>_0`, `_1`, `_2` and `_escombros`. */
+  model?: string;
 }
 
 export interface ArenaHazardSpec {
@@ -132,6 +134,8 @@ export interface ArenaDefinition {
   hemiGround: number;
   hemiIntensity: number;
   rimColor: number;
+  /** Blender-made buildings, floor and backdrop. Every structure then needs a `model`. */
+  modelUrl?: string;
   structures: ArenaStructureSpec[];
   hazards: ArenaHazardSpec[];
 }
