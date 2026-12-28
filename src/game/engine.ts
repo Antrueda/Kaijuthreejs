@@ -1307,6 +1307,12 @@ export class KaijuArenaEngine {
     return true;
   }
 
+  private getHostilesInRange(f: FighterEntity, center: THREE.Vector3, range: number, targetHeight = 0): FighterEntity[] {
+    return this.getLivingFighters().filter((o) =>
+      this.isHostile(f, o) && Math.hypot(o.pos.x - center.x, o.pos.y + targetHeight - center.y, o.pos.z - center.z) <= range
+    );
+  }
+
   private findNearestEnemy(f: FighterEntity): FighterEntity {
     let best: FighterEntity | null = null;
     let bestDist = Infinity;
@@ -2791,9 +2797,7 @@ export class KaijuArenaEngine {
     f.activeStatus = null;
     f.statusTimer = 0;
 
-    const other = f.isPlayer ? this.enemy : this.player;
-    const dist = f.pos.distanceTo(other.pos);
-    if (dist <= 9.5) {
+    for (const other of this.getHostilesInRange(f, f.pos, 9.5)) {
       const push = _vecC.set(other.pos.x - f.pos.x, 0.45, other.pos.z - f.pos.z);
       if (push.lengthSq() < 0.01) push.set(1, 0.45, 0);
       push.normalize();
@@ -3237,7 +3241,6 @@ export class KaijuArenaEngine {
   }
 
   private executeUltimateEffect(f: FighterEntity): void {
-    const other = f.isPlayer ? this.enemy : this.player;
     const fwdX = Math.sin(f.yaw);
     const fwdZ = Math.cos(f.yaw);
     const kbBoost = f.isPlayer && this.selectedMutation.effectType === MutationEffectType.BOOST_KNOCKBACK
@@ -3270,7 +3273,7 @@ export class KaijuArenaEngine {
         );
       }
       this.damageNearbyProps(f.pos, 13.5, 180.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      if (f.pos.distanceTo(other.pos) <= 14.5) {
+      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3285,7 +3288,7 @@ export class KaijuArenaEngine {
       this.spawnSpeciesParticles(f.pos, 'mecha_kong', 18);
       this.pushWaterRipple(f.pos.x, f.pos.z, 1.8);
       this.damageNearbyProps(f.pos, 12.0, 150.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      if (f.pos.distanceTo(other.pos) <= 14.0) {
+      for (const other of this.getHostilesInRange(f, f.pos, 14.0)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.55, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3313,7 +3316,7 @@ export class KaijuArenaEngine {
         );
       }
       this.damageNearbyProps(f.pos, 11.5, 140.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      if (f.pos.distanceTo(other.pos) <= 13.5) {
+      for (const other of this.getHostilesInRange(f, f.pos, 13.5)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.62, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3330,7 +3333,7 @@ export class KaijuArenaEngine {
       this.spawnSpeciesParticles(f.pos, 'frost_yeti', 20);
       this.pushWaterRipple(f.pos.x, f.pos.z, 2.0);
       this.damageNearbyProps(f.pos, 13.0, 165.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      if (f.pos.distanceTo(other.pos) <= 14.5) {
+      for (const other of this.getHostilesInRange(f, f.pos, 14.5)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.68, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3356,7 +3359,7 @@ export class KaijuArenaEngine {
         );
       }
       this.damageNearbyProps(f.pos, 12.5, 155.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
-      if (f.pos.distanceTo(other.pos) <= 15.5) {
+      for (const other of this.getHostilesInRange(f, f.pos, 15.5)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
@@ -3651,8 +3654,7 @@ export class KaijuArenaEngine {
     this.spawnBurst(_vecA.set(f.pos.x, f.pos.y + 0.5, f.pos.z), new THREE.Color(f.species.accentColor).getHex(), 12, 9, false);
 
     if (f.species.speciesId === 'pyroclast') {
-      const other = f.isPlayer ? this.enemy : this.player;
-      if (f.pos.distanceTo(other.pos) < 4.2) {
+      for (const other of this.getHostilesInRange(f, f.pos, 4.2)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.85, other.pos.z - f.pos.z).normalize();
         this.applyKaijuHit(other, 8.0, 11.0, 0.75, dir, f, 'Erupción', 1.0, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 0.8, f.pos.z), other));
         this.applyStatusEffect(other, 'burn', 2.4);
@@ -3681,7 +3683,6 @@ export class KaijuArenaEngine {
 
     const fwdX = Math.sin(f.yaw);
     const fwdZ = Math.cos(f.yaw);
-    const other = f.isPlayer ? this.enemy : this.player;
     const kbBoost =
       f.isPlayer && this.selectedMutation.effectType === MutationEffectType.BOOST_KNOCKBACK
         ? this.selectedMutation.magnitude
@@ -3699,7 +3700,7 @@ export class KaijuArenaEngine {
     if (f.species.speciesId === 'pyroclast') {
       // Erupción Tectónica: 360 radial seismic blast + burn + huge structure damage
       f.currentMoveLabel = 'Erupción Tectónica';
-      const center = _vecA.set(f.pos.x, f.pos.y + 0.5, f.pos.z);
+      const center = new THREE.Vector3(f.pos.x, f.pos.y + 0.5, f.pos.z);
       this.spawnShockRing(center, 0xff590d, 7.2, 0.38);
       this.spawnBurst(center, 0xff7b00, 18, 12, false);
       this.spawnSmokePlume(center, 0x4b5563, 7, 1.6, 5.2, 2.8, 1.3);
@@ -3709,7 +3710,7 @@ export class KaijuArenaEngine {
       this.pushWaterRipple(center.x, center.z, 1.45);
       this.sound.playExplosion();
       this.screenShake = Math.max(this.screenShake, 0.55);
-      if (f.pos.distanceTo(other.pos) <= 6.2) {
+      for (const other of this.getHostilesInRange(f, f.pos, 6.2)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.65, other.pos.z - f.pos.z);
         if (dir.lengthSq() < 0.01) dir.set(fwdX, 0.65, fwdZ);
         dir.normalize();
@@ -3724,11 +3725,11 @@ export class KaijuArenaEngine {
       f.currentMoveLabel = 'Sobrecarga Sísmica';
       f.vel.x += fwdX * 14.5;
       f.vel.z += fwdZ * 14.5;
-      const hitPos = _vecA.set(f.pos.x + fwdX * 3.1, f.pos.y + 1.4, f.pos.z + fwdZ * 3.1);
+      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.1, f.pos.y + 1.4, f.pos.z + fwdZ * 3.1);
       this.spawnShockRing(hitPos, 0x26a6ff, 5.4, 0.3);
       this.spawnBurst(hitPos, 0x7ce8ff, 14, 13, false);
       this.spawnGroundDecal(hitPos.x, hitPos.z, 'crack', 4.4);
-      if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.1) {
+      for (const other of this.getHostilesInRange(f, hitPos, 4.1, 1.35)) {
         const dir = _vecC.set(fwdX * 0.9, 0.44, fwdZ * 0.9).normalize();
         this.applyKaijuHit(other, 19.0, 19.0, 1.32 * kbBoost, dir, f, 'Sobrecarga Sísmica', 1.9, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'shock', 1.1);
@@ -3740,11 +3741,11 @@ export class KaijuArenaEngine {
     } else if (f.species.speciesId === 'bramble_titan') {
       // Azote de Raíces: wide frontal sweep + poison spore cloud
       f.currentMoveLabel = 'Azote de Raíces';
-      const hitPos = _vecA.set(f.pos.x + fwdX * 3.4, f.pos.y + 1.2, f.pos.z + fwdZ * 3.4);
+      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.4, f.pos.y + 1.2, f.pos.z + fwdZ * 3.4);
       this.spawnShockRing(hitPos, 0x33e64d, 5.8, 0.34);
       this.spawnBurst(hitPos, 0x33e64d, 14, 9, false);
       this.spawnStatusZone(_vecB.set(hitPos.x, 0, hitPos.z), f, 'spores');
-      if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.5) {
+      for (const other of this.getHostilesInRange(f, hitPos, 4.5, 1.35)) {
         const dir = _vecC.set(fwdX * 0.85, 0.56, fwdZ * 0.85).normalize();
         this.applyKaijuHit(other, 18.5, 18.5, 1.3 * kbBoost, dir, f, 'Azote de Raíces', 1.35, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'poison', 3.2);
@@ -3755,7 +3756,7 @@ export class KaijuArenaEngine {
     } else if (f.species.speciesId === 'frost_yeti') {
       // Avalancha Polar: heavy glacial slam + crack decal + shock
       f.currentMoveLabel = 'Avalancha Polar';
-      const hitPos = _vecA.set(f.pos.x + fwdX * 3.0, f.pos.y + 0.9, f.pos.z + fwdZ * 3.0);
+      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.0, f.pos.y + 0.9, f.pos.z + fwdZ * 3.0);
       this.spawnShockRing(hitPos, 0x7dd3fc, 6.4, 0.36);
       this.spawnBurst(hitPos, 0xe0f2fe, 18, 13, false);
       this.spawnSmokePlume(hitPos, 0xbae6fd, 7, 1.6, 4.8, 1.8, 1.2);
@@ -3763,7 +3764,7 @@ export class KaijuArenaEngine {
       this.spawnGroundDecal(hitPos.x, hitPos.z, 'crack', 5.2);
       this.sound.playWallSlam();
       this.triggerImpactFlash('#bae6fd');
-      if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.6) {
+      for (const other of this.getHostilesInRange(f, hitPos, 4.6, 1.35)) {
         const dir = _vecC.set(fwdX * 0.8, 0.62, fwdZ * 0.8).normalize();
         this.applyKaijuHit(other, 21.0, 20.0, 1.36 * kbBoost, dir, f, 'Avalancha Polar', 1.65, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'freeze', 2.4, f);
@@ -3774,12 +3775,12 @@ export class KaijuArenaEngine {
     } else if (f.species.speciesId === 'abyss_kraken') {
       // Maelstrom Abisal: sweeping tentacle whirl pulling opponent inward + ink blind
       f.currentMoveLabel = 'Maelstrom Abisal';
-      const hitPos = _vecA.set(f.pos.x + fwdX * 3.2, f.pos.y + 1.3, f.pos.z + fwdZ * 3.2);
+      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.2, f.pos.y + 1.3, f.pos.z + fwdZ * 3.2);
       this.spawnShockRing(hitPos, 0xc084fc, 6.6, 0.36);
       this.spawnBurst(hitPos, 0x38bdf8, 16, 12, false);
       this.spawnSpeciesParticles(hitPos, 'abyss_kraken', 10);
       this.triggerImpactFlash('#c084fc');
-      if (f.pos.distanceTo(other.pos) <= 6.2) {
+      for (const other of this.getHostilesInRange(f, f.pos, 6.2)) {
         const dir = _vecC.set(fwdX * 0.72, 0.56, fwdZ * 0.72).normalize();
         this.applyKaijuHit(other, 18.0, 17.5, 1.28 * kbBoost, dir, f, 'Maelstrom Abisal', 1.45, this.resolveFighterContact(hitPos, other));
         this.applyStatusEffect(other, 'ink', 3.4, f);
@@ -3793,10 +3794,10 @@ export class KaijuArenaEngine {
       f.vel.x += fwdX * 19.0;
       f.vel.z += fwdZ * 19.0;
       if (!f.isOnFloor) f.vel.y = Math.max(f.vel.y, 4.0);
-      const hitPos = _vecA.set(f.pos.x + fwdX * 3.2, f.pos.y + 1.5, f.pos.z + fwdZ * 3.2);
+      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.2, f.pos.y + 1.5, f.pos.z + fwdZ * 3.2);
       this.spawnShockRing(hitPos, 0x1af2ff, 5.2, 0.25);
       this.spawnBurst(hitPos, 0x9ef6ff, 14, 15, false);
-      if (hitPos.distanceTo(_vecB.set(other.pos.x, other.pos.y + 1.35, other.pos.z)) <= 4.0) {
+      for (const other of this.getHostilesInRange(f, hitPos, 4.0, 1.35)) {
         const dir = _vecC.set(fwdX * 0.9, 0.52, fwdZ * 0.9).normalize();
         this.applyKaijuHit(other, 17.5, 18.0, 1.28 * kbBoost, dir, f, 'Corte Supersónico', 1.25, this.resolveFighterContact(hitPos, other));
         this.registerComboHit(f);
