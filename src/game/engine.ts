@@ -3370,10 +3370,18 @@ export class KaijuArenaEngine {
         this.registerComboHit(f);
       }
     } else {
-      // Cyber-Drake: 5-orb supersonic plasma fan + forward burst
+      // Cyber-Drake: sonic boom around the takeoff point + 5-orb plasma fan + forward burst
       this.spawnShockRing(f.pos, 0x1af2ff, 11.0, 0.52);
       f.vel.set(fwdX * 14.0, 4.5, fwdZ * 14.0);
       f.isOnFloor = false;
+      for (const other of this.getHostilesInRange(f, f.pos, 13.5)) {
+        const dir = _vecC.set(other.pos.x - f.pos.x, 0.58, other.pos.z - f.pos.z).normalize();
+        other.respawnInvulnTimer = 0;
+        other.tempInvulnTimer = 0;
+        other.isInvulnerable = false;
+        this.applyKaijuHit(other, 26.0, 23.0, 1.44 * kbBoost, dir, f, 'Barrage Hiper-Sónico', 1.5, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.55, f.pos.z), other));
+        this.registerComboHit(f);
+      }
       const origin = new THREE.Vector3(f.pos.x + fwdX * 2.0, f.pos.y + 1.8, f.pos.z + fwdZ * 2.0);
       for (let i = -2; i <= 2; i++) {
         const spread = i * 0.14;
@@ -4837,6 +4845,9 @@ export class KaijuArenaEngine {
   ): void {
     if (target.isInvulnerable || target.eliminated || damage <= 0) return;
     if (attacker && !this.isHostile(attacker, target)) return;
+    const attackPower = attacker?.species.attackPower ?? 1;
+    damage *= attackPower;
+    baseKb *= attackPower;
     const impactPoint = contact
       ? new THREE.Vector3(contact.point.x, contact.point.y, contact.point.z)
       : new THREE.Vector3(target.pos.x, target.pos.y + 1.35, target.pos.z);

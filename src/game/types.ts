@@ -144,6 +144,8 @@ export interface KaijuSpecies {
   walkSpeed: number;
   jumpVelocity: number;
   airControl: number;
+  /** Multiplies damage and knockback of every hit this fighter lands. Default 1. */
+  attackPower?: number;
   primaryColor: string;
   accentColor: string;
   portraitSrc: string;
