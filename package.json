@@ -11,6 +11,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "verify:balance": "node scripts/verify-balance.mjs",
     "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
+    "verify:hud": "node scripts/verify-hud.mjs",
     "verify:platforms": "node scripts/verify-platforms.mjs",
     "verify:effect-models": "node scripts/verify-effect-models.mjs",
     "verify:arena-models": "node scripts/verify-arena-models.mjs",
