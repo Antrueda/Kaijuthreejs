@@ -13,12 +13,14 @@ import { createPyroclastRuntime, type PyroclastRuntimeController } from './anima
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import {
   ABYSSAL_PULL_TIME, COLDLESS_HITS, FROST_FADE, FROST_HUG_STEP, FROST_IMMUNITY, FROST_LAYERS, FROST_SLOW, FROZEN_TIME,
+  ROOT_HEAL, ROOT_TIME, ROOT_WAVE_SPEED, ROOT_WEIGHT, ROOTED_REACH, SNARE_IMMUNITY, SNARE_TIME,
   COOLING_SPEED, COOLING_TIME, HEAT_FADE, HEAT_GRACE, HEAT_MAX, HEAT_ON_LAVA, HEAT_PER_DAMAGE_DEALT, HEAT_PER_DAMAGE_TAKEN,
   MOLTEN_BURN, MOLTEN_DAMAGE, MOLTEN_TIME,
   getKaijuMoves, GLIDE_FALL, GLIDE_SPEED, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, OVERDRIVE_GLIDE, OVERDRIVE_MAX, OVERDRIVE_SPEED,
   OVERDRIVE_TIME, SHATTER_DAMAGE,
 } from './combat/kaijuMoves';
 import { buildFrostShell, poseFrostShell } from './render/frostShell';
+import { buildRootShell, poseRootShell, rootMaterial, rootSpikeGeometry } from './render/rootModels';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { createDotMaterial, createIceMaterial, createPuddleGeometry, createPuddleMaterial, effectTime, type PuddleKind } from './render/effectMaterials';
 import { DEBRIS_BY_ARENA, getEffectGeometry, loadEffectModels, type EffectModels } from './render/effectModels';
@@ -429,6 +431,33 @@ interface FighterEntity {
   heatGraceTimer: number;
   moltenTimer: number;
   coolingTimer: number;
+  /** Bramble Titan: seconds standing still, up to ROOT_TIME (rooted). */
+  rootTimer: number;
+  /** Held by its roots: cannot walk, jump or dodge. */
+  snareTimer: number;
+  snareImmuneTimer: number;
+  rootShown: number;
+  snareShown: number;
+  rootShell: THREE.Group;
+}
+
+/** Roots that run along the ground from `origin`; each rival is hit when the front passes under it. */
+interface RootWaveEntity {
+  owner: FighterEntity;
+  origin: THREE.Vector3;
+  dirX: number;
+  dirZ: number;
+  reach: number;
+  front: number;
+  nextSpike: number;
+  kbBoost: number;
+  hit: Set<FighterEntity>;
+}
+
+interface RootSpikeEntity {
+  mesh: THREE.Mesh;
+  life: number;
+  size: number;
 }
 
 interface TrailArcEntity {
@@ -787,6 +816,8 @@ export class KaijuArenaEngine {
   private hazards: HazardEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
   private statusZones: StatusZoneEntity[] = [];
+  private rootWaves: RootWaveEntity[] = [];
+  private rootSpikes: RootSpikeEntity[] = [];
   private floatingDamages: FloatingDamageEntity[] = [];
   private nextDamageId = 1;
   private particles: ParticleEntity[] = [];
@@ -1607,8 +1638,10 @@ export class KaijuArenaEngine {
     rig.root.add(stunStarsGroup);
     const frostShell = buildFrostShell();
     rig.root.add(frostShell);
+    const rootShell = buildRootShell();
+    rig.root.add(rootShell);
     // Keep combat overlays and carried objects visible when the 11E skinned Pyroclast replaces procedural body meshes.
-    for (const persistentObject of [rubbleMesh, stunStarsGroup, frostShell, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
+    for (const persistentObject of [rubbleMesh, stunStarsGroup, frostShell, rootShell, rig.shieldMesh, rig.parryRing, rig.attackFlash, rig.heavyChargeAura, rig.recoveryAura, rig.grabArrow]) {
       persistentObject.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) child.userData.keepVisibleWithPyroclast = true;
       });
@@ -1808,6 +1841,12 @@ export class KaijuArenaEngine {
       heatGraceTimer: 0,
       moltenTimer: 0,
       coolingTimer: 0,
+      rootTimer: 0,
+      snareTimer: 0,
+      snareImmuneTimer: 0,
+      rootShown: 0,
+      snareShown: 0,
+      rootShell,
       teamId,
       eliminated: false,
       disposed: false,
@@ -1920,6 +1959,9 @@ export class KaijuArenaEngine {
 
   private clearStatusZones(): void {
     this.statusZones = [];
+    this.rootWaves = [];
+    for (const spike of this.rootSpikes) this.scene.remove(spike.mesh);
+    this.rootSpikes = [];
   }
 
   private clearPowerUps(): void {
@@ -3700,10 +3742,10 @@ export class KaijuArenaEngine {
       this.spawnSmokePlume(f.pos, 0x22c55e, 10, 2.0, 6.4, 1.9, 1.7);
       this.spawnSpeciesParticles(f.pos, 'bramble_titan', 16);
       this.pushWaterRipple(f.pos.x, f.pos.z, 1.6);
-      // Cleanse & heal self -18% damage
-      f.damagePercent = Math.max(0, f.damagePercent - 18);
+      // Cleanse & heal self -12% damage
+      f.damagePercent = Math.max(0, f.damagePercent - 12);
       f.activeStatus = null;
-      this.spawnFloatingDamage(f.pos, '-18% CURA', '#4ade80');
+      this.spawnFloatingDamage(f.pos, '-12% CURA', '#4ade80');
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * Math.PI * 2 + f.yaw;
         this.spawnStatusZone(
@@ -3712,13 +3754,20 @@ export class KaijuArenaEngine {
           'spores'
         );
       }
+      // The forest grows in two rings, the outer one a little later.
+      for (let i = 0; i < 16; i++) {
+        const outer = i >= 6;
+        const ang = f.yaw + (outer ? (i - 6) / 10 : i / 6) * Math.PI * 2 + Math.sin(i * 4.7) * 0.2;
+        const reach = outer ? 9.6 : 4.6;
+        this.spawnRootSpike(f.pos.x + Math.sin(ang) * reach, f.pos.y, f.pos.z + Math.cos(ang) * reach, outer ? 1.9 : 1.5, outer ? 0.12 : 0);
+      }
       this.damageNearbyProps(f.pos, 11.5, 140.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
       for (const other of this.getHostilesInRange(f, f.pos, 13.5)) {
         const dir = _vecC.set(other.pos.x - f.pos.x, 0.62, other.pos.z - f.pos.z).normalize();
         other.respawnInvulnTimer = 0;
         other.tempInvulnTimer = 0;
         other.isInvulnerable = false;
-        this.applyKaijuHit(other, 28.0, 22.0, 1.38 * kbBoost, dir, f, 'Bosque Abisal', 1.5, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.5, f.pos.z), other));
+        this.applyKaijuHit(other, 22.0, 18.0, 1.15 * kbBoost, dir, f, 'Bosque Abisal', 1.5, this.resolveFighterContact(_vecA.set(f.pos.x, f.pos.y + 1.5, f.pos.z), other));
         this.applyStatusEffect(other, 'poison', 4.5);
         this.registerComboHit(f);
       }
@@ -3948,7 +3997,7 @@ export class KaijuArenaEngine {
 
   private performDodge(f: FighterEntity, moveX = 0, moveZ = 0, isDashCancel = false): void {
     const DASH_COST = 35;
-    if (f.dashEnergy < DASH_COST) return;
+    if (f.dashEnergy < DASH_COST || f.snareTimer > 0) return;
     if (!f.isOnFloor && !f.canAirDodge) return;
     if (!f.isOnFloor) f.canAirDodge = false;
     f.dashEnergy = Math.max(0, f.dashEnergy - DASH_COST);
@@ -4012,6 +4061,7 @@ export class KaijuArenaEngine {
   }
 
   private performAirRecovery(f: FighterEntity): void {
+    if (f.snareTimer > 0) return;
     if (!canPerformAirRecovery({
       isOnFloor: f.isOnFloor,
       recoveryAvailable: f.recoveryAvailable,
@@ -4146,20 +4196,18 @@ export class KaijuArenaEngine {
       }
       this.damageNearbyProps(hitPos, 4.2, 62.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
     } else if (f.species.speciesId === 'bramble_titan') {
-      // Azote de Raíces: wide frontal sweep + poison spore cloud
+      // Azote de Raíces: both hands go into the soil and roots burst out along a line; poisoned rivals are held.
       f.currentMoveLabel = 'Azote de Raíces';
-      const hitPos = new THREE.Vector3(f.pos.x + fwdX * 3.4, f.pos.y + 1.2, f.pos.z + fwdZ * 3.4);
-      this.spawnShockRing(hitPos, 0x33e64d, 5.8, 0.34);
-      this.spawnBurst(hitPos, 0x33e64d, 14, 9, false);
-      this.spawnStatusZone(_vecB.set(hitPos.x, hitPos.y, hitPos.z), f, 'spores');
-      for (const other of this.getHostilesInRange(f, hitPos, 4.5, 1.35)) {
-        const dir = _vecC.set(fwdX * 0.85, 0.56, fwdZ * 0.85).normalize();
-        this.applyKaijuHit(other, 18.5, 18.5, 1.3 * kbBoost, dir, f, 'Azote de Raíces', 1.35, this.resolveFighterContact(hitPos, other));
-        this.applyStatusEffect(other, 'poison', 3.2);
-        this.registerComboHit(f);
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
-      }
-      this.damageNearbyProps(hitPos, 4.5, 65.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
+      const hands = new THREE.Vector3(f.pos.x + fwdX * 2.2, f.pos.y + 0.4, f.pos.z + fwdZ * 2.2);
+      this.spawnShockRing(hands, 0x33e64d, 4.6, 0.3);
+      this.spawnBurst(hands, 0x8a6a45, 5, 8, true);
+      this.sound.playWallSlam();
+      this.screenShake = Math.max(this.screenShake, 0.4);
+      this.rootWaves.push({
+        owner: f, origin: f.pos.clone(), dirX: fwdX, dirZ: fwdZ, front: 1.2, nextSpike: 2, kbBoost, hit: new Set(),
+        reach: getKaijuMoves(f.species.speciesId).rootReach * (this.isRooted(f) ? ROOTED_REACH : 1),
+      });
+      this.damageNearbyProps(hands, 4.5, 65.0 * demoMult, _vecC.set(fwdX, 0, fwdZ));
     } else if (f.species.speciesId === 'frost_yeti') {
       // Avalancha Polar: heavy glacial slam + crack decal + shock
       f.currentMoveLabel = 'Avalancha Polar';
@@ -4517,6 +4565,112 @@ export class KaijuArenaEngine {
     f.coolingTimer = Math.max(0, f.coolingTimer - dt);
     f.heatGraceTimer = Math.max(0, f.heatGraceTimer - dt);
     if (f.heatGraceTimer <= 0) f.heat = Math.max(0, f.heat - HEAT_FADE * dt);
+  }
+
+  private isRooted(f: FighterEntity): boolean {
+    return f.rootTimer >= ROOT_TIME;
+  }
+
+  /** Bramble Titan takes root by standing still: it heals and weighs more until it walks, jumps or is hit. */
+  private updateRoots(f: FighterEntity, dt: number): void {
+    f.snareTimer = Math.max(0, f.snareTimer - dt);
+    f.snareImmuneTimer = Math.max(0, f.snareImmuneTimer - dt);
+    if (f.snareTimer > 0) {
+      f.vel.set(0, Math.min(0, f.vel.y), 0);
+    }
+    if (getKaijuMoves(f.species.speciesId).rootReach <= 0) return;
+    const speed = Math.hypot(f.vel.x, f.vel.z);
+    const steady = f.isOnFloor && !f.eliminated &&
+      (f.combatState === CombatState.NORMAL || f.combatState === CombatState.SHIELDING || f.combatState === CombatState.PARRYING);
+    const rooted = this.isRooted(f);
+    // Its own blows push it a little; that does not tear the roots out.
+    if (!steady || speed > (rooted ? 4 : 0.6)) {
+      f.rootTimer = 0;
+      return;
+    }
+    if (!rooted) {
+      f.rootTimer = Math.min(ROOT_TIME, f.rootTimer + dt);
+      if (this.isRooted(f)) {
+        this.spawnFloatingDamage(f.pos, 'ARRAIGADO', '#86efac');
+        this.spawnShockRing(f.pos, 0x4ade80, 4.2, 0.4);
+        this.spawnSmokePlume(_vecA.set(f.pos.x, f.pos.y + 0.3, f.pos.z), 0x8a6a45, 5, 1, 3, 0.8, 0.7);
+      }
+      return;
+    }
+    if (f.damagePercent <= 0) return;
+    f.damagePercent = Math.max(0, f.damagePercent - ROOT_HEAL * dt);
+    f.trailDebt += 9 * this.getVisualQualityScale() * dt;
+    const trail = PROJECTILE_TRAILS[f.species.speciesId];
+    for (; f.trailDebt >= 1; f.trailDebt -= 1) {
+      const angle = Math.random() * Math.PI * 2;
+      _fxPoint.set(f.pos.x + Math.cos(angle) * 1.6, f.pos.y + 0.2 + Math.random() * 1.2, f.pos.z + Math.sin(angle) * 1.6);
+      this.spawnTrailPuff(_fxPoint, _fxColor.setHex(trail.color), trail, 0.6);
+    }
+  }
+
+  private snare(target: FighterEntity): void {
+    target.snareTimer = SNARE_TIME;
+    target.snareImmuneTimer = SNARE_TIME + SNARE_IMMUNITY;
+    target.vel.set(0, Math.min(0, target.vel.y), 0);
+    this.spawnFloatingDamage(target.pos, '¡ENREDADO!', '#86efac');
+    this.spawnSmokePlume(_vecA.set(target.pos.x, target.pos.y + 0.4, target.pos.z), 0x8a6a45, 6, 1.1, 3.2, 1, 0.8);
+  }
+
+  private spawnRootSpike(x: number, y: number, z: number, size: number, delay = 0): void {
+    const mesh = new THREE.Mesh(rootSpikeGeometry, rootMaterial);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = Math.random() * Math.PI * 2;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    this.rootSpikes.push({ mesh, life: -delay, size });
+  }
+
+  private updateRootWaves(dt: number): void {
+    for (let i = this.rootWaves.length - 1; i >= 0; i--) {
+      const wave = this.rootWaves[i];
+      const { owner, origin, dirX, dirZ } = wave;
+      wave.front = Math.min(wave.reach, wave.front + ROOT_WAVE_SPEED * dt);
+      while (wave.nextSpike <= wave.front) {
+        const x = origin.x + dirX * wave.nextSpike;
+        const z = origin.z + dirZ * wave.nextSpike;
+        const onArena = Math.abs(x) <= ARENA_HALF_W && Math.abs(z) <= ARENA_HALF_D && origin.y < STEP_UP;
+        if (!onArena && !findPlatformSupport(this.biome?.platforms ?? [], _vecA.set(x, origin.y, z))) {
+          // The ground ends here.
+          wave.front = wave.reach = wave.nextSpike;
+          break;
+        }
+        this.spawnRootSpike(x, origin.y, z, 0.75 + 0.06 * wave.nextSpike);
+        this.spawnBurst(_vecA.set(x, origin.y + 0.3, z), 0x8a6a45, 1, 6, true);
+        wave.nextSpike += 1.15;
+      }
+      for (const other of this.getLivingFighters()) {
+        if (wave.hit.has(other) || !this.isHostile(owner, other) || Math.abs(other.pos.y - origin.y) > 2.4) continue;
+        const dx = other.pos.x - origin.x;
+        const dz = other.pos.z - origin.z;
+        const along = dx * dirX + dz * dirZ;
+        if (along < -0.5 || along > wave.front + 1 || Math.abs(dx * dirZ - dz * dirX) > 2.2) continue;
+        wave.hit.add(other);
+        const dir = _vecC.set(dirX * 0.7, 0.7, dirZ * 0.7).normalize();
+        this.applyKaijuHit(other, 15.0, 15.0, 1.1 * wave.kbBoost, dir, owner, 'Azote de Raíces', 1.35, this.resolveFighterContact(_vecA.set(other.pos.x - dirX, other.pos.y + 0.8, other.pos.z - dirZ), other));
+        this.applyStatusEffect(other, 'poison', 3.2, owner);
+        this.registerComboHit(owner);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
+      }
+      if (wave.front >= wave.reach) this.rootWaves.splice(i, 1);
+    }
+    for (let i = this.rootSpikes.length - 1; i >= 0; i--) {
+      const spike = this.rootSpikes[i];
+      spike.life += dt;
+      if (spike.life >= 0.95) {
+        this.scene.remove(spike.mesh);
+        this.rootSpikes.splice(i, 1);
+        continue;
+      }
+      spike.mesh.visible = spike.life > 0;
+      // Out in a tenth of a second, back into the soil at the end.
+      const out = Math.min(1, spike.life / 0.1) * (1 - THREE.MathUtils.smoothstep(spike.life, 0.6, 0.95));
+      spike.mesh.scale.set(spike.size * (0.6 + 0.4 * out), Math.max(0.01, spike.size * out), spike.size * (0.6 + 0.4 * out));
+    }
   }
 
   /** Plasma left behind by the wing tips while gliding or in overdrive. */
@@ -5503,6 +5657,9 @@ export class KaijuArenaEngine {
     const freezes = chills && target.frostLayers === FROST_LAYERS - 1 && target.frostImmuneTimer <= 0 &&
       target.combatState !== CombatState.GRABBED;
     let isFinisherStrike = false;
+    const snares = label === 'Azote de Raíces' && target.activeStatus === 'poison' && target.snareImmuneTimer <= 0 &&
+      target.combatState !== CombatState.GRABBED;
+    target.snareTimer = 0;
     const scorches = Boolean(attacker) && attacker!.moltenTimer > 0;
     if (scorches) effectiveDamage *= MOLTEN_DAMAGE;
 
@@ -5598,11 +5755,11 @@ export class KaijuArenaEngine {
             : '#fbbf24'
     );
 
-    const kbMult = freezes ? 0 : isFinisherStrike ? 1.55 : shatters ? 1.12 : 1.0;
+    const kbMult = freezes || snares ? 0 : isFinisherStrike ? 1.55 : shatters ? 1.12 : 1.0;
     const kbSpeed = calculateKnockbackSpeed({
       damagePercent: target.damagePercent,
       effectiveDamage,
-      targetWeight: target.weight,
+      targetWeight: target.weight * (this.isRooted(target) ? ROOT_WEIGHT : 1),
       baseKnockback: baseKb,
       scaling: kbScaling,
       weightBonus: target.shieldBuffTimer > 0 ? 155.0 : 100.0,
@@ -5696,6 +5853,7 @@ export class KaijuArenaEngine {
     }
 
     if (chills) this.addFrost(target, attacker);
+    if (snares) this.snare(target);
     if (scorches) this.applyStatusEffect(target, 'burn', MOLTEN_BURN, attacker);
     if (attacker) this.addHeat(attacker, effectiveDamage * HEAT_PER_DAMAGE_DEALT);
     this.addHeat(target, effectiveDamage * HEAT_PER_DAMAGE_TAKEN);
@@ -5990,7 +6148,7 @@ export class KaijuArenaEngine {
       const slowMult =
         f.frostLayers > 0 ? 1 - FROST_SLOW * f.frostLayers : f.activeStatus === 'poison' ? 0.68 : f.activeStatus === 'ink' ? 0.76 : 1.0;
       const len = Math.hypot(frame.moveX, frame.moveZ);
-      const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0;
+      const hasMoveInput = len > 0.12 && f.heavyChargeTimer <= 0 && f.snareTimer <= 0;
       f.isSprinting = frame.runHeld && hasMoveInput && f.isOnFloor && f.dashEnergy > 2;
       if (hasMoveInput) {
         const ix = frame.moveX / Math.max(1, len);
@@ -6013,7 +6171,7 @@ export class KaijuArenaEngine {
         f.vel.z = Math.abs(f.vel.z) < f.walkSpeed * 0.22 ? 0 : f.vel.z - Math.sign(f.vel.z) * f.walkSpeed * 0.24;
       }
 
-      if (frame.jumpJustPressed && f.heavyChargeTimer <= 0 && (f.jumpsRemaining > 0 || f.hasJumpCancel)) {
+      if (frame.jumpJustPressed && f.heavyChargeTimer <= 0 && f.snareTimer <= 0 && (f.jumpsRemaining > 0 || f.hasJumpCancel)) {
         const isJumpCancel = f.hasJumpCancel;
         const isDoubleJump = !f.isOnFloor && !isJumpCancel;
         if (isJumpCancel) {
@@ -6133,6 +6291,22 @@ export class KaijuArenaEngine {
     }
 
     if (ai.combatState !== CombatState.NORMAL || ai.heavyChargeTimer > 0) return;
+
+    if (ai.snareTimer > 0) {
+      // Held by roots: it can only hit back or cover itself.
+      if (ai.aiTimer > 0) return;
+      ai.aiTimer = CPU_DIFFICULTIES[this.cpuDifficulty].aiDelayMin + 0.15;
+      if (target.pos.distanceTo(ai.pos) <= 3.9) {
+        this.performComboOrDirectionalAttack(ai, false, false, false);
+      } else if (ai.isOnFloor && ai.shieldHealth > 35) {
+        ai.guardHeld = true;
+        ai.combatState = CombatState.PARRYING;
+        ai.stateTimer = 0.18;
+        ai.parryToShieldTimer = 0.18;
+        ai.aiShieldTimer = 0.55;
+      }
+      return;
+    }
 
     if (ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && target.pos.distanceTo(ai.pos) <= 14.0) {
       this.triggerUltimate(ai);
@@ -6254,7 +6428,12 @@ export class KaijuArenaEngine {
     while (diff < -Math.PI) diff += Math.PI * 2;
     ai.yaw += diff * 0.18;
 
-    if (dist > 3.2 || offEdge || recentering) {
+    const moves = getKaijuMoves(ai.species.speciesId);
+    if (moves.rootReach > 0 && dist > 7 && ai.damagePercent > 25 && ai.isOnFloor && !offEdge && !goal) {
+      // Takes root to heal while the rival keeps away.
+      ai.vel.x *= 0.7;
+      ai.vel.z *= 0.7;
+    } else if (dist > 3.2 || offEdge || recentering) {
       ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, dirX * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
       ai.vel.z = THREE.MathUtils.lerp(ai.vel.z, dirZ * ai.walkSpeed * cfg.speedMult * slowMult * kitMult, 0.2);
     } else {
@@ -6294,8 +6473,7 @@ export class KaijuArenaEngine {
       ai.aiTimer = cfg.aiDelayMin + Math.random() * cfg.aiDelaySpan;
       ai.aiStrafeSign = Math.random() < 0.5 ? -1 : 1;
       const roll = Math.random();
-      const moves = getKaijuMoves(ai.species.speciesId);
-      const pullReach = target.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach;
+      const pullReach = Math.max(moves.rootReach * 0.8, target.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach);
       if (!ai.isOnFloor && dist <= 4.6 && roll < cfg.attackChance + 0.25) {
         // Aerial juggle follow-up or meteor slam when opponent is lower
         this.performComboOrDirectionalAttack(ai, false, target.pos.y + 1.2 < ai.pos.y, false);
@@ -6490,6 +6668,7 @@ export class KaijuArenaEngine {
     if (f.overdriveTimer <= 0) f.overdrive = 0;
     this.updateWingTrail(f, dt);
     this.updateHeat(f, dt);
+    this.updateRoots(f, dt);
     if (f.frozenTimer > 0) {
       f.frozenTimer -= dt;
       if (f.frozenTimer <= 0) this.clearFrost(f);
@@ -7409,6 +7588,9 @@ export class KaijuArenaEngine {
     const isStaggered = f.combatState === CombatState.STAGGERED;
     f.frostShown = THREE.MathUtils.lerp(f.frostShown, f.frostLayers, Math.min(1, dt * 14));
     poseFrostShell(f.frostShell, f.frostShown);
+    f.snareShown = THREE.MathUtils.lerp(f.snareShown, f.snareTimer > 0 ? 1 : 0, Math.min(1, dt * 16));
+    f.rootShown = THREE.MathUtils.lerp(f.rootShown, this.isRooted(f) ? 1 : 0, Math.min(1, dt * 9));
+    poseRootShell(f.rootShell, f.snareShown, f.rootShown);
     f.stunStarsGroup.visible = isStaggered;
     if (isStaggered) {
       f.stunStarsGroup.rotation.y += dt * 4.4;
@@ -7599,6 +7781,9 @@ export class KaijuArenaEngine {
     f.heat = 0;
     f.moltenTimer = 0;
     f.coolingTimer = 0;
+    f.rootTimer = 0;
+    f.snareTimer = 0;
+    f.snareImmuneTimer = 0;
     f.glideFuel = getKaijuMoves(f.species.speciesId).glideTime;
     f.combatState = CombatState.NORMAL;
     f.respawnInvulnTimer = 1.35;
@@ -8895,6 +9080,7 @@ export class KaijuArenaEngine {
   private updateEffects(dt: number, realDelta: number): void {
     this.updateStructuresCollapse(dt, realDelta);
     this.updateStatusZones(dt);
+    this.updateRootWaves(dt);
     this.updatePowerUps(dt);
     this.updateArenaEvents(dt);
     this.updateArenaWeather(realDelta);
@@ -9318,6 +9504,8 @@ export class KaijuArenaEngine {
       statusRemaining: Math.max(0, f.statusTimer),
       frostLayers: f.frostLayers,
       overdrive: f.overdrive,
+      rooted: this.isRooted(f),
+      snareRemaining: f.snareTimer,
       heat: f.heat,
       heatState: f.moltenTimer > 0 ? 'molten' : f.coolingTimer > 0 ? 'cooling' : 'warming',
       grabCooldown: f.grabCooldown,

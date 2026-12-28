@@ -408,6 +408,14 @@ export function FighterHUDCard({
                 <span className="font-semibold whitespace-nowrap text-cyan-300">Sobremarcha ×{fighter.overdrive}</span>
               </>
             )}
+            {(fighter.rooted || fighter.snareRemaining > 0) && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold whitespace-nowrap text-green-300">
+                  {fighter.snareRemaining > 0 ? `Enredado ${fighter.snareRemaining.toFixed(1)}s` : 'Arraigado'}
+                </span>
+              </>
+            )}
             {(fighter.heat > 0 || fighter.heatState !== 'warming') && (
               <>
                 <span aria-hidden="true">·</span>
