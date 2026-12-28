@@ -13,6 +13,7 @@
     "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
     "verify:launch-tumble": "node scripts/verify-launch-tumble.mjs",
     "verify:hud": "node scripts/verify-hud.mjs",
+    "verify:online": "node scripts/verify-online.mjs",
     "verify:controls": "node scripts/verify-controls.mjs",
     "verify:platforms": "node scripts/verify-platforms.mjs",
     "verify:effect-models": "node scripts/verify-effect-models.mjs",
@@ -76,6 +77,7 @@
   "dependencies": {
     "jolt-physics": "1.1.2",
     "lucide-react": "^0.469.0",
+    "peerjs": "^1.5.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.172.0"

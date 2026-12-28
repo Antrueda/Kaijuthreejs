@@ -80,6 +80,15 @@ En FFA y 2v2, los impactos fuertes pueden activar Kill Cam cuando quedan dos luc
 - La Kill Cam final abre el encuadre para incluir a los supervivientes, en lugar de quedarse únicamente en el punto del impacto.
 - `npm run verify:multiplayer-vfx` comprueba estas reglas y los límites visuales y de audio.
 
+## Multijugador online
+
+«Jugar online» crea una sala de dos jugadores con un código y un enlace (`?sala=CÓDIGO`). Los navegadores se encuentran a través del servidor público de PeerJS y después se hablan directamente.
+
+- Los dos ordenadores calculan la misma pelea a 60 pasos por segundo a partir de los mismos controles (`src/game/net/lockstep.ts`). Cada pulsación tarda unos pasos en hacer efecto, según la conexión.
+- Todo lo aleatorio que cambie la pelea debe usar `this.simRandom()`, nunca `Math.random()`, y no puede depender de la calidad gráfica, la cámara ni el reloj. Si no, las dos pantallas se separan y el combate se interrumpe.
+- Los dos jugadores necesitan la misma compilación del juego.
+- `npm run verify:online` prueba el intercambio con retardo y pérdidas. `VITE_PEER_SERVER=host:puerto` usa otro servidor de encuentro, por ejemplo uno local del paquete `peer`.
+
 ## Calidad audiovisual adaptativa
 
 Los niveles de calidad ajustan la cantidad de partículas, humo y escombros; el heat haze se omite en el nivel más bajo. También se adapta la resolución interna del renderer y se desactivan las sombras dinámicas en calidad mínima. Los sonidos de impacto simultáneos están limitados a ocho voces para evitar una acumulación excesiva durante combates con varios jugadores.
