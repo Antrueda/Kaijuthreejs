@@ -92,6 +92,7 @@ export function App() {
   const [lobbyScreen, setLobbyScreen] = useState<LobbyScreen>('menu');
   const [flashActive, setFlashActive] = useState(false);
   const lastFlashSeqRef = useRef(0);
+  const hudCardsRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<OnlineRoom | null>(null);
   const [room, setRoom] = useState<OnlineRoomState | null>(null);
   const [inviteCode] = useState(() => normalizeRoomCode(new URLSearchParams(window.location.search).get('sala') ?? ''));
@@ -130,6 +131,12 @@ export function App() {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The cards move with the window, their size setting and the controls strip, so measure them after every render.
+  useEffect(() => {
+    const cards = hudCardsRef.current;
+    if (cards) engineRef.current?.setHudFraction(1 - cards.getBoundingClientRect().top / window.innerHeight);
+  });
 
   // Series modes overwrite the engine's rival, arena and difficulty; restore the menu's choice.
   useEffect(() => {
@@ -840,6 +847,7 @@ export function App() {
           {/* Bottom-center fighter HUD (2 or 4 fighters) + accessibility scale */}
           <div className="absolute bottom-3 inset-x-0 z-20 flex flex-col items-center gap-2 px-3 pointer-events-none">
             <div
+              ref={hudCardsRef}
               className="flex items-stretch justify-center gap-2.5 sm:gap-4 flex-wrap pointer-events-auto origin-bottom"
               style={{ transform: `scale(${accessibility.hudScale})` }}
             >

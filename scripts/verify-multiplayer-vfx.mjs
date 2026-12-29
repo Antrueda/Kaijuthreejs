@@ -9,7 +9,7 @@ const checks = [
   ['definitivas, golpes fuertes y rompe-combos alcanzan a todos los rivales', /getHostilesInRange\(f, f\.pos, 9\.5\)[\s\S]*getHostilesInRange\(f, f\.pos, reach\)[\s\S]*getHostilesInRange\(f, hitPos, 4\.1, 1\.35\)/],
   ['2v2 distingue visualmente al equipo azul', /fighter\.teamId === 0 \? 0x38bdf8 : 0xfb923c/],
   ['los impactos fuertes muestran el color del equipo', /this\.gameMode === 'team_2v2' && kbSpeed >= 15\.0/],
-  ['la cámara final encuadra a los supervivientes', /this\.killCamVariant === 'final'[\s\S]{0,220}getLivingFighters\(\)/],
+  ['la cámara final encuadra a los supervivientes', /this\.killCamVariant === 'final'[\s\S]{0,220}frameFighters\(\)/],
   ['partículas respetan la calidad adaptativa', /Math\.ceil\(count \* this\.getVisualQualityScale\(\)\)/],
   ['partículas respetan un presupuesto máximo', /220 - this\.particles\.length/],
   ['humo respeta un presupuesto máximo', /64 - this\.smokeSprites\.length/],
