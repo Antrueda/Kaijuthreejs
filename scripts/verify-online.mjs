@@ -1,6 +1,7 @@
 // Online: two Lockstep sides over a bad network take the same inputs in the same order, and notice when the fights split.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import ts from 'typescript';
 
 const toUrl = (source) => {
@@ -77,4 +78,37 @@ for (const name of ['spawnPowerUp', 'startArenaEvent', 'updatePowerUps']) {
   const body = engine.slice(start, engine.indexOf('\n  }\n', start));
   assert.ok(start > 0 && !body.includes('Math.random'), `${name} usa simRandom`);
 }
+
+// Local rooms: two seats, every message reaches only the other side, and other pages are turned away.
+const { attachRooms } = await import('../server/local-rooms.mjs');
+const { WebSocket } = await import('ws');
+const server = createServer();
+attachRooms(server);
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const address = `127.0.0.1:${server.address().port}`;
+const connect = (query, origin = `http://${address}`) => {
+  const ws = new WebSocket(`ws://${address}/sala-local?${query}`, { origin });
+  const inbox = [];
+  const waiting = [];
+  const push = (item) => (waiting.shift() ?? ((i) => inbox.push(i)))(item);
+  ws.on('message', (data, isBinary) => push(isBinary ? [...data] : String(data)));
+  ws.on('close', (code) => push(code));
+  ws.on('error', () => {});
+  return { ws, next: () => (inbox.length ? Promise.resolve(inbox.shift()) : new Promise((done) => waiting.push(done))) };
+};
+assert.equal(await connect('codigo=AAAAA&crear', 'http://otra-pagina.com').next(), 1006);
+assert.equal(await connect('codigo=AAAAA').next(), 4004);
+const host = connect('codigo=AAAAA&crear');
+assert.equal(await host.next(), 'sala');
+assert.equal(await connect('codigo=AAAAA&crear').next(), 4001);
+const guest = connect('codigo=AAAAA');
+assert.deepEqual([await guest.next(), await host.next()], ['rival', 'rival']);
+assert.equal(await connect('codigo=AAAAA').next(), 4009);
+host.ws.send('hola');
+guest.ws.send(new Uint8Array([1, 2]));
+assert.deepEqual([await guest.next(), await host.next()], ['hola', [1, 2]]);
+guest.ws.close();
+assert.equal(await host.next(), 4000);
+assert.equal(await connect('codigo=AAAAA').next(), 4004, 'la sala se borra');
+server.close();
 console.log('Modo online verificado.');

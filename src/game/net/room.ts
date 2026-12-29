@@ -1,4 +1,4 @@
-import type { DataConnection, Peer } from 'peerjs';
+import type { Peer } from 'peerjs';
 import { ARENAS } from '../arenas';
 import type { OnlineLink, OnlineMatchConfig } from '../engine';
 import { ROSTER } from '../roster';
@@ -39,6 +39,20 @@ const PING_EVERY_MS = 500;
 const LOST_AFTER_MS = 20_000;
 const JOIN_TIMEOUT_MS = 20_000;
 const NO_ROUTE = 'No se ha podido conectar con esa sala: la red de uno de los dos no deja pasar la conexión directa. Prueba con otra red, por ejemplo con datos móviles.';
+
+const NO_ROOM = 'No existe ninguna sala con ese código. Comprueba que tu amigo la tenga abierta.';
+const FULL = 'Esa sala ya está completa.';
+const RIVAL_LEFT = 'Tu rival ha salido de la sala.';
+const RIVAL_LOST = 'Se ha perdido la conexión con tu rival.';
+
+/** What the room needs from a connection: PeerJS's own, or LocalConnection. */
+interface RoomConnection {
+  readonly open: boolean;
+  send(data: string | Int32Array): unknown;
+  close(): void;
+  on(event: 'data', listener: (data: unknown) => void): unknown;
+  on(event: 'close' | 'error', listener: () => void): unknown;
+}
 
 export interface OnlinePick {
   kaiju: KaijuSpecies['speciesId'];
@@ -90,7 +104,8 @@ const isRules = (r: MatchRules | undefined) =>
 
 export class OnlineRoom {
   private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
+  private conn: RoomConnection | null = null;
+  private localSocket: WebSocket | null = null;
   private pingTimer = 0;
   private joinTimer = 0;
   private lastHeard = 0;
@@ -106,7 +121,8 @@ export class OnlineRoom {
     private readonly events: OnlineRoomEvents
   ) {
     window.addEventListener('pagehide', this.leave);
-    void this.open();
+    if (import.meta.env.MODE === 'sala') this.openLocal();
+    else void this.open();
   }
 
   private update(patch: Partial<OnlineRoomState>): void {
@@ -160,7 +176,7 @@ export class OnlineRoom {
         peer.destroy();
         void this.open();
       } else if (error.type === 'peer-unavailable') {
-        this.fail('No existe ninguna sala con ese código. Comprueba que tu amigo la tenga abierta.');
+        this.fail(NO_ROOM);
       } else if (error.type === 'browser-incompatible') {
         this.fail('Este navegador no permite jugar online. Prueba con Chrome o Edge.');
       } else if (this.state.status !== 'connected' && this.state.status !== 'waiting') {
@@ -169,7 +185,40 @@ export class OnlineRoom {
     });
   }
 
-  private attach(conn: DataConnection): void {
+  /** `npm run sala`: both browsers talk through the computer that serves the page (server/local-rooms.mjs). */
+  private openLocal(): void {
+    const { isHost } = this.state;
+    const code = isHost ? newCode() : this.state.code;
+    const socket = new WebSocket(`${window.location.origin.replace('http', 'ws')}/sala-local?codigo=${code}${isHost ? '&crear' : ''}`);
+    socket.binaryType = 'arraybuffer';
+    this.localSocket = socket;
+    socket.onmessage = ({ data }) => {
+      if (data === 'sala') {
+        this.update({ status: 'waiting', code });
+      } else if (data === 'rival') {
+        const conn: RoomConnection = {
+          get open() { return socket.readyState === WebSocket.OPEN; },
+          send: (message) => socket.send(message),
+          close: () => socket.close(),
+          on: (event: string, listener: (data: unknown) => void) => {
+            if (event === 'data') socket.onmessage = (message) => listener(message.data);
+          },
+        };
+        this.attach(conn);
+        this.connected();
+      }
+    };
+    socket.onclose = ({ code: reason }) => {
+      if (this.closed) return;
+      if (reason === 4001) this.openLocal();
+      else if (reason === 4004) this.fail(NO_ROOM);
+      else if (reason === 4009) this.fail(FULL);
+      else if (reason === 4000) this.fail(RIVAL_LEFT);
+      else this.fail('Se ha perdido la conexión con el ordenador que sirve el juego.');
+    };
+  }
+
+  private attach(conn: RoomConnection): void {
     this.conn = conn;
     conn.on('data', (data) => {
       this.lastHeard = performance.now();
@@ -184,8 +233,8 @@ export class OnlineRoom {
       }
     });
     const lost = (reason: string) => this.fail(this.state.status === 'joining' ? NO_ROUTE : reason);
-    conn.on('close', () => lost('Tu rival ha salido de la sala.'));
-    conn.on('error', () => lost('Se ha perdido la conexión con tu rival.'));
+    conn.on('close', () => lost(RIVAL_LEFT));
+    conn.on('error', () => lost(RIVAL_LOST));
   }
 
   private connected(): void {
@@ -194,7 +243,7 @@ export class OnlineRoom {
     this.update({ status: 'connected', notice: null });
     this.sendState();
     this.pingTimer = window.setInterval(() => {
-      if (performance.now() - this.lastHeard > LOST_AFTER_MS) this.fail('Se ha perdido la conexión con tu rival.');
+      if (performance.now() - this.lastHeard > LOST_AFTER_MS) this.fail(RIVAL_LOST);
       else this.sendMessage({ t: 'ping', at: performance.now() });
     }, PING_EVERY_MS);
   }
@@ -258,7 +307,7 @@ export class OnlineRoom {
         return;
       }
       case 'full':
-        this.fail('Esa sala ya está completa.');
+        this.fail(FULL);
     }
   }
 
@@ -342,6 +391,7 @@ export class OnlineRoom {
     window.clearTimeout(this.joinTimer);
     window.removeEventListener('pagehide', this.leave);
     this.conn?.close();
+    this.localSocket?.close();
     this.peer?.destroy();
   };
 }

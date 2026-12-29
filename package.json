@@ -9,6 +9,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "sala": "vite build --mode sala --outDir dist-sala && vite preview --mode sala --outDir dist-sala --host 0.0.0.0 --port 3000 --strictPort --open",
     "verify:balance": "node scripts/verify-balance.mjs",
     "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
     "verify:launch-tumble": "node scripts/verify-launch-tumble.mjs",
@@ -90,6 +91,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "ws": "^8.23.4"
   }
 }

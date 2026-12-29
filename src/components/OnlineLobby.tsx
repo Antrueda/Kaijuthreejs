@@ -38,7 +38,12 @@ function CopyLink({ code }: { code: string }) {
       <input readOnly aria-label="Enlace de la sala" value={link} onFocus={(e) => e.target.select()} className={FIELD} />
       <button
         type="button"
-        onClick={() => void navigator.clipboard?.writeText(link).then(() => setCopied(true), () => setCopied(false))}
+        onClick={(e) => {
+          // Pages opened from another computer on the network (http) have no clipboard API.
+          const field = e.currentTarget.previousElementSibling as HTMLInputElement;
+          if (navigator.clipboard) void navigator.clipboard.writeText(link).then(() => setCopied(true), () => setCopied(false));
+          else { field.select(); setCopied(document.execCommand('copy')); }
+        }}
         className={SECONDARY}
       >
         {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}

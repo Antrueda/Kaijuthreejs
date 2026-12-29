@@ -90,6 +90,15 @@ En FFA y 2v2, los impactos fuertes pueden activar Kill Cam cuando quedan dos luc
 - `npm run verify:online` prueba el intercambio con retardo y pérdidas. `VITE_PEER_SERVER=host:puerto` usa otro servidor de encuentro, por ejemplo uno local del paquete `peer`.
 - Hay redes que no dejan conectar directamente a dos jugadores. Para ellas hace falta un servidor intermedio (TURN), que se indica al compilar con `VITE_TURN_URLS` (separadas por comas), `VITE_TURN_USERNAME` y `VITE_TURN_CREDENTIAL`. Los tres quedan visibles en la página publicada: usa una cuenta gratuita con límite, nunca una de pago. Con `VITE_ICE_URL` el juego pide antes un acceso temporal al programa de `server/turn-worker.js` (Cloudflare Workers), y los otros tres quedan de reserva.
 
+### Salas locales
+
+`npm run sala` compila el juego y lo sirve desde tu ordenador (`server/local-rooms.mjs`). Todo lo que se dicen los dos jugadores pasa por él, sin salir a internet.
+
+1. Ejecuta `npm run sala` y, si Windows lo pregunta, permite Node en redes privadas. Se abre el juego con la dirección de tu red.
+2. «Jugar online» > «Crear sala», y abre ese enlace en el otro equipo, conectado a la misma red.
+
+Para jugar con alguien de otra casa sin el servidor público, deja `npm run sala` abierto y ejecuta en otra ventana `cloudflared tunnel --url http://localhost:3000`. Los dos abrís la dirección que termina en `trycloudflare.com`. Cualquiera que tenga esa dirección puede entrar mientras siga abierto.
+
 ## Calidad audiovisual adaptativa
 
 Los niveles de calidad ajustan la cantidad de partículas, humo y escombros; el heat haze se omite en el nivel más bajo. También se adapta la resolución interna del renderer y se desactivan las sombras dinámicas en calidad mínima. Los sonidos de impacto simultáneos están limitados a ocho voces para evitar una acumulación excesiva durante combates con varios jugadores.
