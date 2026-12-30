@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowUpDown,
   ChevronsUp,
   Flame,
   Grab,
-  Hammer,
   Megaphone,
   Shield,
   Sword,
@@ -14,9 +12,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-type TouchAction =
-  | 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst';
-type TouchButton = TouchAction | 'guard';
+type TouchAction = 'special' | 'grab' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst';
+type TouchButton = TouchAction | 'guard' | 'attack';
 
 interface TouchControlsOverlayProps {
   ultimateReady: boolean;
@@ -26,19 +23,19 @@ interface TouchControlsOverlayProps {
   onGuard: (held: boolean) => void;
   onRun: (held: boolean) => void;
   onJumpHold: (held: boolean) => void;
-  onVerticalHold: (held: boolean) => void;
+  /** The single attack button: once when pressed, then again and again while it is held. */
+  onAttack: (repeat: boolean) => void;
+  onAttackEnd: () => void;
   onAction: (action: TouchAction) => void;
 }
 
 const LOOK: Record<TouchButton, { label: string; icon: LucideIcon; color: string }> = {
-  attack: { label: 'Combo', icon: Sword, color: 'bg-slate-100/75 border-white text-slate-950' },
-  heavy: { label: 'Fuerte', icon: Hammer, color: 'bg-amber-500/75 border-amber-200 text-slate-950' },
+  attack: { label: 'Ataque', icon: Sword, color: 'bg-slate-100/75 border-white text-slate-950' },
   special: { label: 'Especial', icon: Zap, color: 'bg-sky-500/75 border-sky-200 text-slate-950' },
   jump: { label: 'Salto', icon: ChevronsUp, color: 'bg-emerald-500/75 border-emerald-200 text-slate-950' },
   guard: { label: 'Escudo', icon: Shield, color: 'bg-[#0d141f]/70 border-sky-300/70 text-sky-100' },
   dodge: { label: 'Dash', icon: Wind, color: 'bg-[#0d141f]/70 border-sky-300/70 text-sky-100' },
   grab: { label: 'Agarre', icon: Grab, color: 'bg-[#0d141f]/70 border-white/50 text-white' },
-  vertical: { label: 'Vertical', icon: ArrowUpDown, color: 'bg-rose-500/75 border-rose-200 text-slate-950' },
   taunt: { label: 'Rugido', icon: Megaphone, color: 'bg-[#0d141f]/70 border-white/40 text-slate-200' },
   ultimate: { label: '¡Furia!', icon: Flame, color: 'bg-amber-400 border-amber-100 text-slate-950' },
   burst: { label: 'Romper', icon: Unlink, color: 'bg-sky-300 border-white text-slate-950' },
@@ -46,14 +43,16 @@ const LOOK: Record<TouchButton, { label: string; icon: LucideIcon; color: string
 
 /** Centre of each button from the bottom right corner (left corner when x is negative) and its diameter, in pixels. */
 const LAYOUT: Record<TouchButton, [x: number, y: number, size: number]> = {
-  attack: [56, 60, 84], jump: [138, 40, 62], heavy: [126, 110, 62], special: [58, 146, 62], vertical: [46, 208, 58],
-  guard: [198, 62, 50], dodge: [184, 126, 50], grab: [118, 178, 50],
-  ultimate: [184, 190, 62], burst: [184, 190, 62], taunt: [-32, 196, 44],
+  attack: [62, 66, 96], jump: [152, 42, 66], special: [142, 118, 66],
+  dodge: [70, 160, 56], grab: [134, 188, 52], guard: [214, 74, 54],
+  ultimate: [208, 142, 62], burst: [208, 142, 62], taunt: [-32, 196, 44],
 };
 
 const STICK_RADIUS = 48;
 /** Pushing the thumb well past the ring runs; walking never does it by accident. */
 const RUN_DISTANCE = STICK_RADIUS * 1.6;
+/** Milliseconds between presses while the attack button is held; the fight itself decides when each blow lands. */
+const ATTACK_REPEAT = 130;
 const STICK_HOME = { x: 84, y: 84 };
 
 export function TouchControlsOverlay({
@@ -64,21 +63,28 @@ export function TouchControlsOverlay({
   onGuard,
   onRun,
   onJumpHold,
-  onVerticalHold,
+  onAttack,
+  onAttackEnd,
   onAction,
 }: TouchControlsOverlayProps) {
   const stick = useRef<{ id: number; x: number; y: number } | null>(null);
   /** Where the ring is while the thumb is down, inside the touch area; null puts it back in its corner. */
   const [base, setBase] = useState<{ x: number; y: number } | null>(null);
   const [thumb, setThumb] = useState({ x: 0, y: 0 });
+  const attackRepeat = useRef(0);
   const [running, setRunning] = useState(false);
+
+  const stopAttack = () => {
+    window.clearInterval(attackRepeat.current);
+    onAttackEnd();
+  };
 
   const release = () => {
     onMove(0, 0);
     onRun(false);
     onGuard(false);
     onJumpHold(false);
-    onVerticalHold(false);
+    stopAttack();
   };
   const releaseRef = useRef(release);
   releaseRef.current = release;
@@ -126,14 +132,18 @@ export function TouchControlsOverlay({
     e.currentTarget.setPointerCapture(e.pointerId);
     if (id === 'guard') return onGuard(true);
     if (id === 'jump') onJumpHold(true);
-    if (id === 'vertical') onVerticalHold(true);
+    if (id === 'attack') {
+      window.clearInterval(attackRepeat.current);
+      attackRepeat.current = window.setInterval(() => onAttack(true), ATTACK_REPEAT);
+      return onAttack(false);
+    }
     onAction(id);
   };
 
   const lift = (id: TouchButton) => {
     if (id === 'guard') onGuard(false);
     if (id === 'jump') onJumpHold(false);
-    if (id === 'vertical') onVerticalHold(false);
+    if (id === 'attack') stopAttack();
   };
 
   const ring = base ? { left: base.x, top: base.y } : { left: STICK_HOME.x, bottom: STICK_HOME.y - STICK_RADIUS };
