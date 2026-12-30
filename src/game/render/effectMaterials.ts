@@ -53,6 +53,7 @@ export const effectTime = { value: 0 };
 
 interface SurfaceCode {
   key: string;
+  uniforms?: Record<string, THREE.IUniform>;
   /** GLSL functions available to the snippets below. */
   common?: string;
   vertexCommon?: string;
@@ -66,11 +67,12 @@ interface SurfaceCode {
 }
 
 /** Keeps three's lights, shadows, fog and reflections, and swaps only the surface. */
-function applySurface(material: THREE.MeshStandardMaterial, code: SurfaceCode): void {
+export function applySurface(material: THREE.MeshStandardMaterial, code: SurfaceCode): void {
   material.customProgramCacheKey = () => `effect-${code.key}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNoise = { value: getNoiseTexture() };
     shader.uniforms.uTime = effectTime;
+    Object.assign(shader.uniforms, code.uniforms);
     const shared = '#include <common>\nuniform sampler2D uNoise;\nuniform float uTime;\nvarying vec3 vLocal;\n';
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', shared + (code.vertexCommon ?? ''))
