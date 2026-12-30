@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Pause,
   Play,
   RotateCcw,
@@ -14,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CommandListModal } from './components/CommandListModal';
+import { ControlsHelp, getControlRows } from './components/ControlsHelp';
 import { FighterHUDCard } from './components/FighterHUDCard';
 import { OnlineLobby } from './components/OnlineLobby';
 import { ProgressModal } from './components/ProgressModal';
@@ -58,8 +57,12 @@ const DIFFICULTY_LABEL: Record<CpuDifficulty, string> = {
 
 function detectTouchSupport(): boolean {
   if (typeof window === 'undefined') return false;
-  return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  // A PC with a touch screen still plays with keyboard or gamepad: only the main pointer counts.
+  return window.matchMedia('(pointer: coarse)').matches;
 }
+
+/** Room the controls help needs at each side of the health cards. */
+const HELP_SIDE_WIDTH = 320;
 
 export function App() {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -86,6 +89,7 @@ export function App() {
   const [p2Source, setP2Source] = useState<PlayerInputSource>({ kind: 'keyboard_p2' });
   const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchSupport());
   const [controlsOpen, setControlsOpen] = useState(true);
+  const [helpBeside, setHelpBeside] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -132,11 +136,30 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const sharedScreen = snap?.gameMode === 'local_2p';
+  const sharedKeyboard = sharedScreen && p1Source.kind === 'keyboard_p1' && p2Source.kind === 'keyboard_p2';
+  const p1Help = getControlRows(p1Source, keyBindings.p1, { sharedKeyboard, glides: snap?.player.species.speciesId === 'cyber_drake' });
+  const p2Help = getControlRows(p2Source, keyBindings.p2, { sharedKeyboard });
+
   // The cards move with the window, their size setting and the controls strip, so measure them after every render.
   useEffect(() => {
     const cards = hudCardsRef.current;
-    if (cards) engineRef.current?.setHudFraction(1 - cards.getBoundingClientRect().top / window.innerHeight);
+    if (!cards) return;
+    const { top, width } = cards.getBoundingClientRect();
+    engineRef.current?.setHudFraction(1 - top / window.innerHeight);
+    setHelpBeside(!sharedScreen && (window.innerWidth - width) / 2 >= HELP_SIDE_WIDTH);
   });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.closest?.('input, textarea, select');
+      const bound = Object.values(keyBindings.p1).includes('KeyH');
+      // On a shared keyboard H is player 2's heavy blow; there the button hides the help.
+      if (e.code === 'KeyH' && !e.repeat && !typing && !bound && !sharedScreen) setControlsOpen((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [keyBindings, sharedScreen]);
 
   // Series modes overwrite the engine's rival, arena and difficulty; restore the menu's choice.
   useEffect(() => {
@@ -905,104 +928,42 @@ export function App() {
             </div>
 
             {!touchEnabled && (
-              <div className="flex flex-col items-center pointer-events-auto">
+              <>
+                {controlsOpen && helpBeside && (
+                  <>
+                    <ControlsHelp rows={p1Help.move} className="absolute bottom-0 left-3 grid grid-cols-[auto_auto] gap-x-3 gap-y-1" />
+                    <ControlsHelp rows={p1Help.strike} className="absolute bottom-0 right-3 grid grid-cols-[auto_auto] gap-x-3 gap-y-1" />
+                  </>
+                )}
+                {controlsOpen && !helpBeside && (
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <ControlsHelp
+                      rows={[...p1Help.move, ...p1Help.strike]}
+                      title={sharedScreen ? 'P1' : undefined}
+                      className={`flex flex-wrap justify-center gap-x-3 gap-y-1 ${sharedScreen ? 'max-w-[560px]' : ''}`}
+                    />
+                    {sharedScreen && (
+                      <ControlsHelp
+                        rows={[...p2Help.move, ...p2Help.strike]}
+                        title="P2"
+                        className="flex flex-wrap justify-center gap-x-3 gap-y-1 max-w-[560px]"
+                      />
+                    )}
+                  </div>
+                )}
                 <button
-                  onClick={() => setControlsOpen((v) => !v)}
-                  className="flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 bg-[#0d141f]/90 border border-white/12 rounded-t-md hover:text-white cursor-pointer"
+                  onClick={(e) => {
+                    setControlsOpen((v) => !v);
+                    e.currentTarget.blur(); // Otherwise the jump key would press it again.
+                  }}
+                  className={`pointer-events-auto px-2 py-0.5 text-[11px] font-medium text-slate-300 bg-[#0d141f]/90 border border-white/12 rounded-md hover:text-white cursor-pointer ${
+                    helpBeside ? `absolute left-3 ${controlsOpen ? 'bottom-[104px]' : 'bottom-0'}` : ''
+                  }`}
                 >
-                  {controlsOpen ? (
-                    <>
-                      Ocultar controles <ChevronDown className="w-3 h-3" />
-                    </>
-                  ) : (
-                    <>
-                      Mostrar controles <ChevronUp className="w-3 h-3" />
-                    </>
-                  )}
+                  {sharedScreen ? '' : 'H · '}
+                  {controlsOpen ? 'Ocultar controles' : 'Ver controles'}
                 </button>
-                {controlsOpen && snap.gameMode === 'local_2p' && (
-                  <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 px-3 py-1.5 bg-[#0d141f]/90 border border-white/12 rounded-lg text-[11px] text-slate-300">
-                    <span>
-                      <strong className="text-amber-300">P1:</strong> WASD · Espacio · J/U/K/F/Q · Shift
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">|</span>
-                    <span>
-                      <strong className="text-sky-300">P2:</strong> Flechas · Enter/Num0 · Num1/3/2/4/6 (o I/H/O/;//) · Shift Der
-                    </span>
-                  </div>
-                )}
-                {controlsOpen && snap.gameMode !== 'local_2p' && (
-                  <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-[#0d141f]/90 border border-white/12 rounded-lg text-[11px] text-slate-300">
-                    <span><strong className="text-white">WASD</strong> Mover</span>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span><strong className="text-white">Espacio ×2</strong> Doble Salto</span>
-                    {snap.player.species.speciesId === 'cyber_drake' && <span><strong className="text-white">Mantener Espacio</strong> Planear</span>}
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('attack')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-medium whitespace-nowrap cursor-pointer"
-                    >
-                      J / Clic · Combo ×3
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('heavy')}
-                      className="px-2 py-0.5 rounded bg-amber-600/90 hover:bg-amber-500 text-slate-950 font-semibold whitespace-nowrap cursor-pointer"
-                    >
-                      U / E · Fuerte
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('special')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-medium whitespace-nowrap cursor-pointer"
-                    >
-                      K · Especial
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('recovery')}
-                      className="px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-slate-950 font-semibold whitespace-nowrap cursor-pointer"
-                    >
-                      W+K · Recuperar
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('grab')}
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-medium whitespace-nowrap cursor-pointer"
-                    >
-                      F · Agarre / Roca
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('taunt')}
-                      disabled={snap.player.tauntCooldown > 0}
-                      className={`px-2 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-                        snap.player.tauntCooldown <= 0
-                          ? 'bg-sky-600/90 hover:bg-sky-500 text-white cursor-pointer'
-                          : 'bg-slate-900 text-slate-500 border border-white/10 cursor-not-allowed'
-                      }`}
-                    >
-                      T · Rugido
-                    </button>
-                    <button
-                      onClick={() => engineRef.current?.triggerActionButton('ultimate')}
-                      disabled={snap.player.furyMeter < 100 && !snap.player.canBurstBreaker}
-                      className={`px-2 py-0.5 rounded font-semibold whitespace-nowrap transition-colors ${
-                        snap.player.canBurstBreaker
-                          ? 'bg-sky-400 hover:bg-sky-300 text-slate-950 cursor-pointer'
-                          : snap.player.furyMeter >= 100
-                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
-                            : 'bg-slate-900 text-slate-500 border border-white/10 cursor-not-allowed'
-                      }`}
-                    >
-                      {snap.player.canBurstBreaker
-                        ? 'Q/R · Rompe-Combos (-35%)'
-                        : `Q/R · Definitiva (${snap.player.furyMeter}%)`}
-                    </button>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span><strong className="text-white">Shift</strong> Correr</span>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span><strong className="text-white">Ctrl/L</strong> Dash</span>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span><strong className="text-white">C</strong> Escudo</span>
-                  </div>
-                )}
-              </div>
+              </>
             )}
           </div>
         </>

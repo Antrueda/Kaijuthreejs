@@ -2638,7 +2638,7 @@ export class KaijuArenaEngine {
   }
 
   public triggerActionButton(
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'guard' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
+    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'guard' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ): void {
     this.sound.unlock();
     if (this.phase !== 'playing') return;
@@ -6108,13 +6108,13 @@ export class KaijuArenaEngine {
       else if (frame.heavyJustPressed) this.addGrappleEscapePulse(f, 'heavy');
       else if (frame.dodgeJustPressed) this.addGrappleEscapePulse(f, 'dodge');
       else if (frame.grabJustPressed) this.addGrappleEscapePulse(f, 'grab');
-      else if (frame.attackJustPressed) this.addGrappleEscapePulse(f, 'attack');
-      else if (frame.jumpJustPressed || frame.recoveryJustPressed) this.addGrappleEscapePulse(f, 'jump');
+      else if (frame.attackJustPressed || frame.verticalJustPressed) this.addGrappleEscapePulse(f, 'attack');
+      else if (frame.jumpJustPressed) this.addGrappleEscapePulse(f, 'jump');
       return;
     }
 
     if (f.combatState === CombatState.KNOCKED_DOWN) {
-      if (frame.recoveryJustPressed || frame.jumpJustPressed || frame.guardJustPressed) {
+      if (frame.jumpJustPressed || frame.guardJustPressed) {
         requestActiveRagdollRecovery(f.activeRagdoll);
         f.combatState = CombatState.GETTING_UP;
         f.currentMoveLabel = 'Recuperándose';
@@ -6145,7 +6145,7 @@ export class KaijuArenaEngine {
         this.syncFighterInvulnerability(f);
         return;
       }
-      if (frame.jumpJustPressed || frame.upHeld || frame.recoveryJustPressed) {
+      if (frame.jumpJustPressed || frame.upHeld) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.6;
         f.tempInvulnTimer = 0;
@@ -6163,7 +6163,7 @@ export class KaijuArenaEngine {
         this.postBanner('¡SUBIDA DEL BORDE!', '#7dd3fc');
         return;
       }
-      if (frame.attackJustPressed || frame.heavyJustPressed) {
+      if (frame.attackJustPressed || frame.heavyJustPressed || frame.verticalJustPressed) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.65;
         f.tempInvulnTimer = 0;
@@ -6201,7 +6201,7 @@ export class KaijuArenaEngine {
     // If carrying rubble, attack / grab / heavy / special hurls it in chosen direction
     if (
       f.carryingRubble &&
-      (frame.grabJustPressed || frame.attackJustPressed || frame.heavyJustPressed || frame.specialJustPressed) &&
+      (frame.grabJustPressed || frame.attackJustPressed || frame.heavyJustPressed || frame.specialJustPressed || frame.verticalJustPressed) &&
       f.combatState === CombatState.NORMAL
     ) {
       this.throwRubble(f, frame.moveX, frame.moveZ, frame.upHeld);
@@ -6216,29 +6216,32 @@ export class KaijuArenaEngine {
       this.cancelRespawnInvuln(f);
       this.startHeavyAttack(f);
     }
+    const vertical = frame.verticalJustPressed;
+    const strikeJustPressed = frame.attackJustPressed || vertical;
     const dashElapsed = f.dodgeDuration - f.dodgeTimer;
     const canDashAttackCancel =
       f.combatState === CombatState.DODGING &&
       dashElapsed >= 0.085 &&
-      frame.attackJustPressed;
+      strikeJustPressed;
     if (canDashAttackCancel) {
       f.combatState = CombatState.NORMAL;
       f.stateTimer = 0;
       f.attackCooldown = 0;
       f.bufferedAttack = false;
       this.cancelRespawnInvuln(f);
-      this.performComboOrDirectionalAttack(f, frame.upHeld, frame.downHeld, true);
+      this.performComboOrDirectionalAttack(f, vertical, vertical || (frame.downHeld && f.isOnFloor), !vertical);
     } else if (
-      (frame.attackJustPressed || f.bufferedAttack) &&
+      (strikeJustPressed || f.bufferedAttack) &&
       f.combatState === CombatState.NORMAL &&
       f.heavyChargeTimer <= 0
     ) {
       const canFireBuffered = f.attackCooldown <= 0 || f.dashCancelWindow > 0.24;
-      if (frame.attackJustPressed || canFireBuffered) {
-        const picksBlow = !f.isOnFloor || f.moveHeldTime <= DIRECTION_TAP_TIME;
-        const useUp = frame.attackJustPressed ? picksBlow && frame.upHeld : f.bufferedUp;
-        const useDown = frame.attackJustPressed ? picksBlow && frame.downHeld : f.bufferedDown;
-        const useLat = frame.attackJustPressed ? picksBlow && lateralHeld : f.bufferedLateral;
+      if (strikeJustPressed || canFireBuffered) {
+        const picksBlow = f.isOnFloor && f.moveHeldTime <= DIRECTION_TAP_TIME;
+        // Up and down together is the vertical button: the floor or the air decides which blow it is.
+        const useUp = strikeJustPressed ? vertical : f.bufferedUp;
+        const useDown = strikeJustPressed ? vertical || (picksBlow && frame.downHeld) : f.bufferedDown && (f.isOnFloor || f.bufferedUp);
+        const useLat = strikeJustPressed ? !vertical && picksBlow && lateralHeld : f.bufferedLateral;
         f.bufferedAttack = false;
         f.bufferedUp = false;
         f.bufferedDown = false;
@@ -6252,7 +6255,10 @@ export class KaijuArenaEngine {
     }
 
     if (
-      (frame.recoveryJustPressed || (frame.specialJustPressed && frame.upHeld)) &&
+      frame.jumpJustPressed &&
+      !f.isOnFloor &&
+      f.jumpsRemaining <= 0 &&
+      !f.hasJumpCancel &&
       (f.combatState === CombatState.NORMAL || f.combatState === CombatState.HITSTUN) &&
       f.heavyChargeTimer <= 0 &&
       f.recoveryAvailable
@@ -10118,6 +10124,7 @@ export class KaijuArenaEngine {
             p1Frame.attackJustPressed ||
             p1Frame.heavyJustPressed ||
             p1Frame.specialJustPressed ||
+            p1Frame.verticalJustPressed ||
             p1Frame.grabJustPressed ||
             p1Frame.dodgeJustPressed ||
             p1Frame.jumpJustPressed ||

@@ -15,7 +15,8 @@ export interface PlayerActionFrame {
   attackJustPressed: boolean;
   heavyJustPressed: boolean;
   specialJustPressed: boolean;
-  recoveryJustPressed: boolean;
+  /** One button: uppercut on the floor, meteor in the air. */
+  verticalJustPressed: boolean;
   grabJustPressed: boolean;
   dodgeJustPressed: boolean;
   ultimateJustPressed: boolean;
@@ -38,7 +39,7 @@ export function emptyActionFrame(): PlayerActionFrame {
     attackJustPressed: false,
     heavyJustPressed: false,
     specialJustPressed: false,
-    recoveryJustPressed: false,
+    verticalJustPressed: false,
     grabJustPressed: false,
     dodgeJustPressed: false,
     ultimateJustPressed: false,
@@ -107,6 +108,7 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
   grab: string;
   dodge: string;
   guard: string;
+  vertical: string;
   ultimate: string;
   run: string;
 } {
@@ -118,7 +120,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
       heavy: '○',
       grab: 'L1',
       dodge: 'R1',
-      guard: 'L2 / R2',
+      guard: 'L2',
+      vertical: 'R2',
       ultimate: 'R3',
       run: 'L3 (mantener)',
     };
@@ -131,7 +134,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
       heavy: 'A',
       grab: 'L',
       dodge: 'R',
-      guard: 'ZL / ZR',
+      guard: 'ZL',
+      vertical: 'ZR',
       ultimate: 'R3',
       run: 'L3 (mantener)',
     };
@@ -143,7 +147,8 @@ export function getFaceButtonLabels(vendor: GamepadVendor): {
     heavy: 'B',
     grab: 'LB',
     dodge: 'RB',
-    guard: 'LT / RT',
+    guard: 'LT',
+    vertical: 'RT',
     ultimate: 'R3',
     run: 'L3 (mantener)',
   };
@@ -165,7 +170,7 @@ export interface TouchInputState {
   guardHeld: boolean;
   runHeld: boolean;
   jumpHeld: boolean;
-  queued: Set<'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
+  queued: Set<'attack' | 'heavy' | 'special' | 'vertical' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
 }
 
 const DEADZONE = 0.22;
@@ -181,7 +186,7 @@ function readButtons(gp: Gamepad): boolean[] {
 export class UnifiedInputManager {
   private keys = new Set<string>();
   private keyJustPressed = new Set<string>();
-  private mouseJustPressed = new Set<'attack' | 'special'>();
+  private mouseJustPressed = new Set<'attack' | 'special' | 'vertical'>();
   private gamepadEdges = new Map<number, ButtonEdgeState>();
   private gamepadFrameCache = new Map<number, GamepadFrameCache>();
   /** Buttons pressed during frozen frames, by pad. */
@@ -251,6 +256,10 @@ export class UnifiedInputManager {
 
     const onMouseDown = (e: MouseEvent) => {
       if ((e.target as HTMLElement)?.closest('button')) return;
+      if (e.button === 1) {
+        e.preventDefault(); // The wheel would start scrolling.
+        this.mouseJustPressed.add('vertical');
+      }
       if (e.button === 0) this.mouseJustPressed.add('attack');
       if (e.button === 2) this.mouseJustPressed.add('special');
     };
@@ -295,7 +304,7 @@ export class UnifiedInputManager {
   }
 
   public triggerTouchAction(
-    action: 'attack' | 'heavy' | 'special' | 'recovery' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'
+    action: 'attack' | 'heavy' | 'special' | 'vertical' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'
   ): void {
     this.touch.queued.add(action);
   }
@@ -357,6 +366,11 @@ export class UnifiedInputManager {
       frame.heavyJustPressed = this.keyJustPressed.has(b1.heavy) || this.keyJustPressed.has('KeyE');
       frame.specialJustPressed =
         this.keyJustPressed.has(b1.special) || (allowMouseForP1 && this.mouseJustPressed.has('special'));
+      // With both players on one keyboard, I is player 2's attack, so player 1 uses V.
+      frame.verticalJustPressed =
+        (this.keyJustPressed.has(b1.vertical) && (allowArrowsMirrorP1 || b1.vertical !== 'KeyI')) ||
+        this.keyJustPressed.has('KeyV') ||
+        (allowMouseForP1 && this.mouseJustPressed.has('vertical'));
       frame.grabJustPressed = this.keyJustPressed.has(b1.grab);
       frame.dodgeJustPressed = this.keyJustPressed.has(b1.dodge) || this.keyJustPressed.has('ControlLeft');
       frame.ultimateJustPressed = this.keyJustPressed.has(b1.ultimate) || this.keyJustPressed.has('KeyR');
@@ -383,6 +397,7 @@ export class UnifiedInputManager {
       frame.attackJustPressed = this.keyJustPressed.has(b2.attack) || this.keyJustPressed.has('KeyI');
       frame.specialJustPressed = this.keyJustPressed.has(b2.special) || this.keyJustPressed.has('KeyO');
       frame.heavyJustPressed = this.keyJustPressed.has(b2.heavy) || this.keyJustPressed.has('KeyH');
+      frame.verticalJustPressed = this.keyJustPressed.has(b2.vertical) || this.keyJustPressed.has('KeyN');
       frame.grabJustPressed = this.keyJustPressed.has(b2.grab) || this.keyJustPressed.has('Semicolon');
       frame.dodgeJustPressed =
         this.keyJustPressed.has(b2.dodge) ||
@@ -413,7 +428,7 @@ export class UnifiedInputManager {
       if (this.touch.queued.has('attack')) frame.attackJustPressed = true;
       if (this.touch.queued.has('heavy')) frame.heavyJustPressed = true;
       if (this.touch.queued.has('special')) frame.specialJustPressed = true;
-      if (this.touch.queued.has('recovery')) frame.recoveryJustPressed = true;
+      if (this.touch.queued.has('vertical')) frame.verticalJustPressed = true;
       if (this.touch.queued.has('grab')) frame.grabJustPressed = true;
       if (this.touch.queued.has('jump')) frame.jumpJustPressed = true;
       if (this.touch.queued.has('dodge')) frame.dodgeJustPressed = true;
@@ -463,11 +478,12 @@ export class UnifiedInputManager {
     // Standard Gamepad layout mapping (same spatial positions on Xbox, PS, Switch):
     // 0: bottom (A/×/B) -> Jump
     // 2: left   (X/□/Y) -> Attack combo
-    // 3: top    (Y/△/X) -> Special (W+Y => Recovery)
+    // 3: top    (Y/△/X) -> Special
     // 1: right  (B/○/A) -> Heavy strike
     // 4: LB/L1/L        -> Grab
     // 5: RB/R1/R        -> Dodge
-    // 6/7: LT/RT/L2/R2  -> Guard / Parry
+    // 6: LT/L2/ZL       -> Guard / Parry
+    // 7: RT/R2/ZR       -> Uppercut / Meteor
     // 9: Start/Options  -> Pause
     // 10: L3             -> Run while held
     // 11: R3             -> Ultimate
@@ -478,8 +494,9 @@ export class UnifiedInputManager {
     frame.heavyJustPressed = just(1);
     frame.grabJustPressed = just(4);
     frame.dodgeJustPressed = just(5);
-    frame.guardHeld = cur[6] || cur[7];
-    frame.guardJustPressed = just(6) || just(7);
+    frame.guardHeld = Boolean(cur[6]);
+    frame.guardJustPressed = just(6);
+    frame.verticalJustPressed = just(7);
     frame.runHeld = Boolean(cur[10]);
     frame.ultimateJustPressed = just(11);
     frame.tauntJustPressed = just(8);

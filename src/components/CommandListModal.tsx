@@ -223,7 +223,7 @@ export function CommandListModal({ initialSpeciesId, onClose }: CommandListModal
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">Recuperación</span>
                     <kbd className="px-2 py-0.5 rounded bg-slate-800 border border-white/15 font-mono-tabular text-[11px] text-amber-200 whitespace-nowrap">
-                      W + K
+                      Espacio (3.º)
                     </kbd>
                   </div>
                   <div className="text-sm font-semibold text-white">{profile.recoveryName}</div>
@@ -278,9 +278,10 @@ export function CommandListModal({ initialSpeciesId, onClose }: CommandListModal
                 {[
                   { action: 'Mover / Apuntar lanzamiento', keyLabel: 'Stick Izq / Cruceta' },
                   { action: 'Correr (mantener)', keyLabel: gpLabels.run },
-                  { action: 'Saltar / Doble salto', keyLabel: gpLabels.jump },
+                  { action: 'Saltar / Doble salto / Recuperación (3.º)', keyLabel: gpLabels.jump },
                   { action: 'Combo rápido (3 golpes) / Direccional', keyLabel: gpLabels.attack },
-                  { action: 'Proyectil único (↑ + botón = Recuperación)', keyLabel: gpLabels.special },
+                  { action: 'Proyectil único', keyLabel: gpLabels.special },
+                  { action: 'Uppercut (en suelo) / Meteoro (en el aire)', keyLabel: gpLabels.vertical },
                   { action: 'Golpe fuerte único', keyLabel: gpLabels.heavy },
                   { action: 'Agarre (1 s) y lanzamiento', keyLabel: gpLabels.grab },
                   { action: 'Esquiva / Esquiva aérea', keyLabel: gpLabels.dodge },

@@ -241,6 +241,7 @@ export interface RebindableKeys {
   attack: string;
   heavy: string;
   special: string;
+  vertical: string;
   grab: string;
   dodge: string;
   jump: string;

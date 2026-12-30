@@ -24,7 +24,8 @@ type BindingAction = keyof RebindableKeys;
 const ACTION_ROWS: { id: BindingAction; label: string }[] = [
   { id: 'attack', label: 'Ataque rápido' },
   { id: 'heavy', label: 'Golpe fuerte' },
-  { id: 'special', label: 'Especial / Recuperar' },
+  { id: 'special', label: 'Especial' },
+  { id: 'vertical', label: 'Golpe arriba / abajo' },
   { id: 'grab', label: 'Agarre / Roca' },
   { id: 'dodge', label: 'Esquiva' },
   { id: 'jump', label: 'Salto' },
