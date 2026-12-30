@@ -122,7 +122,7 @@ def escombros(st, S, V, rng):
     o = objeto(S, 'e')
     c = mordisco((0, 0, 0), 1, st['seed']+9)
     for v in c.data.vertices: n = v.co.normalized(); v.co = Vector((n.x*(W+3), n.y*(D+3), z + (20 if n.z > .2 else 0) + (v.co.length-1)*.9 + .55*noise.noise(Vector((n.x*9, n.y*9, st['seed'])))))
-    cortar(o, [c], z+2); unir(o, cristales(V, [], .8, rng, z))
+    cortar(o, [c], z+2, .2); unir(o, cristales(V, [], .8, rng, z))
     m = Malla(); mat, cm = st['muro'], st['cm']
     monticulo(m, R, Hr, st['seed'], ESCOMBRO, rgb(1, 1, 1))
     for i in range(46):
@@ -266,15 +266,19 @@ def fondo():
 def plataformas():
     m = Malla(); HOR, VIG, NAR = rgb(.62, .62, .68), rgb(.2, .26, .34), rgb(1.1, .42, .06)
     # tren elevado
-    m.caja((-26.8, -29, 4.45), (-22.2, 29, 5), FACHADA, HOR, 24)
-    for x in (-26.75, -22.35): m.caja((x, -29, 5), (x+.1, 29, 5.12), METAL, VIG, 24)
-    for x in (-25.2, -23.85): m.caja((x-.05, -29, 5), (x+.05, 29, 5.06), METAL, OXIDO, 24)
-    for z in (-24, -12, 0, 12, 24):
-        m.caja((-25.1, -z-.6, 0), (-23.9, -z+.6, 3.9), FACHADA, HOR, 3); m.caja((-26.4, -z-.7, 3.9), (-22.6, -z+.7, 4.45), FACHADA, HOR, 2)
-    m.caja((-26, 9.5, 5.15), (-23, 24.5, 7.55), METAL, rgb(.9, .95, 1.05), 10); m.caja((-25.8, 9.7, 7.55), (-23.2, 24.3, 7.7), METAL, rgb(.5, .55, .6), 10)
-    for x in (-26.03, -22.99): m.caja((x, 9.6, 5.5), (x+.02, 24.4, 5.75), FACHADA, rgb(.75, .08, .06), 8)
-    for k in range(8):
-        for x in (-26.04, -22.98): m.caja((x, 10+k*1.82, 6.2), (x+.02, 11.4+k*1.82, 7.1), NEON if k % 3 else METAL, rgb(1, .86, .55) if k % 3 else NEGRO)
+    # la via sigue sobre la bahia hasta un tunel a cada lado; se pisa solo entre -29 y 29
+    m.caja((-26.8, -72, 4.45), (-22.2, 72, 5), FACHADA, HOR, 60)
+    for x in (-26.75, -22.35): m.caja((x, -72, 5), (x+.1, 72, 5.12), METAL, VIG, 60)
+    for x in (-25.2, -23.85): m.caja((x-.05, -72, 5), (x+.05, 72, 5.06), METAL, OXIDO, 60)
+    for z in range(-60, 61, 12):
+        pie = 0 if abs(z) < 30 else -8.5
+        m.caja((-25.1, -z-.6, pie), (-23.9, -z+.6, 3.9), FACHADA, HOR, 3); m.caja((-26.4, -z-.7, 3.9), (-22.6, -z+.7, 4.45), FACHADA, HOR, 2)
+    for s in (-1, 1):                                           # tuneles: un bloque hueco donde el tren espera escondido
+        y0, y1 = sorted((s*70, s*104)); T = rgb(.5, .5, .56)
+        m.caja((-32, y0, -8.5), (-27, y1, 16), FACHADA, T, 6); m.caja((-22, y0, -8.5), (-17, y1, 16), FACHADA, T, 6)
+        m.caja((-27, y0, 9), (-22, y1, 16), FACHADA, T, 6); m.caja((-27, y0, -8.5), (-22, y1, 4.4), FACHADA, T, 6)
+        f0, f1 = sorted((s*88, s*104)); m.caja((-27, f0, 4.4), (-22, f1, 9), METAL, NEGRO)
+        r0, r1 = sorted((s*69.7, s*70)); m.caja((-27.4, r0, 9), (-21.6, r1, 9.4), NEON, rgb(1.5, .85, .12))
     m.caja((-22.3, -5.5, 2.3), (-18.9, .5, 2.6), METAL, VIG, 3); m.caja((-22.34, -5.54, 2.36), (-18.86, .54, 2.46), NEON, rgb(.1, .8, 1), 3)   # marquesina
     for y in (-5, 0):
         for x in (-22, -19.2): m.tubo([(x, y, 0), (x, y, 2.3)], .09, METAL, VIG, 6)
@@ -292,12 +296,41 @@ def plataformas():
     acabar(objeto(m, 'plataformas'), [])
     m = Malla(); m.caja((-1.8, -2, -.3), (1.8, 2, 0), METAL, rgb(.6, .62, .66), 3); m.caja((-1.84, -2.04, -.22), (1.84, 2.04, -.1), FACHADA, rgb(1.5, .85, .12), 3)
     acabar(objeto(m, 'montacargas'), [], False)
+    tren()
+
+def tren():
+    """Tres vagones, 28 m; origen en el centro del techo, que se pisa. El morro mira a -y (+z en el juego)."""
+    m = Malla(); BLANCO, ROJO, GRI = rgb(1.25, 1.27, 1.3), rgb(1.1, .1, .07), rgb(.4, .43, .48); LUZ, CRI = rgb(1, .86, .55), rgb(.03, .05, .08)
+    for k in range(3):
+        c = (k-1)*9.5; a, b = c-4.5, c+4.5                       # caja del vagon, techo, faldon y bogies
+        m.caja((-1.5, a, -2.3), (1.5, b, -.16), PINTURA, BLANCO, 6); m.caja((-1.36, a+.12, -.16), (1.36, b-.12, 0), PINTURA, GRI, 6)
+        m.caja((-1.42, a+.1, -2.5), (1.42, b-.1, -2.3), METAL, NEGRO, 4)
+        for y in (a+1.6, b-1.6): m.caja((-1.1, y-.9, -2.68), (1.1, y+.9, -2.5), METAL, rgb(.1, .1, .12))
+        if k < 2: m.caja((-1.15, b, -2.2), (1.15, b+.5, -.35), METAL, NEGRO, 2)          # fuelle
+        for s in (-1, 1):
+            def lado(y0, y1, z0, z1, d, mat, col): m.caja((min(s*1.5, s*(1.5+d)), y0, z0), (max(s*1.5, s*(1.5+d)), y1, z1), mat, col)
+            lado(a, b, -2.12, -1.72, .015, PINTURA, ROJO); lado(a, b, -.42, -.34, .015, PINTURA, ROJO)
+            for i in range(5):
+                y = a+.35+i*1.72
+                if i in (1, 3):                                 # puertas dobles
+                    lado(y, y+1.42, -2.28, -.5, .03, METAL, GRI)
+                    for q in (y+.1, y+.76): lado(q, q+.56, -1.5, -.66, .045, NEON, LUZ)
+                    lado(y+.695, y+.725, -2.28, -.5, .05, METAL, NEGRO)
+                else:
+                    lado(y-.05, y+1.47, -1.55, -.58, .02, METAL, NEGRO); lado(y+.03, y+1.39, -1.47, -.66, .035, NEON if (i+k) % 4 else METAL, LUZ if (i+k) % 4 else CRI)
+    for s in (-1, 1):                                           # cabinas: luna, letrero y faros (rojos detras)
+        y = s*14
+        def cara(x0, x1, z0, z1, d, mat, col): m.caja((x0, min(y, y+s*d), z0), (x1, max(y, y+s*d), z1), mat, col)
+        cara(-1.3, 1.3, -1.6, -.62, .05, METAL, CRI); cara(-.05, .05, -1.6, -.62, .07, PINTURA, BLANCO); cara(-.8, .8, -.52, -.26, .05, NEON, rgb(1.3, .62, .08))
+        cara(-1.5, 1.5, -2.12, -1.76, .04, PINTURA, ROJO); cara(-1.2, 1.2, -2.6, -2.3, .3, METAL, rgb(.12, .12, .14))
+        for x in (-1.28, .8): cara(x, x+.48, -2.08, -1.8, .08, NEON, rgb(1.6, 1.5, 1.2) if s < 0 else rgb(1.3, .06, .04))
+    acabar(objeto(m, 'tren'), [], False)
 
 # ---------- todo ----------
 preparar({
     FACHADA: ('Fachada', 'concrete_wall_008'), LADRILLO: ('Ladrillo', 'red_brick_03'), VENTANA: ('Ventana', 'ventanas', .16, .3, True),
     METAL: ('Metal', 'rusty_metal_02', .5, .6), ESCOMBRO: ('Escombro', 'concrete_debris', .8, 0., None, 1.4), NEON: ('Neon', None, .5),
-    ASFALTO: ('Asfalto', 'asphalt_04'), ACERA: ('Acera', 'concrete_pavement'), FONDO: ('Fondo', 'fondo', .8, 0, True, 1., 512, .8)})
+    ASFALTO: ('Asfalto', 'asphalt_04'), ACERA: ('Acera', 'concrete_pavement'), PINTURA: ('Pintura', 'pintura', .5), FONDO: ('Fondo', 'fondo', .8, 0, True, 1., 512, .8)})
 base = dict(cada=1, pw=.16, rel=.05, ante=.3, dintel=.12, cornisa=0, clima=4, mfino=FACHADA)
 ESTILO = {
  'rascacielos': dict(fh=.84, bay=.72, muro=FACHADA, cm=rgb(.55, .47, .44), cp=rgb(.8, .7, .66), tramos=[(9.24, 1.), (12.6, .84)], cornisa=5, cada=2, pw=.24, rel=.09, seed=1),

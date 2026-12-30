@@ -131,6 +131,8 @@ export interface ArenaPlatformSpec {
   drop?: number;
   /** Swings `x`, `y`, `z` metres to each side of the spot; `orbit` turns x and y into a wheel. */
   move?: { x?: number; y?: number; z?: number; period: number; phase?: number; orbit?: boolean };
+  /** A train: once per `period` it crosses from -reach to reach along z in `seconds`; parked at `z` when events are off. */
+  pass?: { reach: number; seconds: number; period: number };
   /** Node in the arena's modelUrl for a moving platform. Still ones are all in its `plataformas` node. */
   model?: string;
 }

@@ -331,6 +331,29 @@ export class SoundEngine {
     });
   }
 
+  public playTrainHorn(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Two blasts of a three-note chord, the second one longer.
+    for (const [at, length] of [[0, 0.35], [0.5, 0.9]]) {
+      for (const freq of [311, 370, 466]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + at);
+        osc.frequency.linearRampToValueAtTime(freq * 0.97, now + at + length);
+        gain.gain.setValueAtTime(0.0008, now + at);
+        gain.gain.exponentialRampToValueAtTime(this.gainFor('events', 0.07), now + at + 0.04);
+        gain.gain.setValueAtTime(this.gainFor('events', 0.07), now + at + length - 0.1);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + at + length);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now + at);
+        osc.stop(now + at + length + 0.02);
+      }
+    }
+  }
+
   public playHit(intensity = 1, comboPitchBoost = 0): void {
     const ctx = this.ensureContext();
     if (!ctx || this.activeHitVoices >= this.maxHitVoices) return;
