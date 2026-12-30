@@ -885,7 +885,8 @@ export function App() {
               onGuard={(held) => engineRef.current?.setTouchGuard(held)}
               onRun={(held) => engineRef.current?.setTouchRun(held)}
               onJumpHold={(held) => engineRef.current?.setTouchJump(held)}
-              onVerticalHold={(held) => engineRef.current?.setTouchVertical(held)}
+              onAttack={(repeat) => engineRef.current?.pressAutoStrike(repeat)}
+              onAttackEnd={() => engineRef.current?.setTouchVertical(false)}
               onAction={(action) => engineRef.current?.triggerActionButton(action)}
             />
           )}

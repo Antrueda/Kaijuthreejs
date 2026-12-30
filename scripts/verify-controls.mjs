@@ -55,6 +55,30 @@ assert.ok(gamepad().verticalJustPressed && !gamepad().guardHeld, 'RT golpea y no
 pad.buttons[7].pressed = false;
 input.endFrame();
 
+// The phone's single attack button picks the blow.
+const autoJs = ts.transpileModule(read('src/game/combat/autoStrike.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { pickAutoStrike } = await import(`data:text/javascript;base64,${Buffer.from(autoJs).toString('base64')}`);
+const auto = (now) => pickAutoStrike({
+  onFloor: true, distance: 2, above: 0, facing: true, rivalDamage: 20, opening: false, comboStep: 0, justUppercut: false,
+  comboReach: 3.6, heavyReach: 6.2, heavyReady: true, grabbing: false, steering: false, ...now,
+});
+for (const [now, blow, why] of [
+  [{}, 'attack', 'cerca: combo'],
+  [{ distance: 5 }, 'heavy', 'a media distancia: fuerte'],
+  [{ distance: 5, facing: false }, 'attack', 'de espaldas no gasta el fuerte'],
+  [{ distance: 20 }, 'attack', 'lejos: golpe para romper edificios'],
+  [{ opening: true, comboStep: 1 }, 'heavy', 'rival indefenso: fuerte'],
+  [{ comboStep: 2 }, 'vertical', 'tercer golpe con poco daño: uppercut'],
+  [{ comboStep: 2, rivalDamage: 120 }, 'attack', 'tercer golpe con mucho daño: remate'],
+  [{ rivalDamage: 120 }, 'heavy', 'rival a punto de caer: fuerte'],
+  [{ above: 3 }, 'vertical', 'rival encima: uppercut'],
+  [{ comboStep: 2, justUppercut: true }, 'attack', 'no repite el uppercut'],
+  [{ onFloor: false, above: -3 }, 'vertical', 'rival debajo: meteoro'],
+  [{ onFloor: false, above: 1 }, 'attack', 'a la misma altura en el aire: giro'],
+  [{ grabbing: true }, 'vertical', 'agarrado sin dirección: lo estrella'],
+  [{ grabbing: true, steering: true }, 'attack', 'agarrado con dirección: lo lanza'],
+]) assert.equal(auto(now), blow, why);
+
 const engine = read('src/game/engine.ts');
 assert.match(engine, /hitstopTimer - realDelta\);[\s\S]{0,160}inputManager\.holdFrame\(\)/, 'la pausa de impacto guarda las pulsaciones');
 assert.match(engine, /PARRYING && f\.guardHeld && f\.isOnFloor\) \{\s*f\.combatState = CombatState\.SHIELDING/, 'la parada pasa a escudo');
