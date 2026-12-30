@@ -913,7 +913,8 @@ export function App() {
                     sideLabel={f.id === 'player' ? 'P1' : `CPU${idx}`}
                     maxStocks={snap.matchRules.stocks}
                     align={idx % 2 === 0 ? 'left' : 'right'}
-                    compact
+                    compact={phoneHud}
+                    showName={!!snap.introLabel}
                     highContrast={accessibility.highContrast}
                     teamLabel={
                       snap.gameMode === 'team_2v2' ? (f.teamId === 0 ? 'AZUL' : 'ROJO') : undefined
@@ -930,6 +931,7 @@ export function App() {
                     align={isGuest ? 'right' : 'left'}
                     highContrast={accessibility.highContrast}
                     compact={phoneHud}
+                    showName={!!snap.introLabel}
                   />
                   <FighterHUDCard
                     fighter={snap.enemy}
@@ -955,6 +957,7 @@ export function App() {
                     align={isGuest ? 'left' : 'right'}
                     highContrast={accessibility.highContrast}
                     compact={phoneHud}
+                    showName={!!snap.introLabel}
                   />
                 </div>
               )}
