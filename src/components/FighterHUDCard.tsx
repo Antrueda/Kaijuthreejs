@@ -137,7 +137,7 @@ export function FighterHUDCard({
 
   return (
     <div
-      className={`flex items-center ${compact ? 'gap-2 px-2.5 py-1.5 w-[172px] sm:w-[236px]' : 'gap-3 px-3 py-2.5 w-[300px] max-w-full'} ${cardBg} border ${
+      className={`flex items-center ${compact ? 'gap-2 px-2.5 py-1.5 w-[172px] md:w-[236px] max-w-full min-w-0' : 'gap-3 px-3 py-2.5 w-[300px] max-w-full'} ${cardBg} border ${
         highContrast ? 'border-2' : ''
       } rounded-lg ${cardBorder} ${fighter.eliminated ? 'opacity-55' : ''} ${
         align === 'right' ? 'flex-row-reverse text-right' : 'flex-row text-left'

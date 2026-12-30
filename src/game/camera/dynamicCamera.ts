@@ -23,6 +23,8 @@ export interface CameraView {
   aspect: number;
   /** Height of the covered strip, as a fraction of the window (0 to 1). */
   hudFraction: number;
+  /** The same for the strip at the top, where phones show the cards. */
+  hudTopFraction?: number;
 }
 
 /** Vertical field of view of the fight, in degrees. */
@@ -64,7 +66,7 @@ export function calculateDynamicCameraFrame(
   const sin = rise / distance;
   const cos = back / distance;
   const tan = Math.tan((FIGHT_FOV * Math.PI) / 360);
-  const top = tan * 0.84;
+  const top = tan * Math.min(0.84, 0.95 - 2 * clamp(view.hudTopFraction ?? 0, 0, 0.35));
   const bottom = tan * (2 * clamp(view.hudFraction, 0, 0.55) - 0.95);
   const side = tan * view.aspect * 0.92;
 

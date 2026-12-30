@@ -738,6 +738,7 @@ export class KaijuArenaEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private hudFraction = 0;
+  private hudTopFraction = 0;
   private reflectCam!: THREE.PerspectiveCamera;
   private waterReflectTarget!: THREE.WebGLRenderTarget;
   private hemiLight!: THREE.HemisphereLight;
@@ -9701,15 +9702,17 @@ export class KaijuArenaEngine {
     return { floatingDamages, offscreenIndicators };
   }
 
-  /** Fraction of the window, from the bottom, covered by the fighter cards. Only the camera may use it. */
-  public setHudFraction(fraction: number): void {
+  /** Fractions of the window, from the bottom and from the top, covered by the HUD. Only the camera may use them. */
+  public setHudFraction(fraction: number, topFraction = 0): void {
     this.hudFraction = fraction;
+    this.hudTopFraction = topFraction;
   }
 
   private frameFighters(): DynamicCameraFrame {
     return calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W, {
       aspect: this.camera.aspect,
       hudFraction: this.hudFraction,
+      hudTopFraction: this.hudTopFraction,
     });
   }
 
