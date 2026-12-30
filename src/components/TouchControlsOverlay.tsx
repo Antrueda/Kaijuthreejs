@@ -17,7 +17,6 @@ import {
 type TouchAction =
   | 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst';
 type TouchButton = TouchAction | 'guard';
-type SlideDirection = 'up' | 'left';
 
 interface TouchControlsOverlayProps {
   ultimateReady: boolean;
@@ -46,39 +45,15 @@ const LOOK: Record<TouchButton, { label: string; icon: LucideIcon; color: string
 };
 
 /** Centre of each button from the bottom right corner (left corner when x is negative) and its diameter, in pixels. */
-interface Layout {
-  buttons: Partial<Record<TouchButton, [x: number, y: number, size: number]>>;
-  slides?: Partial<Record<TouchButton, Partial<Record<SlideDirection, TouchAction>>>>;
-}
-
-const LAYOUTS: Record<'a' | 'b' | 'c', Layout> = {
-  a: {
-    buttons: {
-      attack: [56, 60, 84], jump: [138, 40, 62], heavy: [126, 110, 62], special: [58, 146, 62],
-      guard: [198, 62, 50], dodge: [184, 126, 50], grab: [118, 178, 50], vertical: [46, 208, 58],
-      ultimate: [184, 190, 62], burst: [184, 190, 62], taunt: [-32, 196, 44],
-    },
-  },
-  b: {
-    buttons: {
-      jump: [106, 40, 66], attack: [174, 100, 66], special: [38, 100, 66], heavy: [106, 156, 66],
-      guard: [38, 206, 50], dodge: [100, 220, 50], grab: [162, 220, 50], vertical: [182, 32, 58],
-      ultimate: [216, 168, 62], burst: [216, 168, 62], taunt: [-32, 196, 44],
-    },
-  },
-  c: {
-    buttons: {
-      attack: [62, 66, 100], jump: [160, 46, 74], special: [60, 168, 74], guard: [146, 134, 60],
-      ultimate: [146, 206, 62], burst: [146, 206, 62], taunt: [-32, 196, 44],
-    },
-    slides: { attack: { up: 'vertical', left: 'heavy' }, special: { up: 'grab' }, jump: { left: 'dodge' } },
-  },
+const LAYOUT: Record<TouchButton, [x: number, y: number, size: number]> = {
+  attack: [56, 60, 84], jump: [138, 40, 62], heavy: [126, 110, 62], special: [58, 146, 62], vertical: [46, 208, 58],
+  guard: [198, 62, 50], dodge: [184, 126, 50], grab: [118, 178, 50],
+  ultimate: [184, 190, 62], burst: [184, 190, 62], taunt: [-32, 196, 44],
 };
 
 const STICK_RADIUS = 48;
 /** Pushing the thumb well past the ring runs; walking never does it by accident. */
 const RUN_DISTANCE = STICK_RADIUS * 1.6;
-const SLIDE_DISTANCE = 26;
 const STICK_HOME = { x: 84, y: 84 };
 
 export function TouchControlsOverlay({
@@ -93,13 +68,10 @@ export function TouchControlsOverlay({
   onAction,
 }: TouchControlsOverlayProps) {
   const stick = useRef<{ id: number; x: number; y: number } | null>(null);
-  const slide = useRef<Partial<Record<TouchButton, { x: number; y: number }>>>({});
   /** Where the ring is while the thumb is down, inside the touch area; null puts it back in its corner. */
   const [base, setBase] = useState<{ x: number; y: number } | null>(null);
   const [thumb, setThumb] = useState({ x: 0, y: 0 });
   const [running, setRunning] = useState(false);
-  const layoutId = new URLSearchParams(window.location.search).get('botones');
-  const layout = LAYOUTS[layoutId === 'b' || layoutId === 'c' ? layoutId : 'a'];
 
   const release = () => {
     onMove(0, 0);
@@ -149,41 +121,19 @@ export function TouchControlsOverlay({
     onRun(false);
   };
 
-  const fire = (action: TouchAction) => {
-    if (action === 'vertical') onVerticalHold(true);
-    onAction(action);
-  };
-
   const press = (e: React.PointerEvent<HTMLButtonElement>, id: TouchButton) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     if (id === 'guard') return onGuard(true);
     if (id === 'jump') onJumpHold(true);
-    if (layout.slides?.[id]) slide.current[id] = { x: e.clientX, y: e.clientY };
-    else fire(id);
+    if (id === 'vertical') onVerticalHold(true);
+    onAction(id);
   };
 
-  // A slide counts as soon as it is recognised, so its blow can also be held.
-  const slideTo = (e: React.PointerEvent<HTMLButtonElement>, id: TouchButton) => {
-    const from = slide.current[id];
-    if (!from) return;
-    const dx = e.clientX - from.x;
-    const dy = e.clientY - from.y;
-    if (Math.hypot(dx, dy) < SLIDE_DISTANCE) return;
-    const direction: SlideDirection | null = Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'up' : null) : dx < 0 ? 'left' : null;
-    const action = direction && layout.slides?.[id]?.[direction];
-    if (!action) return;
-    delete slide.current[id];
-    fire(action);
-  };
-
-  const lift = (e: React.PointerEvent<HTMLButtonElement>, id: TouchButton) => {
-    if (id === 'guard') return onGuard(false);
+  const lift = (id: TouchButton) => {
+    if (id === 'guard') onGuard(false);
     if (id === 'jump') onJumpHold(false);
-    if (id === 'vertical' || Object.values(layout.slides?.[id] ?? {}).includes('vertical')) onVerticalHold(false);
-    if (!slide.current[id]) return;
-    delete slide.current[id];
-    if (e.type === 'pointerup') onAction(id);
+    if (id === 'vertical') onVerticalHold(false);
   };
 
   const ring = base ? { left: base.x, top: base.y } : { left: STICK_HOME.x, bottom: STICK_HOME.y - STICK_RADIUS };
@@ -222,12 +172,11 @@ export function TouchControlsOverlay({
         </div>
       </div>
 
-      {(Object.keys(layout.buttons) as TouchButton[]).map((id) => {
+      {(Object.keys(LAYOUT) as TouchButton[]).map((id) => {
         if (id === 'burst' && !burstReady) return null;
         if (id === 'ultimate' && (!ultimateReady || burstReady)) return null;
-        const [x, y, size] = layout.buttons[id]!;
+        const [x, y, size] = LAYOUT[id];
         const { label, icon: Icon, color } = LOOK[id];
-        const slides = layout.slides?.[id];
         return (
           <button
             key={id}
@@ -235,25 +184,14 @@ export function TouchControlsOverlay({
             aria-label={label}
             disabled={id === 'taunt' && !tauntReady}
             onPointerDown={(e) => press(e, id)}
-            onPointerMove={(e) => slideTo(e, id)}
-            onPointerUp={(e) => lift(e, id)}
-            onPointerCancel={(e) => lift(e, id)}
-            onLostPointerCapture={(e) => lift(e, id)}
+            onPointerUp={() => lift(id)}
+            onPointerCancel={() => lift(id)}
+            onLostPointerCapture={() => lift(id)}
             className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border-2 touch-none active:brightness-150 active:scale-95 disabled:opacity-40 ${color}`}
             style={{ [x < 0 ? 'left' : 'right']: Math.abs(x) - size / 2, bottom: y - size / 2, width: size, height: size }}
           >
             <Icon style={{ width: size * 0.36, height: size * 0.36 }} />
             <span className={`font-bold leading-none mt-0.5 ${size >= 60 ? 'text-[11px]' : 'text-[9px]'}`}>{label}</span>
-            {slides?.up && (
-              <span className="absolute -top-4 text-[10px] font-bold text-white whitespace-nowrap drop-shadow-[0_1px_2px_#000]">
-                ↑ {LOOK[slides.up].label}
-              </span>
-            )}
-            {slides?.left && (
-              <span className="absolute z-10 right-[88%] top-0 text-[10px] font-bold text-white whitespace-nowrap drop-shadow-[0_1px_2px_#000]">
-                ← {LOOK[slides.left].label}
-              </span>
-            )}
           </button>
         );
       })}
