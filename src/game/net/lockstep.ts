@@ -13,7 +13,7 @@ const HEADER = 6;
 const MAX_PACKET_INPUTS = 600;
 
 const FLAGS = [
-  'upHeld', 'downHeld', 'leftHeld', 'rightHeld', 'guardHeld', 'jumpHeld', 'runHeld',
+  'upHeld', 'downHeld', 'leftHeld', 'rightHeld', 'guardHeld', 'jumpHeld', 'runHeld', 'verticalHeld',
   'guardJustPressed', 'jumpJustPressed', 'attackJustPressed', 'heavyJustPressed', 'specialJustPressed',
   'verticalJustPressed', 'grabJustPressed', 'dodgeJustPressed', 'ultimateJustPressed', 'tauntJustPressed',
 ] as const satisfies readonly (keyof PlayerActionFrame)[];

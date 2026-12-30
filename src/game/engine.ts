@@ -116,6 +116,9 @@ const GRAB_HOLD_DURATION = 2.85;
 const GRAB_THROW_MIN_HOLD = 0.24;
 /** A direction pressed this recently picks the blow; held for longer the kaiju is walking, and attack gives the combo. */
 const DIRECTION_TAP_TIME = 0.2;
+/** Seconds the vertical button must stay down in the air before the kaiju dives behind its blow. */
+const DIVE_HOLD_TIME = 0.14;
+const DIVE_SPEED = -22;
 /** Fighters do not block each other: a walking combo stops here instead of passing through the rival and missing. */
 const COMBO_STOP_RANGE = 2.6;
 
@@ -335,6 +338,9 @@ interface FighterEntity {
   moveHeldTime: number;
   heavyChargeTimer: number;
   meteorActive: boolean;
+  /** A meteor thrown by a player, who may still turn it into a dive by holding the button. */
+  diveReady: boolean;
+  verticalHeldTime: number;
   attackAnimTimer: number;
   /** Damage waiting for the blow to reach the rival; lost if the attacker is interrupted. */
   pendingStrike: { timer: number; land: () => void } | null;
@@ -1787,6 +1793,8 @@ export class KaijuArenaEngine {
       moveHeldTime: 0,
       heavyChargeTimer: 0,
       meteorActive: false,
+      diveReady: false,
+      verticalHeldTime: 0,
       attackAnimTimer: 0,
       pendingStrike: null,
       magnetTarget: null,
@@ -2673,6 +2681,10 @@ export class KaijuArenaEngine {
 
   public setTouchJump(held: boolean): void {
     this.inputManager.setTouchJump(held);
+  }
+
+  public setTouchVertical(held: boolean): void {
+    this.inputManager.setTouchVertical(held);
   }
 
   private postBanner(text: string, color: string): void {
@@ -4442,8 +4454,12 @@ export class KaijuArenaEngine {
       if (downHeld) {
         moveName = 'Meteoro';
         f.attackPose = 'meteor';
-        f.meteorActive = true;
-        f.vel.y = -22.0;
+        // The vertical button (up and down together) dives only while held; the CPU always dives.
+        f.diveReady = upHeld;
+        if (!upHeld) {
+          f.meteorActive = true;
+          f.vel.y = DIVE_SPEED;
+        }
         f.attackCooldown = 0.44;
         f.attackAnimDuration = 0.34;
         f.attackAnimTimer = 0.34;
@@ -6254,6 +6270,8 @@ export class KaijuArenaEngine {
       }
     }
 
+    this.updateDive(f, frame.verticalHeld, dt);
+
     if (
       frame.jumpJustPressed &&
       !f.isOnFloor &&
@@ -6361,6 +6379,22 @@ export class KaijuArenaEngine {
           this.spawnShockRing(f.pos, 0xe2e8f0, 2.8, 0.22);
         }
       }
+    }
+  }
+
+  /** Tapping the vertical button in the air only sends the rival down; holding it takes the kaiju down too. */
+  private updateDive(f: FighterEntity, held: boolean, dt: number): void {
+    f.verticalHeldTime = held ? f.verticalHeldTime + dt : 0;
+    if (!f.diveReady || f.combatState !== CombatState.NORMAL) return;
+    if (f.isOnFloor) {
+      f.diveReady = false;
+    } else if (f.verticalHeldTime >= DIVE_HOLD_TIME) {
+      f.meteorActive = true;
+      f.vel.y = DIVE_SPEED;
+    } else if (!held) {
+      f.diveReady = false;
+      if (f.meteorActive) f.vel.y = Math.max(f.vel.y, DIVE_SPEED / 3);
+      f.meteorActive = false;
     }
   }
 

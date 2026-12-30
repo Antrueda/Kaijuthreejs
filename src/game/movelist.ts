@@ -79,7 +79,7 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     input: 'I / V / Clic rueda (en el aire)',
     p2Input: 'Num 9 / N (en el aire)',
     category: 'Aéreo',
-    description: 'Descenso veloz que estrella al rival contra el suelo con onda expansiva.',
+    description: 'Lanza al rival en picada. Si mantienes el botón, tu kaiju baja con él y revienta el suelo con una onda expansiva; al soltarlo deja de bajar.',
   },
   {
     name: 'Proyectil Único',

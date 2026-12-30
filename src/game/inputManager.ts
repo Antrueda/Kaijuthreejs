@@ -17,6 +17,7 @@ export interface PlayerActionFrame {
   specialJustPressed: boolean;
   /** One button: uppercut on the floor, meteor in the air. */
   verticalJustPressed: boolean;
+  verticalHeld: boolean;
   grabJustPressed: boolean;
   dodgeJustPressed: boolean;
   ultimateJustPressed: boolean;
@@ -40,6 +41,7 @@ export function emptyActionFrame(): PlayerActionFrame {
     heavyJustPressed: false,
     specialJustPressed: false,
     verticalJustPressed: false,
+    verticalHeld: false,
     grabJustPressed: false,
     dodgeJustPressed: false,
     ultimateJustPressed: false,
@@ -170,6 +172,7 @@ export interface TouchInputState {
   guardHeld: boolean;
   runHeld: boolean;
   jumpHeld: boolean;
+  verticalHeld: boolean;
   queued: Set<'attack' | 'heavy' | 'special' | 'vertical' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
 }
 
@@ -187,6 +190,7 @@ export class UnifiedInputManager {
   private keys = new Set<string>();
   private keyJustPressed = new Set<string>();
   private mouseJustPressed = new Set<'attack' | 'special' | 'vertical'>();
+  private mouseVerticalHeld = false;
   private gamepadEdges = new Map<number, ButtonEdgeState>();
   private gamepadFrameCache = new Map<number, GamepadFrameCache>();
   /** Buttons pressed during frozen frames, by pad. */
@@ -197,6 +201,7 @@ export class UnifiedInputManager {
     guardHeld: false,
     runHeld: false,
     jumpHeld: false,
+    verticalHeld: false,
     queued: new Set(),
   };
   private touchGuardJustPressed = false;
@@ -259,9 +264,14 @@ export class UnifiedInputManager {
       if (e.button === 1) {
         e.preventDefault(); // The wheel would start scrolling.
         this.mouseJustPressed.add('vertical');
+        this.mouseVerticalHeld = true;
       }
       if (e.button === 0) this.mouseJustPressed.add('attack');
       if (e.button === 2) this.mouseJustPressed.add('special');
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 1) this.mouseVerticalHeld = false;
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -270,6 +280,7 @@ export class UnifiedInputManager {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('gamepadconnected', onGamepadConnect);
     window.addEventListener('gamepaddisconnected', onGamepadConnect);
     container.addEventListener('mousedown', onMouseDown);
@@ -278,6 +289,7 @@ export class UnifiedInputManager {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('gamepadconnected', onGamepadConnect);
       window.removeEventListener('gamepaddisconnected', onGamepadConnect);
       container.removeEventListener('mousedown', onMouseDown);
@@ -301,6 +313,10 @@ export class UnifiedInputManager {
 
   public setTouchJump(held: boolean): void {
     this.touch.jumpHeld = held;
+  }
+
+  public setTouchVertical(held: boolean): void {
+    this.touch.verticalHeld = held;
   }
 
   public triggerTouchAction(
@@ -367,10 +383,12 @@ export class UnifiedInputManager {
       frame.specialJustPressed =
         this.keyJustPressed.has(b1.special) || (allowMouseForP1 && this.mouseJustPressed.has('special'));
       // With both players on one keyboard, I is player 2's attack, so player 1 uses V.
+      const verticalKeys = allowArrowsMirrorP1 || b1.vertical !== 'KeyI' ? [b1.vertical, 'KeyV'] : ['KeyV'];
       frame.verticalJustPressed =
-        (this.keyJustPressed.has(b1.vertical) && (allowArrowsMirrorP1 || b1.vertical !== 'KeyI')) ||
-        this.keyJustPressed.has('KeyV') ||
+        verticalKeys.some((code) => this.keyJustPressed.has(code)) ||
         (allowMouseForP1 && this.mouseJustPressed.has('vertical'));
+      frame.verticalHeld =
+        verticalKeys.some((code) => this.keys.has(code)) || (allowMouseForP1 && this.mouseVerticalHeld);
       frame.grabJustPressed = this.keyJustPressed.has(b1.grab);
       frame.dodgeJustPressed = this.keyJustPressed.has(b1.dodge) || this.keyJustPressed.has('ControlLeft');
       frame.ultimateJustPressed = this.keyJustPressed.has(b1.ultimate) || this.keyJustPressed.has('KeyR');
@@ -398,6 +416,7 @@ export class UnifiedInputManager {
       frame.specialJustPressed = this.keyJustPressed.has(b2.special) || this.keyJustPressed.has('KeyO');
       frame.heavyJustPressed = this.keyJustPressed.has(b2.heavy) || this.keyJustPressed.has('KeyH');
       frame.verticalJustPressed = this.keyJustPressed.has(b2.vertical) || this.keyJustPressed.has('KeyN');
+      frame.verticalHeld = this.keys.has(b2.vertical) || this.keys.has('KeyN');
       frame.grabJustPressed = this.keyJustPressed.has(b2.grab) || this.keyJustPressed.has('Semicolon');
       frame.dodgeJustPressed =
         this.keyJustPressed.has(b2.dodge) ||
@@ -423,6 +442,7 @@ export class UnifiedInputManager {
       if (this.touch.guardHeld) frame.guardHeld = true;
       if (this.touch.runHeld) frame.runHeld = true;
       if (this.touch.jumpHeld) frame.jumpHeld = true;
+      if (this.touch.verticalHeld) frame.verticalHeld = true;
       if (this.touchGuardJustPressed) frame.guardJustPressed = true;
 
       if (this.touch.queued.has('attack')) frame.attackJustPressed = true;
@@ -497,6 +517,7 @@ export class UnifiedInputManager {
     frame.guardHeld = Boolean(cur[6]);
     frame.guardJustPressed = just(6);
     frame.verticalJustPressed = just(7);
+    frame.verticalHeld = Boolean(cur[7]);
     frame.runHeld = Boolean(cur[10]);
     frame.ultimateJustPressed = just(11);
     frame.tauntJustPressed = just(8);
