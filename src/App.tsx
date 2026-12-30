@@ -845,9 +845,9 @@ export function App() {
               <div className="pointer-events-none absolute top-28 inset-x-0 z-20 flex justify-center">
                 <div className="px-4 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-display text-sm font-bold tracking-wide">
                   {snap.player.isGrabbing
-                    ? `${snap.gameMode === 'online' ? 'Tú' : 'P1'}: Elige dirección y lanza (${snap.player.grabHoldRemaining.toFixed(1)}s)`
+                    ? `${snap.gameMode === 'online' ? 'Tú' : 'P1'}: Lánzalo, salta con él o estréllalo (${snap.player.grabHoldRemaining.toFixed(1)}s)`
                     : snap.enemy.isGrabbing
-                      ? `${snap.gameMode === 'online' ? 'Rival' : 'P2'}: Elige dirección y lanza (${snap.enemy.grabHoldRemaining.toFixed(1)}s)`
+                      ? `${snap.gameMode === 'online' ? 'Rival' : 'P2'}: Lánzalo, salta con él o estréllalo (${snap.enemy.grabHoldRemaining.toFixed(1)}s)`
                       : 'P1: Apunta con WASD y pulsa F / J / U para lanzar la roca'}
                 </div>
               </div>

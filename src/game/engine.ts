@@ -114,6 +114,8 @@ const STARTING_STOCKS = 3;
 const MAX_JUMPS = 2;
 const GRAB_HOLD_DURATION = 2.85;
 const GRAB_THROW_MIN_HOLD = 0.24;
+/** Height of the jump with a held rival, against the usual jump. */
+const GRAB_LIFT = 1.15;
 /** A direction pressed this recently picks the blow; held for longer the kaiju is walking, and attack gives the combo. */
 const DIRECTION_TAP_TIME = 0.2;
 /** Seconds the vertical button must stay down in the air before the kaiju dives behind its blow. */
@@ -341,6 +343,8 @@ interface FighterEntity {
   /** A meteor thrown by a player, who may still turn it into a dive by holding the button. */
   diveReady: boolean;
   verticalHeldTime: number;
+  /** The jump with a held rival, once per grab. */
+  grabLifted: boolean;
   attackAnimTimer: number;
   /** Damage waiting for the blow to reach the rival; lost if the attacker is interrupted. */
   pendingStrike: { timer: number; land: () => void } | null;
@@ -1795,6 +1799,7 @@ export class KaijuArenaEngine {
       meteorActive: false,
       diveReady: false,
       verticalHeldTime: 0,
+      grabLifted: false,
       attackAnimTimer: 0,
       pendingStrike: null,
       magnetTarget: null,
@@ -5144,6 +5149,8 @@ export class KaijuArenaEngine {
 
     f.grabTarget = other;
     f.grabHoldTimer = GRAB_HOLD_DURATION;
+    f.grabLifted = false;
+    f.diveReady = false;
     f.grabThrowDirX = Math.sin(f.yaw);
     f.grabThrowDirZ = Math.cos(f.yaw);
     f.grabUpHeld = false;
@@ -5254,16 +5261,28 @@ export class KaijuArenaEngine {
     this.postBanner(explosive ? '¡LANZAMIENTO EXPLOSIVO!' : '¡LANZADO!', f.species.accentColor);
   }
 
-  private performGrappleSlam(f: FighterEntity): void {
+  private liftGrabbedRival(f: FighterEntity): void {
+    if (f.grabLifted || f.pendingStrike || f.snareTimer > 0) return;
+    f.grabLifted = true;
+    f.vel.y = f.jumpVelocity * GRAB_LIFT;
+    f.isOnFloor = false;
+    f.jumpSequence += 1;
+    this.applySquash(f, 0.84, 1.22, 0.84);
+    this.sound.playJump();
+    this.spawnShockRing(f.pos, 0xfacc15, 3.6, 0.24);
+  }
+
+  /** `down` in the air throws the rival at the ground; everywhere else it is the usual slam. */
+  private performGrappleSlam(f: FighterEntity, down = false): void {
     if (!f.grabTarget || f.pendingStrike) return;
     f.attackPose = 'heavy';
     f.attackAnimDuration = 0.66;
     f.attackAnimTimer = 0.66;
     f.currentMoveLabel = 'Derribo de agarre';
-    this.beginStrike(f, GRAB_SLAM_DELAY, 'Grab_Slam', () => this.landGrappleSlam(f));
+    this.beginStrike(f, GRAB_SLAM_DELAY, 'Grab_Slam', () => this.landGrappleSlam(f, down && !f.isOnFloor));
   }
 
-  private landGrappleSlam(f: FighterEntity): void {
+  private landGrappleSlam(f: FighterEntity, plunge: boolean): void {
     const victim = f.grabTarget;
     if (!victim) return;
 
@@ -5298,6 +5317,15 @@ export class KaijuArenaEngine {
     victim.rig.root.updateMatrixWorld(true);
     const tx = Math.sin(f.yaw);
     const tz = Math.cos(f.yaw);
+    if (plunge) {
+      victim.isOnFloor = false;
+      f.diveReady = true;
+      this.applyKaijuHit(victim, 14, 15, 1.05, _vecC.set(tx * 0.3, -0.92, tz * 0.3).normalize(), f, 'Estrellado', 1.0, slamContact);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+      this.spawnShockRing(victim.pos, 0xfacc15, 4.8, 0.3);
+      this.postBanner('¡ESTRELLADO!', f.species.accentColor);
+      return;
+    }
     const slamDirection = _vecC.set(tx, 0.18, tz).normalize();
     // applyKaijuHit owns the single impulse application. Duplicating the
     // deterministic ragdoll impulse here amplified the force twice.
@@ -6108,8 +6136,11 @@ export class KaijuArenaEngine {
         f.grabThrowDirX = frame.moveX / len;
         f.grabThrowDirZ = frame.moveZ / len;
       }
-      if (frame.heavyJustPressed) {
-        this.performGrappleSlam(f);
+      // Counts from the press, so a held button dives as soon as the rival is thrown down.
+      f.verticalHeldTime = frame.verticalHeld ? f.verticalHeldTime + dt : 0;
+      if (frame.jumpJustPressed) this.liftGrabbedRival(f);
+      if (frame.heavyJustPressed || frame.verticalJustPressed) {
+        this.performGrappleSlam(f, frame.verticalJustPressed);
       } else if (
         (frame.grabJustPressed || frame.attackJustPressed || frame.specialJustPressed) &&
         f.grabHoldTimer < GRAB_HOLD_DURATION - GRAB_THROW_MIN_HOLD

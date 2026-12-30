@@ -44,7 +44,7 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     input: 'F → WASD + F/J',
     p2Input: 'Num 4 / ; → Flechas',
     category: 'Básico',
-    description: 'Mantén la sujeción hasta 2.85 s. WASD/F/J orientan el lanzamiento; U/E ejecuta un derribo. El rival puede escapar combinando golpes, esquiva, salto y especial.',
+    description: 'Mantén la sujeción hasta 2.85 s. WASD/F/J orientan el lanzamiento; U/E ejecuta un derribo. Espacio salta con el rival una vez por agarre y en el aire I/V lo estrella contra el suelo; si la mantienes, bajas con él. El rival puede escapar combinando golpes, esquiva, salto y especial.',
   },
   {
     name: 'Uppercut',
