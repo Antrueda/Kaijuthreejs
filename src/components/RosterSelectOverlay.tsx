@@ -22,6 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { FullscreenButton } from './FullscreenButton';
 import heroKeyArt from '../assets/images/kaijubrawler_hero_keyart_1798403527005.jpg';
 import { ARENAS } from '../game/arenas';
 import { CHALLENGES, getChallengeLabel } from '../game/challenges';
@@ -285,6 +286,7 @@ export function RosterSelectOverlay({
 
   const utilityButtons = (
     <>
+      <FullscreenButton className="px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 rounded-lg transition-colors shrink-0 cursor-pointer" />
       <button
         type="button"
         onClick={onOpenProgress}
@@ -343,7 +345,7 @@ export function RosterSelectOverlay({
         </div>
 
         {/* Clean 3-zone top bar */}
-        <header className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 py-4 border-b border-white/10">
+        <header className="relative z-10 flex items-center justify-between gap-2 sm:gap-4 px-5 sm:px-8 py-4 border-b border-white/10">
           <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             KaijuBrawler
           </span>
@@ -371,12 +373,14 @@ export function RosterSelectOverlay({
             </button>
           </nav>
           <div className="flex items-center gap-2 shrink-0">
+            <FullscreenButton className="p-2 rounded-lg bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 transition-colors cursor-pointer" />
             <button
               type="button"
               onClick={onOpenSettings}
-              className="md:hidden px-3 py-2 rounded-lg bg-[#0b111b]/88 border border-white/15 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+              aria-label="Ajustes"
+              className="md:hidden p-2 rounded-lg bg-[#0b111b]/88 border border-white/15 cursor-pointer"
             >
-              Ajustes
+              <Settings className="w-4 h-4 text-amber-400" />
             </button>
             <button
               type="button"
