@@ -14,6 +14,7 @@ import {
 import { CommandListModal } from './components/CommandListModal';
 import { ControlsHelp, getControlRows } from './components/ControlsHelp';
 import { FighterHUDCard } from './components/FighterHUDCard';
+import { FullscreenButton } from './components/FullscreenButton';
 import { OnlineLobby } from './components/OnlineLobby';
 import { ProgressModal } from './components/ProgressModal';
 import { LobbyScreen, RosterSelectOverlay } from './components/RosterSelectOverlay';
@@ -441,7 +442,7 @@ export function App() {
   }
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0b1018]">
+    <div className="relative w-screen h-dvh overflow-hidden bg-[#0b1018]">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {(snap?.killCamActive ||
@@ -797,6 +798,7 @@ export function App() {
               >
                 <Smartphone className="w-4 h-4" />
               </button>
+              <FullscreenButton className="p-2 rounded-lg bg-[#0d141f]/90 border border-white/12 hover:bg-slate-800 transition-colors cursor-pointer" />
               <button
                 onClick={() => setSettingsOpen(true)}
                 aria-label="Ajustes"
