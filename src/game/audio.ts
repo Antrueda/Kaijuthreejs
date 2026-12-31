@@ -1,30 +1,29 @@
+import { DefaultLoadingManager } from 'three';
 import { DEFAULT_AUDIO_SETTINGS } from './settingsStore';
 import { ArenaId, AudioSettings, KaijuSpecies } from './types';
 
-interface ArenaMusicTheme {
-  bpm: number;
-  bassNotes: number[];
-  leadNotes: number[];
-  leadWave: OscillatorType;
-}
-
-const ARENA_MUSIC: Record<ArenaId, ArenaMusicTheme> = {
-  city: { bpm: 128, bassNotes: [110, 110, 130.8, 98, 110, 110, 146.8, 130.8], leadNotes: [440, 523.3, 493.9, 392, 440, 587.3, 523.3, 493.9], leadWave: 'sawtooth' },
-  beach: { bpm: 118, bassNotes: [130.8, 130.8, 146.8, 164.8, 130.8, 196, 174.6, 146.8], leadNotes: [523.3, 659.3, 587.3, 523.3, 784, 659.3, 587.3, 493.9], leadWave: 'triangle' },
-  mountains: { bpm: 112, bassNotes: [82.4, 82.4, 98, 110, 82.4, 82.4, 123.5, 98], leadNotes: [329.6, 392, 493.9, 440, 329.6, 392, 523.3, 440], leadWave: 'triangle' },
-  farm: { bpm: 122, bassNotes: [146.8, 146.8, 164.8, 196, 146.8, 146.8, 220, 196], leadNotes: [587.3, 659.3, 740, 587.3, 880, 740, 659.3, 587.3], leadWave: 'triangle' },
-  volcano: { bpm: 138, bassNotes: [73.4, 73.4, 87.3, 77.8, 73.4, 73.4, 110, 98], leadNotes: [293.7, 349.2, 311.1, 293.7, 440, 415.3, 349.2, 293.7], leadWave: 'sawtooth' },
-  harbor: { bpm: 126, bassNotes: [98, 98, 116.5, 130.8, 98, 87.3, 116.5, 110], leadNotes: [392, 466.2, 523.3, 392, 587.3, 523.3, 466.2, 392], leadWave: 'square' },
+// Largo exacto de la vuelta de cada tema, en segundos (pulsos * 60 / bpm). Lo imprime scripts/music/compose.py.
+const MUSIC_LOOP: Record<ArenaId, number> = {
+  city: (192 * 60) / 140,
+  beach: (192 * 60) / 132,
+  mountains: (192 * 60) / 116,
+  farm: (192 * 60) / 144,
+  volcano: (192 * 60) / 128,
+  harbor: (192 * 60) / 136,
 };
+/** Cada archivo repite este margen a los dos lados, para que el relleno del MP3 no se oiga al dar la vuelta. */
+const MUSIC_PAD = 0.1;
+const MUSIC_FADE = 0.8;
+const MUSIC_LEVEL = 0.28;
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private musicTimer: number | null = null;
-  private musicStep = 0;
-  private musicArena: ArenaId = 'city';
-  private musicFuryMode = false;
-  private musicPlaying = false;
+  private musicArena: ArenaId | null = null;
+  /** Base y capa de furia del mapa actual; suenan siempre a la vez y solo cambia el volumen de la segunda. */
+  private musicStems: AudioBuffer[] | null = null;
+  private musicVoice: { sources: AudioBufferSourceNode[]; bus: GainNode; fury: GainNode; startedAt: number } | null = null;
+  private musicOffset = 0;
   private activeHitVoices = 0;
   private readonly maxHitVoices = 8;
   public muted = false;
@@ -38,108 +37,73 @@ export class SoundEngine {
     return Math.max(0.0001, base * this.mix.master * this.mix[channel]);
   }
 
+  /** Se llama en cada cuadro: arranca, sigue o apaga la música según la pelea. */
   public setMusicState(arenaId: ArenaId, active: boolean, furyIntensity: boolean): void {
-    this.musicArena = arenaId;
-    this.musicFuryMode = furyIntensity;
     if (!active) {
       this.stopMusic();
       return;
     }
-    if (!this.musicPlaying) {
-      this.startMusicLoop();
-    }
-  }
-
-  public stopMusic(): void {
-    this.musicPlaying = false;
-    if (this.musicTimer !== null) {
-      window.clearTimeout(this.musicTimer);
-      this.musicTimer = null;
-    }
-  }
-
-  private startMusicLoop(): void {
-    if (this.musicPlaying || typeof window === 'undefined') return;
-    this.musicPlaying = true;
-    const stepFn = () => {
-      if (!this.musicPlaying) return;
-      const theme = ARENA_MUSIC[this.musicArena] ?? ARENA_MUSIC.city;
-      const bpm = this.musicFuryMode ? theme.bpm * 1.18 : theme.bpm;
-      const eighthMs = (60 / bpm / 2) * 1000;
-      this.playMusicBeat(theme, this.musicStep, this.musicFuryMode);
-      this.musicStep = (this.musicStep + 1) % 16;
-      this.musicTimer = window.setTimeout(stepFn, eighthMs);
-    };
-    stepFn();
-  }
-
-  private playMusicBeat(theme: ArenaMusicTheme, step: number, fury: boolean): void {
-    if (this.muted || this.mix.master <= 0.005 || this.mix.music <= 0.005) return;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const now = ctx.currentTime;
-    const noteIdx = Math.floor(step / 2) % theme.bassNotes.length;
-    const baseGain = this.gainFor('music', fury ? 0.095 : 0.068);
-
-    // Kick drum on even beats
-    if (step % 4 === 0 || (fury && step % 4 === 2)) {
-      const kick = ctx.createOscillator();
-      const kg = ctx.createGain();
-      kick.type = 'sine';
-      kick.frequency.setValueAtTime(fury ? 145 : 120, now);
-      kick.frequency.exponentialRampToValueAtTime(36, now + 0.11);
-      kg.gain.setValueAtTime(baseGain * 1.65, now);
-      kg.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-      kick.connect(kg).connect(ctx.destination);
-      kick.start(now);
-      kick.stop(now + 0.14);
+    if (this.musicArena !== arenaId) {
+      this.stopMusic();
+      this.musicArena = arenaId;
+      this.musicStems = null;
+      this.musicOffset = 0;
+      void this.loadMusic(ctx, arenaId);
     }
+    if (!this.musicStems) return;
+    this.musicVoice ??= this.startMusic(ctx, this.musicStems, MUSIC_LOOP[arenaId]);
+    const { bus, fury } = this.musicVoice;
+    bus.gain.setTargetAtTime(this.muted ? 0 : this.mix.master * this.mix.music * MUSIC_LEVEL, ctx.currentTime, MUSIC_FADE / 3);
+    fury.gain.setTargetAtTime(furyIntensity ? 1 : 0, ctx.currentTime, MUSIC_FADE);
+  }
 
-    // Driving bass pulse
-    const bassFreq = theme.bassNotes[noteIdx] * (fury && step % 2 === 1 ? 2 : 1);
-    const bass = ctx.createOscillator();
-    const bFilter = ctx.createBiquadFilter();
-    const bg = ctx.createGain();
-    bass.type = 'sawtooth';
-    bass.frequency.setValueAtTime(bassFreq, now);
-    bFilter.type = 'lowpass';
-    bFilter.frequency.setValueAtTime(fury ? 780 : 420, now);
-    bg.gain.setValueAtTime(baseGain * 0.9, now);
-    bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-    bass.connect(bFilter).connect(bg).connect(ctx.destination);
-    bass.start(now);
-    bass.stop(now + 0.19);
+  /** Baja la música y recuerda por dónde iba, para seguir ahí al volver de la pausa. */
+  public stopMusic(): void {
+    // Una descarga que falló o quedó a medias se intenta de nuevo en la próxima pelea.
+    if (!this.musicStems) this.musicArena = null;
+    const voice = this.musicVoice;
+    if (!voice || !this.ctx || !this.musicArena) return;
+    this.musicVoice = null;
+    const now = this.ctx.currentTime;
+    this.musicOffset = (now - voice.startedAt) % MUSIC_LOOP[this.musicArena];
+    voice.bus.gain.cancelScheduledValues(now);
+    voice.bus.gain.setTargetAtTime(0, now, MUSIC_FADE / 4);
+    for (const source of voice.sources) source.stop(now + MUSIC_FADE * 1.5);
+  }
 
-    // Hi-hat tick
-    if (this.noiseBuffer && (step % 2 === 1 || fury)) {
-      const hat = ctx.createBufferSource();
-      hat.buffer = this.noiseBuffer;
-      const hf = ctx.createBiquadFilter();
-      hf.type = 'highpass';
-      hf.frequency.setValueAtTime(5200, now);
-      const hg = ctx.createGain();
-      hg.gain.setValueAtTime(baseGain * (fury ? 0.34 : 0.2), now);
-      hg.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-      hat.connect(hf).connect(hg).connect(ctx.destination);
-      hat.start(now);
-      hat.stop(now + 0.05);
+  private async loadMusic(ctx: AudioContext, arenaId: ArenaId): Promise<void> {
+    try {
+      const stems = await Promise.all(['base', 'fury'].map(async (stem) => {
+        const response = await fetch(DefaultLoadingManager.resolveURL(`/assets/music/${arenaId}-${stem}.mp3`));
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return ctx.decodeAudioData(await response.arrayBuffer());
+      }));
+      if (this.musicArena === arenaId) this.musicStems = stems;
+    } catch (error) {
+      console.warn(`No se pudo cargar la música de ${arenaId}`, error);
     }
+  }
 
-    // Melodic synth motif (intensifies during Fury mode!)
-    if (step % 2 === 0 || (fury && step % 4 === 3)) {
-      const lead = ctx.createOscillator();
-      const lf = ctx.createBiquadFilter();
-      const lg = ctx.createGain();
-      lead.type = fury ? 'sawtooth' : theme.leadWave;
-      lead.frequency.setValueAtTime(theme.leadNotes[step % theme.leadNotes.length] * (fury ? 1.0 : 1.0), now);
-      lf.type = 'lowpass';
-      lf.frequency.setValueAtTime(fury ? 2200 : 1350, now);
-      lg.gain.setValueAtTime(baseGain * (fury ? 0.56 : 0.34), now);
-      lg.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
-      lead.connect(lf).connect(lg).connect(ctx.destination);
-      lead.start(now);
-      lead.stop(now + 0.2);
-    }
+  private startMusic(ctx: AudioContext, stems: AudioBuffer[], loop: number): NonNullable<SoundEngine['musicVoice']> {
+    const bus = ctx.createGain();
+    const fury = ctx.createGain();
+    bus.gain.value = 0;
+    fury.gain.value = 0;
+    fury.connect(bus).connect(ctx.destination);
+    const at = ctx.currentTime + 0.02;
+    const sources = stems.map((buffer, i) => {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = MUSIC_PAD;
+      source.loopEnd = MUSIC_PAD + loop;
+      source.connect(i === 0 ? bus : fury);
+      source.start(at, MUSIC_PAD + this.musicOffset);
+      return source;
+    });
+    return { sources, bus, fury, startedAt: at - this.musicOffset };
   }
 
   private ensureContext(): AudioContext | null {
