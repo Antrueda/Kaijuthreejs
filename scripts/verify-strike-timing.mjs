@@ -39,16 +39,16 @@ const own = {
   FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
   CyberDrake: [['Ultimate', 0.72, 0.065, wingTips]],
 };
-/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and feet; Bramble charges with its antlers; the Yeti and Bramble sweep with an arm. */
+/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and tail; Bramble charges with its antlers; the Yeti and Bramble sweep with an arm. */
 const strikers = (kaiju, suffix, limbs) => {
-  if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)/.test(suffix)) return whips;
+  if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)|Meteor/.test(suffix)) return whips;
   if (kaiju === 'CyberDrake') {
     if (/Jab|Cross|Finisher/.test(suffix)) return wingTips;
     if (/Uppercut|Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
     if (/Lunge|Heavy/.test(suffix)) return ['Head'];
   }
   if (kaiju === 'Pyroclast' && /Uppercut|Lunge/.test(suffix)) return ['Head'];
-  if (kaiju === 'Pyroclast' && /Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
+  if (kaiju === 'Pyroclast' && /Meteor/.test(suffix)) return ['Tail_Tip'];
   if (kaiju === 'BrambleTitan' && suffix === 'Attack_Lunge') return ['Head'];
   return (kaiju === 'FrostYeti' || kaiju === 'BrambleTitan') && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
 };
@@ -85,10 +85,11 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     const samples = 240;
     // The blow is "at the rival" while its striking limb is within 15 % of its furthest reach.
     const tracks = bones.map(() => []);
+    const heights = bones.map(() => []);
     for (let i = 0; i <= samples; i += 1) {
       mixer.setTime(Math.min(clip.duration - 1e-4, (i / samples) * clip.duration));
       scene.updateMatrixWorld(true);
-      bones.forEach((b, k) => { b.getWorldPosition(p); tracks[k].push(p.z); });
+      bones.forEach((b, k) => { b.getWorldPosition(p); tracks[k].push(p.z); heights[k].push(p.y); });
     }
     mixer.uncacheRoot(scene);
     const { rate, contact } = planStrikeClip(suffix, clip.duration, duration, delay);
@@ -97,6 +98,12 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
       const max = Math.max(...t), min = Math.min(...t);
       const near = t.flatMap((v, i) => (v >= max - 0.15 * (max - min) ? [(i / samples) * clip.duration] : []));
       gap = Math.min(gap, ...near.map((s) => Math.abs(s - contact) / rate));
+    }
+    if (suffix === 'Special_Magma_Meteor') {
+      // The downward blow must come from above, pass the rival and go on down.
+      const at = Math.round((contact / clip.duration) * samples);
+      const drop = Math.max(...heights.map((h) => Math.max(...h.slice(0, at)) - Math.min(...h.slice(at))));
+      assert.ok(drop > 1, `${kaiju}: el golpe hacia abajo solo baja ${drop.toFixed(2)} m`);
     }
     out.push([suffix, gap]);
   }
@@ -110,7 +117,8 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     return ['Head', ...hands].flatMap((name) =>
       scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)).getWorldPosition(new THREE.Vector3()).toArray());
   };
-  for (const loop of ['Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle']) {
+  assert.ok(animations.some((c) => c.name.endsWith('_Dive_Land')), `${kaiju}: falta el choque de la picada`);
+  for (const loop of ['_Dive', 'Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle']) {
     assert.ok(distance(pose(loop, 0), pose(loop, 1)) < 0.03, `${kaiju} ${loop}: el ciclo da un salto`);
   }
   stances.push([kaiju, pose('Idle_Threat', 0)]);
@@ -124,3 +132,16 @@ for (const [kaiju, out] of rows) for (const [suffix, gap] of out) {
   assert.ok(gap <= TOLERANCE, `${kaiju} ${suffix}: el daño y el golpe visible difieren ${gap.toFixed(3)} s`);
 }
 console.log(`Golpes sincronizados OK: ${rows.length} kaijus, ${rows.flatMap(([, out]) => out).length} golpes, diferencia máxima ${worst.toFixed(3)} s.`);
+
+// What a plunge shows: the blow, the fall and the crash, never over a kaiju that is hit or standing.
+const source = read('src/game/animation/pyroclastRuntime.ts').toString().match(/export function diveStage[\s\S]*?\n}\n/)[0];
+const { diveStage } = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`);
+const falling = { combatState: 'NORMAL', grounded: false, diving: true, attackActive: true, attackProgress: 0.2, attackDuration: 0.34, strikeDelay: 0.1 };
+assert.equal(diveStage(falling, false), null, 'primero se ve el golpe');
+assert.equal(diveStage({ ...falling, attackProgress: 0.6 }, true), 'fall');
+assert.equal(diveStage({ ...falling, attackActive: false, diving: false }, true), null, 'soltar el botón deja la picada');
+assert.equal(diveStage({ ...falling, grounded: true, diving: false }, true), 'crash');
+assert.equal(diveStage({ ...falling, grounded: true, diving: false }, false), null);
+assert.equal(diveStage({ ...falling, combatState: 'HITSTUN', attackProgress: 0.6 }, true), null);

@@ -5,10 +5,10 @@ export const STRIKE_DELAY: Record<StrikePose, number> = {
   jab: 0.06,
   cross: 0.07,
   airspin: 0.07,
-  meteor: 0.05,
   uppercut: 0.08,
   lunge: 0.08,
   sweep: 0.09,
+  meteor: 0.1,
   finisher: 0.12,
 };
 /** A held rival is lifted first, then thrown or smashed when the clip gets there. */
@@ -27,7 +27,7 @@ const CLIP_CONTACT: Record<string, number> = {
   Attack_Lunge: 0.37,
   Attack_Airspin: 0.4,
   Attack_Heavy_Slam: 0.41,
-  Special_Magma_Meteor: 0.32,
+  Special_Magma_Meteor: 0.283,
   Special_Launch: 0,
   Grab_Throw: 0.386,
   Grab_Slam: 0.366,

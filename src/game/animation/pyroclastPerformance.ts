@@ -76,7 +76,7 @@ export function applyPyroclastPerformance(
     addPosition(bones, name, x * strength, y * strength, z * strength);
   const p = clamp01(frame.attackActive ? frame.attackProgress : clipProgress);
   // These clips already carry the whole body, so accents would only bend them.
-  const fullBodyClip = /^(Special_Launch|Grab_)/.test(frame.attackClip ?? '');
+  const fullBodyClip = frame.attackPose === 'meteor' || /^(Special_Launch|Grab_)/.test(frame.attackClip ?? '');
   const isRubbleThrow = frame.attackActive && frame.moveLabel.toLowerCase().includes('roca lanzada');
   const speedRatio = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0, 1.65);
   const moveWeight = smooth01(speedRatio / 0.42);
@@ -217,7 +217,6 @@ export function applyPyroclastPerformance(
         break;
       case 'heavy':
       case 'finisher':
-      case 'meteor':
         addLayerPosition('Pelvis', 0, -0.035 * load + 0.025 * drive, 0);
         addLayerRotation('Pelvis', 0.07 * load - 0.08 * drive, -side * 0.06 * load + side * 0.08 * drive, 0);
         addLayerRotation('Hip.L', 0.08 * load - 0.04 * drive, 0, 0);

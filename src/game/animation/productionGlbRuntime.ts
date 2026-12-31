@@ -6,7 +6,7 @@ import type { KaijuRig } from '../kaijuModels';
 import { LimpBody } from './limpBody';
 import { PRODUCTION_CHARACTER_ASSETS } from '../models/productionAssetManifest';
 import { applyPyroclastPerformance, type PyroclastPerformanceFrame } from './pyroclastPerformance';
-import type { PyroclastRuntimeFrame } from './pyroclastRuntime';
+import { diveStage, type PyroclastRuntimeFrame } from './pyroclastRuntime';
 
 export type ProductionGlbSpecies =
   | 'mecha_kong'
@@ -112,6 +112,7 @@ export class ProductionGlbRuntimeController {
   private oneShotActive = false;
   private oneShotFinished = false;
   private previousGrounded = true;
+  private wasDiving = false;
   private jumpTakeoffActive = false;
   private attackProgressPrevious = 0;
   private lastAttackSequence = 0;
@@ -330,6 +331,19 @@ export class ProductionGlbRuntimeController {
       if (this.currentKey !== this.clip('Grabbed_Struggle')) this.play(this.clip('Grabbed_Struggle'), true, 1.0);
       return;
     }
+    const stage = diveStage(frame, this.wasDiving);
+    this.wasDiving = Boolean(frame.diving);
+    if (stage) {
+      this.jumpTakeoffActive = false;
+      if (stage === 'crash') this.play(this.clip('Dive_Land'), false, 1.3, true, 0, 0.04);
+      else this.play(this.clip('Dive'), true, 1.0);
+      return;
+    }
+    if (
+      this.currentKey === this.clip('Dive_Land') && this.oneShotActive && !this.oneShotFinished && frame.grounded &&
+      frame.combatState === 'NORMAL' && (!frame.attackActive || frame.attackSequence === this.lastAttackSequence)
+    ) return;
+
     // A throw or slam starts while the rival is still held.
     if (frame.attackActive && frame.attackClip?.startsWith('Grab_')) {
       this.playStrike(frame);

@@ -18,6 +18,8 @@ export interface PyroclastRuntimeFrame {
   sprinting: boolean;
   /** Wings open and jump held (Cyber-Drake). */
   gliding?: boolean;
+  /** Plunging behind a downward blow. */
+  diving?: boolean;
   verticalSpeed: number;
   dodgeSide: -1 | 1;
   dodgeDirection: 'left' | 'right' | 'forward' | 'backward';
@@ -76,6 +78,14 @@ function loadSharedGltf(): Promise<GLTF> {
   return sharedGltfPromise!;
 }
 
+/** What a plunge shows: the blow first (null), then the fall, then the crash into the floor. */
+export function diveStage(frame: PyroclastRuntimeFrame, wasDiving: boolean): 'fall' | 'crash' | null {
+  if (frame.combatState !== 'NORMAL' || frame.carryingRubble || frame.isGrabbing) return null;
+  if (frame.grounded) return wasDiving ? 'crash' : null;
+  const blowShowing = frame.attackActive && frame.attackProgress * frame.attackDuration < frame.strikeDelay + 0.06;
+  return frame.diving && !blowShowing ? 'fall' : null;
+}
+
 function clipNameForAttack(pose: AttackPose): string {
   switch (pose) {
     case 'jab': return 'Pyroclast_Attack_Jab';
@@ -118,6 +128,7 @@ export class PyroclastRuntimeController {
   private oneShotActive = false;
   private oneShotFinished = false;
   private previousGrounded = true;
+  private wasDiving = false;
   private jumpTakeoffActive = false;
   private attackProgressPrevious = 0;
   private lastAttackSequence = 0;
@@ -333,6 +344,19 @@ export class PyroclastRuntimeController {
       }
       return;
     }
+
+    const stage = diveStage(frame, this.wasDiving);
+    this.wasDiving = Boolean(frame.diving);
+    if (stage) {
+      this.jumpTakeoffActive = false;
+      if (stage === 'crash') this.play('Pyroclast_Dive_Land', false, 1.3, true, 0, 0.04);
+      else this.play('Pyroclast_Dive', true, 1.0);
+      return;
+    }
+    if (
+      this.currentKey === 'Pyroclast_Dive_Land' && this.oneShotActive && !this.oneShotFinished && frame.grounded &&
+      frame.combatState === 'NORMAL' && (!frame.attackActive || frame.attackSequence === this.lastAttackSequence)
+    ) return;
 
     // A throw or slam starts while the rival is still held.
     if (frame.attackActive && frame.attackClip?.startsWith('Grab_')) {
