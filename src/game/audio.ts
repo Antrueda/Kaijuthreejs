@@ -3,17 +3,17 @@ import { ArenaId, AudioSettings, KaijuSpecies } from './types';
 
 // Largo exacto de la vuelta de cada tema, en segundos (pulsos * 60 / bpm). Lo imprime scripts/music/compose.py.
 const MUSIC_LOOP: Record<ArenaId, number> = {
-  city: (128 * 60) / 90,
-  beach: (128 * 60) / 94,
-  mountains: (96 * 60) / 80,
-  farm: (128 * 60) / 98,
-  volcano: (128 * 60) / 82,
-  harbor: (128 * 60) / 88,
+  city: (192 * 60) / 140,
+  beach: (192 * 60) / 132,
+  mountains: (192 * 60) / 116,
+  farm: (192 * 60) / 144,
+  volcano: (192 * 60) / 128,
+  harbor: (192 * 60) / 136,
 };
 /** Cada archivo repite este margen a los dos lados, para que el relleno del MP3 no se oiga al dar la vuelta. */
 const MUSIC_PAD = 0.1;
 const MUSIC_FADE = 0.8;
-const MUSIC_LEVEL = 0.3;
+const MUSIC_LEVEL = 0.28;
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;

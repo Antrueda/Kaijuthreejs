@@ -13,7 +13,7 @@ import mido
 import numpy as np
 from scipy.signal import butter, sosfilt, sosfiltfilt
 
-SR, PAD, TAIL = 44100, 0.1, 4.0
+SR, PAD = 44100, 0.1
 SF2 = '/usr/share/sounds/sf2/FluidR3_GM.sf2'
 OUT = Path(__file__).resolve().parents[2] / 'public/assets/music'
 KIT = 'kit'
@@ -65,17 +65,6 @@ def pad(chords, beats, center=60, vel=62):
     return notes
 
 
-def bass(chords, beats, pattern, center=40, vel=78):
-    """pattern: [(pulso, 0 raíz / 1 quinta / 2 octava, duración)]"""
-    notes = []
-    for bar, name in enumerate(chords):
-        tones = chord(name)
-        root = near(tones[0], center)
-        for at, which, dur in pattern[bar % len(pattern)]:
-            notes.append((bar * beats + at, dur, root + (0, (tones[2] - tones[0]) % 12, 12)[which], vel - (8 if at else 0)))
-    return notes
-
-
 def arp(chords, beats, pattern, step=0.5, center=64, vel=60, dur=None):
     """pattern: una cadena por compás; cifras = nota del acorde (3 = raíz una octava arriba), '.' = silencio."""
     notes = []
@@ -84,9 +73,11 @@ def arp(chords, beats, pattern, step=0.5, center=64, vel=60, dur=None):
         low = near(tones[0], center - 5)
         voices = [low + (t - tones[0]) % 12 for t in tones]
         voices += [v + 12 for v in voices]
+        assert all(abs(len(p) * step - beats) < 1e-6 for p in pattern), f'patrón que no llena el compás: {pattern}'
         for i, c in enumerate(pattern[bar % len(pattern)]):
             if c != '.':
-                notes.append((bar * beats + i * step, dur or step * 1.6, voices[int(c)], vel + (6 if i == 0 else 0)))
+                accent = 12 if i * step % 1 == 0 else 0
+                notes.append((bar * beats + i * step, dur or step * 0.9, voices[int(c)], vel + accent))
     return notes
 
 
@@ -94,6 +85,7 @@ def drums(bars, beats, lines, step=0.5):
     """lines: {nota: [patrón por compás]}; 9 = golpe más fuerte, 1 = apenas se oye."""
     notes = []
     for note, patterns in lines.items():
+        assert all(abs(len(p) * step - beats) < 1e-6 for p in patterns), f'patrón que no llena el compás: {patterns}'
         for bar in range(bars):
             for i, c in enumerate(patterns[bar % len(patterns)]):
                 if c != '.':
@@ -103,7 +95,53 @@ def drums(bars, beats, lines, step=0.5):
 
 # --- sonido ---
 
+def boom(seconds, note, rng):
+    """Golpe de tráiler: grave que cae y una explosión de ruido."""
+    t = np.arange(int(2.6 * SR)) / SR
+    phase = 2 * np.pi * np.cumsum(34 + 62 * np.exp(-t * 16)) / SR
+    body = np.tanh(2.2 * np.sin(phase) * np.exp(-t * 2.1))
+    noise = sosfilt(butter(2, [90, 2400], 'band', fs=SR, output='sos'), rng.standard_normal((len(t), 2)), axis=0)
+    return body[:, None] + 1.1 * noise * np.exp(-t * 9)[:, None]
+
+
+def braam(seconds, note, rng):
+    """El bocinazo grave de las películas de acción: sierras desafinadas que se abren y se cierran."""
+    t = np.arange(int((seconds + 0.6) * SR)) / SR
+    shape = np.minimum(1, t / 0.06) * np.minimum(1, np.maximum(0, (seconds + 0.6 - t) / 0.7))
+    out = np.zeros((len(t), 2))
+    for octave, level in ((0, 1), (12, 0.8), (19, 0.35)):
+        for side in (0, 1):
+            for cents in (-9, 0, 8):
+                f = 440 * 2 ** ((note + octave - 69 + (cents + side * 4) / 100) / 12)
+                out[:, side] += level * (2 * ((f * t + rng.random()) % 1) - 1)
+    open_ = np.exp(-t * 1.6)[:, None]
+    dark = sosfilt(butter(2, 380, 'low', fs=SR, output='sos'), out, axis=0)
+    bright = sosfilt(butter(2, 1700, 'low', fs=SR, output='sos'), out, axis=0)
+    return np.tanh(0.5 * (dark + bright * open_)) * shape[:, None]
+
+
+def riser(seconds, note, rng):
+    """Viento que crece hasta cortarse justo en el golpe."""
+    t = np.arange(int(seconds * SR)) / SR
+    x = (t / seconds)[:, None]
+    noise = rng.standard_normal((len(t), 2))
+    low = sosfilt(butter(2, [250, 900], 'band', fs=SR, output='sos'), noise, axis=0)
+    high = sosfilt(butter(2, [900, 4500], 'band', fs=SR, output='sos'), noise, axis=0)
+    return (low * (1 - x) + high * x) * x ** 2.2 * np.minimum(1, (1 - x) * 60)
+
+
+def synth(notes, make, bpm, length, seed):
+    rng = np.random.default_rng(seed)
+    out = np.zeros((length, 2))
+    for at, dur, note, vel in notes:
+        sound = make(dur * 60 / bpm, note, rng) * (vel / 100) ** 1.5
+        np.add.at(out, (round(at * 60 / bpm * SR) + np.arange(len(sound))) % length, sound)
+    return out
+
+
 def render(notes, program, bpm, length, rng):
+    if callable(program):
+        return synth(notes, program, bpm, length, rng.randrange(1 << 30))
     midi = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()
     midi.tracks.append(track)
@@ -176,8 +214,11 @@ def mix(tracks, bpm, length, room, seed):
     wet = np.fft.irfft(np.fft.rfft(wet, axis=0) * reverb(length, room), n=length, axis=0)
     out = dry + wet
     out = eq(out, 'high', 32)
-    # Agudos más suaves: es lo que cansa el oído y donde viven los golpes del juego.
-    return 0.6 * out + 0.4 * eq(out, 'low', 3200, 1)
+    # Un poco menos de agudos: es lo que cansa el oído y donde viven los golpes del juego.
+    out = 0.75 * out + 0.25 * eq(out, 'low', 4500, 1)
+    # Aprieta los picos y suma cuerpo, como una mezcla de cine.
+    drive = 2.5 * np.sqrt((out ** 2).mean())
+    return np.tanh(out / (2 * drive)) * 2 * drive
 
 
 def limit(audio, ceiling):
@@ -190,191 +231,158 @@ def limit(audio, ceiling):
 
 
 # --- los mapas ---
+# Todos comparten la forma de un tráiler de acción (48 compases):
+#   arranque - tema A - tema B - respiro - tema A a tope - tema B a tope
+
+HORN, TROMBONE, TRUMPET, BRASS, STRINGS, SLOW_STRINGS, CHOIR, TAIKO = 60, 57, 56, 61, 48, 49, 52, 116
+
+
+def trailer(bpm, seed, room, a, b, tune_a, tune_b, low, high, groove, solo, solo_shift=0, lead_shift=0, color=(), triplets=False):
+    """low/high: motor de cuerdas graves y agudas. groove: tambores. solo: quién canta en el respiro.
+    color: [(instrumento, patrón, centro, dB, paneo)] propio del mapa. Con triplets cada pulso tiene 3 pasos en vez de 4."""
+    beats, per = 4, 3 if triplets else 4
+    step, A, B = 1 / per, a.split(), b.split()
+    form = [A, A, B, B, A, B]
+    START, TEMA_A, TEMA_B, BREATH, FULL_A, FULL_B = range(6)
+    size = 8 * beats
+
+    def part(**kinds):
+        """Arma una pista: qué toca en cada sección (lo que no se nombra queda en silencio)."""
+        names = dict(start=START, a=TEMA_A, b=TEMA_B, breath=BREATH, full_a=FULL_A, full_b=FULL_B)
+        out = [(c, []) for c in form]
+        for name, notes in kinds.items():
+            out[names[name]] = (form[names[name]], notes)
+        return out
+
+    def engine(pattern, center, vel):
+        return lambda c, v=0: arp(c, beats, pattern, step, center, vel + v)
+
+    lows, highs = engine(low, 45, 78), engine(high, 64, 70)
+    pulse = engine(['0.' * (per * beats // 2)] if per == 4 else ['0..' * beats], 33, 84)
+    root = near(chord(A[0])[0], 36)
+    after = lambda notes, beat: [n for n in notes if n[0] >= beat]
+    roll = [(24 + i * 0.25, 0.2, 45, 40 + 2 * i) for i in range(32)]
+    hits = [(0, 1, 36, 110)]
+    four = [(0, 1, 36, 110), (16, 1, 36, 95)]
+    crash = [(0, 4, 49, 105)]
+    bar = per * beats
+    back = {36: ['9' + '.' * (bar - 1)], 38: ['.' * (bar // 2) + '9' + '.' * (bar // 2 - 1)]}
+    drive = {36: ['9' + '.' * (bar // 4 * 2 - per // 2 - 1) + '7' + '.' * (bar - bar // 4 * 2 + per // 2 - 1)], 38: ['.' * (bar // 2) + '9' + '.' * (bar // 2 - 1)]}
+    beat = lambda lines: drums(8, beats, lines, step)
+    chords = lambda c, center, vel: pad(c, beats, center, vel)
+    # La trompa se queda en su registro aunque la trompeta vaya arriba.
+    sing = lambda tune, shift=0, vel=96: melody(tune, shift, vel)
+
+    base = [
+        # motor
+        (part(start=lows(A), a=lows(A), b=lows(B), full_a=lows(A, 8), full_b=lows(B, 8)), STRINGS, -22, .35, .25),
+        (part(start=lows(A), a=lows(A), b=lows(B), full_a=lows(A, 8), full_b=lows(B, 8)), 42, -25, .15, .2),
+        (part(start=after(highs(A), 16), a=highs(A), b=highs(B), full_a=highs(A, 8), full_b=highs(B, 8)), STRINGS, -25, -.4, .3),
+        (part(start=pulse(A), a=pulse(A), b=pulse(B), full_a=pulse(A), full_b=pulse(B)), 38, -25, 0, .05),
+        # armonía
+        (part(start=chords(A, 57, 60), a=chords(A, 57, 66), b=chords(B, 60, 72), breath=chords(B, 58, 56), full_a=chords(A, 60, 84), full_b=chords(B, 62, 88)), SLOW_STRINGS, -27, 0, .5),
+        (part(b=chords(B, 52, 74), full_a=chords(A, 52, 92), full_b=chords(B, 52, 96)), BRASS, -24, .2, .45),
+        (part(breath=chords(B, 62, 50), full_a=chords(A, 65, 92), full_b=chords(B, 66, 100)), CHOIR, -23, 0, .7),
+        # melodía
+        (part(a=sing(tune_a, lead_shift), b=sing(tune_b, -12), full_a=sing(tune_a, lead_shift, 108), full_b=sing(tune_b, -12, 108)), HORN, -19, -.2, .4),
+        (part(a=sing(tune_a, lead_shift - 12), full_a=sing(tune_a, lead_shift - 12, 108), full_b=sing(tune_b, -12, 108)), TROMBONE, -22, .25, .35),
+        (part(b=sing(tune_b), full_b=sing(tune_b, 0, 108)), STRINGS, -21, -.25, .45),
+        (part(full_a=sing(tune_a, 0, 104), full_b=sing(tune_b, 0, 104)), TRUMPET, -22, .1, .45),
+        (part(breath=sing(tune_b, solo_shift, 80)), solo, -22, 0, .7),
+        # percusión
+        (part(start=beat(groove), a=beat(groove), b=beat(groove), breath=roll, full_a=beat(groove), full_b=beat(groove)), TAIKO, -18, 0, .4),
+        (part(b=beat(back), full_a=beat(drive), full_b=beat(drive)), (KIT, 16), -21, 0, .3),
+        (part(start=crash, a=crash, b=crash, full_a=crash + [(16, 4, 57, 95)], full_b=crash + [(16, 4, 57, 100)]), (KIT, 48), -27, .1, .4),
+        (part(start=four, a=four, b=four, breath=hits, full_a=four, full_b=four), boom, -17, 0, .35),
+        (part(start=[(0, 7, root, 100), (16, 7, root, 100)], breath=[(0, 6, root, 80)], full_a=[(0, 6, root, 90)]), braam, -20, 0, .4),
+        (part(start=[(28, 4, 0, 85)], breath=[(24, 8, 0, 100)]), riser, -24, 0, .3),
+    ]
+    for program, pattern, center, db, pan in color:
+        play = engine(pattern, center, 78)
+        base.append((part(start=play(A), a=play(A), b=play(B), full_a=play(A), full_b=play(B)), program, db, pan, .25))
+
+    # Furia: guitarras, doble bombo, metales a golpes y coro. En el respiro también empuja.
+    chug = ['0.00.00.0.00.000', '0.00.00.0.0.0.0.'] if per == 4 else ['0.00.00.0000', '0.00.00.0.0.']
+    stab = ['0.....0.....0...', '0.....0...0.0.0.'] if per == 4 else ['0....0..0...', '0....0..0.0.']
+    fast = ['3.23123.3.23123.', '3.23123.34343212'] if per == 4 else ['323123323123', '323123343212']
+    double = ({36: ['9.7.9.779.7.9.77'], 38: ['....8.......9...', '....8.......9.78'], 45: ['..............56']} if per == 4 else
+              {36: ['9.79.79.79.7'], 38: ['...8.....9..', '...8.....978']})
+    every = lambda play: [(c, play(c)) for c in form]
+    fifth = lambda c: [(t, d, n + i, v) for t, d, n, v in arp(c, beats, chug, step, 41, 86) for i in (0, 7)]
+    stabs = lambda c: [(t, .5, n + i, v) for t, _, n, v in arp(c, beats, stab, step, 53, 96) for i in (0, 7, 12)]
+    fury = [
+        (every(fifth), 30, -23, .35, .15),
+        (every(fifth), 29, -24, -.35, .15),
+        (every(stabs), BRASS, -23, .1, .4),
+        (every(engine(fast, 72, 80)), STRINGS, -25, -.3, .35),
+        (every(lambda c: chords(c, 67, 96)), CHOIR, -24, 0, .7),
+        (every(lambda c: beat(double)), (KIT, 16), -20, 0, .25),
+    ]
+    return dict(bpm=bpm, beats=beats, room=room, seed=seed, base=base, fury=fury)
+
 
 def city():
-    """Metrópolis: orquesta de cine de monstruos, trompa y cuerdas, tambores graves."""
-    b = 4
-    A = 'Dm Dm Bb C Dm Gm Bb A'.split()
-    B = 'F C Gm Dm Bb F Gm A'.split()
-    C = 'Bb C Dm Dm Gm Bb C A'.split()
-    ma = 'D4:3 E4:1 | F4:2 A4:2 | G4:1.5 F4:.5 D4:2 | E4:3 r:1 | D4:3 E4:1 | G4:2 Bb4:2 | A4:1 G4:1 F4:2 | E4:3 r:1'
-    mb = 'A4:3 C5:1 | G4:3 E4:1 | Bb4:2 A4:1 G4:1 | A4:4 | D5:3 C5:1 | A4:2 F4:2 | G4:1.5 A4:.5 Bb4:2 | A4:3 r:1'
-    mc = 'r:2 F4:1 D4:1 | E4:3 r:1 | F4:1 G4:1 A4:2 | r:4 | r:2 D5:1 Bb4:1 | D5:2 C5:1 Bb4:1 | G4:4 | E4:2 r:2'
-    counter = 'r:4 | r:2 D5:2 | F5:3 D5:1 | C5:4 | r:4 | D5:2 G5:2 | F5:2 D5:2 | C#5:3 r:1'
-    walk = [[(0, 0, 1.4), (1.5, 0, .4), (2.5, 1, 1.2)], [(0, 0, 1.4), (2, 2, .9), (3, 1, .9)]]
-    long = [[(0, 0, 3.8)]]
-    taiko = {48: ['7...3...', '6..3..2.', '7...3...', '6..3.23.'], 45: ['....2...', '.......2']}
-    base = [
-        ([(A, pad(A, b, 57)), (B, pad(B, b, 60)), (C, pad(C, b, 60)), (A, pad(A, b, 57))], 49, -26, -.1, .5),
-        ([(A, bass(A, b, walk)), (B, bass(B, b, walk)), (C, bass(C, b, long)), (A, bass(A, b, walk))], 43, -25, .15, .25),
-        ([(A, arp(A, b, ['0.12.1..', '0.2.31..'])), (B, arp(B, b, ['0.12.1.2'])), (C, []), (A, arp(A, b, ['0.12.1..', '0.2.31..']))], 45, -29, .35, .4),
-        ([(A, melody(ma)), (B, []), (C, []), (A, melody(ma))], 60, -22, -.2, .5),
-        ([(A, []), (B, melody(mb, 0, 76)), (C, []), (A, melody(counter, 0, 60))], 48, -23, -.3, .5),
-        ([(A, []), (B, []), (C, melody(mc, 0, 72)), (A, [])], 68, -24, .2, .6),
-        ([(A, []), (B, []), (C, arp(C, b, ['0.1.2.3.'], center=66, dur=2)), (A, [])], 46, -27, .3, .6),
-        ([(A, drums(8, b, taiko)), (B, drums(8, b, taiko)), (C, drums(8, b, {48: ['4.......']})), (A, drums(8, b, taiko))], 116, -26, 0, .5),
-    ]
-    return dict(bpm=90, beats=b, room=2.4, seed=1, base=base, fury=orchestral_fury([A, B, C, A], b, brass=61))
-
-
-def orchestral_fury(sections, b, brass, choir=False):
-    eighths = 2 * b
-    ost = ['0.0201.2'[:eighths], '0.0201.1'[:eighths]]
-    hit = {48: ['9..5..6.'[:eighths], '8..5.45.'[:eighths]], 41: ['5...6...'[:eighths], '5...6..4'[:eighths]]}
-    swell = lambda c: pad(c, b, 53, 74)
-    tracks = [
-        ([(c, arp(c, b, ost, center=50, vel=78, dur=.42)) for c in sections], 48, -24, .25, .3),
-        ([(c, arp(c, b, ['0...0...'[:eighths]], center=38, vel=80, dur=1.6)) for c in sections], 43, -25, -.1, .25),
-        ([(c, swell(c)) for c in sections], brass, -26, -.25, .5),
-        ([(c, drums(8, b, hit)) for c in sections], 116, -22, 0, .45),
-    ]
-    if choir:
-        tracks.append(([(c, pad(c, b, 64, 70)) for c in sections], 52, -26, 0, .7))
-    return tracks
+    """Metrópolis: el tráiler de monstruos, en re menor."""
+    return trailer(
+        140, 1, 2.2, 'Dm Dm Bb C Dm F Gm A', 'Bb F C Dm Bb F Gm A',
+        'D4:1.5 D4:.5 A4:2 | G4:1 F4:1 E4:1 F4:1 | Bb4:1.5 A4:.5 F4:2 | G4:2 E4:1 C4:1 | D4:1.5 D4:.5 A4:2 | C5:2 A4:1 F4:1 | Bb4:1 A4:1 G4:1 Bb4:1 | A4:3 r:1',
+        'D5:3 C5:.5 Bb4:.5 | A4:2 C5:2 | E5:2 D5:1 C5:1 | D5:3 r:1 | F5:3 D5:1 | C5:2 A4:2 | Bb4:1 D5:1 G5:2 | E5:3 r:1',
+        ['0.000.0.0.002.1.', '0.000.0.0.001.2.'], ['0121012101210121', '0121012103230121'],
+        {48: ['9..5..7.8.5.....', '9..5..7.8.5.7.78'], 41: ['....6.......7...', '....6.......7.6.']}, solo=HORN, solo_shift=-12)
 
 
 def beach():
-    """Costa: marimba, guitarra de nailon y flauta, sin apuro."""
-    b = 4
-    A = 'G Em C D G Em Am D'.split()
-    B = 'C D Bm Em C G Am D'.split()
-    C = 'Em C G D Em C Am D'.split()
-    ma = 'B4:1.5 D5:.5 G4:2 | r:1 G4:.5 A4:.5 B4:2 | C5:1.5 B4:.5 A4:1 G4:1 | A4:3 r:1 | B4:1.5 D5:.5 E5:2 | D5:1 B4:1 G4:2 | A4:1 C5:1 B4:1 A4:1 | A4:3 r:1'
-    mb = 'E5:2 C5:1 D5:1 | D5:1.5 C5:.5 A4:2 | B4:1 D5:1 F#5:2 | E5:3 r:1 | E5:1.5 D5:.5 C5:2 | B4:1 D5:1 G5:2 | E5:1 C5:1 A4:2 | D5:3 r:1'
-    mc = 'G4:2 r:1 B4:1 | C5:2 G4:2 | B4:2 D5:2 | A4:3 r:1 | G4:2 r:1 B4:1 | E5:2 C5:2 | C5:1 B4:1 A4:2 | F#4:2 r:2'
-    sway = [[(0, 0, 1.3), (1.5, 1, .9), (3, 2, .8)], [(0, 0, 1.3), (1.5, 1, .4), (2.5, 1, 1.2)]]
-    conga = {63: ['5..4..5.', '5..4.35.'], 64: ['...3...4', '..3....4'], 62: ['..2.4...', '..2.4.2.']}
-    shaker = {70: ['3232323.', '32323232']}
-    pick = ['0.2.1.3.', '0.2.3.12']
-    mar = ['..1..2..', '.1..2.1.']
-    s = [A, B, C, A]
-    base = [
-        ([(c, pad(c, b, 62, 52)) for c in s], 89, -30, 0, .5),
-        ([(c, bass(c, b, sway if c is not C else [[(0, 0, 3.6)]], 41)) for c in s], 32, -24, 0, .15),
-        ([(c, arp(c, b, pick, center=60, vel=64)) for c in s], 24, -25, -.3, .3),
-        ([(A, arp(A, b, mar, center=70)), (B, arp(B, b, mar, center=70)), (C, []), (A, arp(A, b, mar, center=70))], 12, -28, .35, .4),
-        ([(A, melody(ma, 0, 74)), (B, melody(mb, 0, 74)), (C, []), (A, [])], 73, -24, .1, .5),
-        ([(A, []), (B, []), (C, melody(mc, 0, 72)), (A, melody(ma, 0, 74))], 11, -24, .15, .5),
-        ([(c, drums(8, b, conga) if c is not C else []) for c in s], (KIT, 0), -29, -.15, .3),
-        ([(c, drums(8, b, shaker)) for c in s], (KIT, 0), -35, .4, .2),
-    ]
-    fury = [
-        ([(c, arp(c, b, ['0..0..1.', '0..0.21.'], center=43, vel=82, dur=.5)) for c in s], 33, -24, 0, .1),
-        ([(c, arp(c, b, ['01.12.1.', '01.12.31'], center=67, vel=72)) for c in s], 25, -27, .3, .3),
-        ([(c, drums(8, b, {41: ['8..5..7.', '8..5.57.'], 47: ['....5..4', '...45...']})) for c in s], (KIT, 0), -23, 0, .3),
-        ([(c, pad(c, b, 60, 70)) for c in s], 61, -29, -.25, .5),
-    ]
-    return dict(bpm=94, beats=b, room=1.6, seed=2, base=base, fury=fury)
+    """Costa: aventura de piratas, con trompetas, guitarras y tambores latinos."""
+    return trailer(
+        132, 2, 1.7, 'Am F G Am Am F G E', 'F C G Am F C Dm E',
+        'A4:1 B4:.5 C5:.5 E5:2 | F5:1 E5:1 C5:2 | D5:1.5 C5:.5 B4:1 G4:1 | A4:3 r:1 | A4:1 B4:.5 C5:.5 E5:2 | A5:1.5 G5:.5 F5:2 | G5:1 F5:1 D5:1 B4:1 | E5:3 r:1',
+        'C5:3 A4:1 | G4:2 C5:2 | D5:1.5 E5:.5 D5:1 B4:1 | C5:3 r:1 | F5:3 E5:1 | E5:2 C5:2 | D5:1 F5:1 A5:2 | G#5:3 r:1',
+        ['0..0..0.0..0..1.', '0..0..0.2..1..0.'], ['0.12.12.0.12.121'],
+        {48: ['9..6..8.....7.6.', '9..6..8...7.7.78'], 45: ['....5.....6.....']}, solo=24, solo_shift=-12, lead_shift=-12,
+        color=[(25, ['01.12.1201.12.12'], 60, -25, .4)])
 
 
 def mountains():
-    """Cumbre: tres tiempos lentos, trompa lejana, arpa y coro."""
-    b = 3
-    A = 'Em C G D Em C Am Bm'.split()
-    B = 'G D Em C G D C C'.split()
-    C = 'Am Em C D Am Em C Bm'.split()
-    ma = 'E4:2 G4:1 | G4:3 | D4:2 G4:1 | A4:3 | B4:2 A4:1 | G4:2 E4:1 | C5:2 B4:1 | F#4:3'
-    mb = 'B4:2 D5:1 | A4:3 | G4:2 B4:1 | E5:3 | D5:2 B4:1 | A4:2 F#4:1 | G4:3 | r:3'
-    mc = 'C5:2 A4:1 | B4:3 | G4:1 A4:1 G4:1 | F#4:3 | C5:2 E5:1 | B4:2 G4:1 | E4:3 | F#4:2 r:1'
-    s = [A, B, C, A]
-    harp = ['012345', '013210']
-    base = [
-        ([(c, pad(c, b, 59, 58)) for c in s], 49, -25, 0, .6),
-        ([(c, bass(c, b, [[(0, 0, 2.9)], [(0, 0, 1.9), (2, 1, .9)]])) for c in s], 43, -26, .1, .3),
-        ([(A, arp(A, b, harp, center=62, dur=1.6)), (B, arp(B, b, harp, center=62, dur=1.6)), (C, []), (A, arp(A, b, harp, center=62, dur=1.6))], 46, -27, .3, .6),
-        ([(A, melody(ma, 0, 76)), (B, []), (C, []), (A, melody(ma, 0, 80))], 60, -22, -.2, .7),
-        ([(A, []), (B, melody(mb, 0, 74)), (C, []), (A, [])], 48, -23, -.2, .6),
-        ([(A, []), (B, []), (C, melody(mc, 12, 60)), (A, [])], 8, -27, .25, .7),
-        ([(A, []), (B, pad(B, b, 64, 56)), (C, pad(C, b, 64, 60)), (A, [])], 52, -28, 0, .8),
-        ([(c, drums(8, b, {40: ['6.....', '5...3.']})) for c in (A, B)] + [(C, [])] + [(A, drums(8, b, {40: ['6.....', '5...3.']}))], 116, -29, 0, .7),
-    ]
-    return dict(bpm=80, beats=b, room=3.2, seed=3, base=base, fury=orchestral_fury(s, b, brass=60, choir=True))
+    """Cumbre: cabalgata épica en tresillos, en mi menor."""
+    return trailer(
+        116, 3, 3.0, 'Em C G D Em C Am B', 'C D Em G C D B B',
+        'E4:2 B4:2 | C5:1 B4:1 G4:2 | D5:2 B4:1 G4:1 | A4:3 r:1 | E4:2 B4:2 | E5:2 D5:1 C5:1 | C5:1 B4:1 A4:1 C5:1 | B4:3 r:1',
+        'E5:3 D5:1 | D5:2 F#5:2 | G5:2 F#5:1 E5:1 | D5:3 r:1 | E5:2 G5:2 | F#5:2 D5:1 A4:1 | B4:2 D#5:2 | F#5:3 r:1',
+        ['0.00.00.01.2', '0.00.00.02.1'], ['012321012321'],
+        {48: ['9.58.57.58.5', '9.58.57.5789'], 41: ['6.....7.....']}, solo=CHOIR, triplets=True)
 
 
 def farm():
-    """Valle: folk de campo, guitarra de acero, violín y contrabajo."""
-    b = 4
-    A = 'D G D A Bm G A D'.split()
-    B = 'G D Em A G Bm Em A'.split()
-    C = 'Bm G D A Bm G Em A'.split()
-    ma = 'F#4:1 A4:1 D5:2 | B4:1.5 A4:.5 G4:2 | F#4:1 A4:1 F#4:1 D4:1 | E4:3 r:1 | F#4:1 B4:1 D5:2 | B4:1 D5:1 B4:1 G4:1 | A4:1 C#5:1 E5:1 C#5:1 | D5:3 r:1'
-    mb = 'B4:1 D5:1 G5:2 | F#5:1.5 E5:.5 D5:2 | E5:1 D5:1 B4:1 G4:1 | A4:3 r:1 | D5:1 B4:1 G4:2 | D5:1 C#5:1 B4:2 | G4:1 B4:1 E5:1 D5:1 | C#5:3 r:1'
-    mc = 'D5:3 B4:1 | B4:2 G4:2 | A4:3 F#4:1 | E4:3 r:1 | D5:3 B4:1 | D5:2 B4:2 | G4:1 A4:1 B4:2 | A4:3 r:1'
-    s = [A, B, C, A]
-    two = [[(0, 0, .9), (2, 1, .9)], [(0, 0, .9), (2, 1, .9), (3, 0, .8)]]
-    pick = ['0.213.21', '0.312.13']
-    kit = {36: ['5.......', '5....2..'], 38: ['..3...3.', '..3...32'], 42: ['2.1.2.1.']}
-    base = [
-        ([(c, arp(c, b, pick, center=57, vel=62)) for c in s], 25, -24, -.3, .25),
-        ([(c, bass(c, b, two if c is not C else [[(0, 0, 3.6)]], 41)) for c in s], 32, -24, 0, .15),
-        ([(c, pad(c, b, 62, 50)) for c in s], 49, -30, .1, .5),
-        ([(A, melody(ma, 0, 74)), (B, melody(mb, 0, 74)), (C, []), (A, [])], 110, -25, .2, .4),
-        ([(A, []), (B, []), (C, melody(mc, 0, 72)), (A, [])], 71, -24, .1, .5),
-        ([(A, []), (B, []), (C, []), (A, melody(ma, 0, 74))], 73, -24, .1, .5),
-        ([(A, []), (B, arp(B, b, ['..1...2.'], center=67)), (C, []), (A, arp(A, b, ['..1...2.'], center=67))], 45, -30, .4, .4),
-        ([(c, drums(8, b, kit) if c is not C else []) for c in s], (KIT, 40), -30, 0, .25),
-    ]
-    fury = [
-        ([(c, arp(c, b, ['0.0201.2', '0.0201.1'], center=55, vel=74, dur=.42)) for c in s], 48, -25, .3, .3),
-        ([(c, arp(c, b, ['0...0.0.'], center=41, vel=82, dur=.7)) for c in s], 32, -25, 0, .15),
-        ([(c, drums(8, b, {48: ['8..4..6.', '8..4.46.'], 43: ['..5...5.']})) for c in s], 117, -23, 0, .3),
-        ([(c, pad(c, b, 57, 72)) for c in s], 60, -27, -.2, .5),
-    ]
-    return dict(bpm=98, beats=b, room=1.4, seed=4, base=base, fury=fury)
+    """Valle: duelo del oeste, con guitarras de acero y violín."""
+    return trailer(
+        144, 4, 1.8, 'Bm G D A Bm G Em F#', 'G D A Bm G D Em F#',
+        'F#4:1 B4:1 D5:1.5 C#5:.5 | B4:2 G4:2 | A4:1 D5:1 F#5:1.5 E5:.5 | E5:3 r:1 | F#4:1 B4:1 D5:1.5 E5:.5 | D5:2 B4:2 | G4:1 B4:1 E5:1.5 D5:.5 | C#5:3 r:1',
+        'B4:1 D5:1 G5:2 | F#5:3 D5:1 | E5:1.5 D5:.5 C#5:1 A4:1 | B4:3 r:1 | G5:2 D5:2 | F#5:2 A5:2 | G5:1 F#5:1 E5:1 B4:1 | A#4:3 r:1',
+        ['0.000.000.000.00', '0.000.000.001.2.'], ['0.121.210.121.21'],
+        {48: ['9.448.449.448.44', '9.448.449.448.78'], 41: ['....7.......7...']}, solo=110,
+        color=[(25, ['0.120.120.120.12', '0.120.120.123.21'], 57, -23, -.35)])
 
 
 def volcano():
-    """Volcán: lento y pesado, coro, trombón y violonchelo."""
-    b = 4
-    A = 'Cm Cm Ab Bb Cm Ab Fm G'.split()
-    B = 'Ab Eb Bb Cm Ab Eb Fm G'.split()
-    C = 'Fm Cm Ab Eb Fm Ab Bb Bb'.split()
-    ma = 'C4:2 G4:2 | F4:1 Eb4:1 C4:2 | Eb4:2 C4:1 Eb4:1 | D4:3 r:1 | C4:2 G4:2 | Ab4:2 G4:1 Eb4:1 | F4:1 G4:1 Ab4:2 | G4:3 r:1'
-    mb = 'C5:3 Eb5:1 | Bb4:4 | D5:2 C5:1 Bb4:1 | C5:3 r:1 | C5:2 Eb5:2 | G4:2 Bb4:2 | Ab4:1 G4:1 F4:2 | G4:4'
-    mc = 'Ab3:2 C4:2 | G3:3 r:1 | C4:1 Bb3:1 Ab3:2 | G3:3 Bb3:1 | Ab3:2 C4:2 | Eb4:2 C4:2 | D4:3 r:1 | F4:2 D4:2'
-    s = [A, B, C, A]
-    slow = [[(0, 0, 2.4), (2.5, 0, 1.3)], [(0, 0, 1.9), (2, 1, 1.8)]]
-    taiko = {45: ['8.....4.', '7...4...', '8.....4.', '7...4.43'], 41: ['....3...']}
-    base = [
-        ([(c, pad(c, b, 55, 62)) for c in s], 49, -25, 0, .5),
-        ([(c, bass(c, b, slow if c is not C else [[(0, 0, 3.8)]], 38)) for c in s], 43, -24, .1, .3),
-        ([(A, melody(ma, 0, 74)), (B, []), (C, []), (A, melody(ma, 0, 78))], 57, -23, -.2, .5),
-        ([(A, []), (B, melody(mb, 0, 74)), (C, []), (A, [])], 52, -23, 0, .7),
-        ([(A, []), (B, []), (C, melody(mc, 0, 76)), (A, [])], 42, -22, .15, .5),
-        ([(A, []), (B, arp(B, b, ['0.2.1.2.'], center=60)), (C, arp(C, b, ['0...2...'], center=60, dur=2)), (A, [])], 46, -29, .3, .6),
-        ([(c, drums(8, b, taiko) if c is not C else drums(8, b, {41: ['4.......']})) for c in s], 116, -24, 0, .5),
-    ]
-    return dict(bpm=82, beats=b, room=2.8, seed=5, base=base, fury=orchestral_fury(s, b, brass=57, choir=True))
+    """Volcán: el más pesado, en do menor, con coro oscuro."""
+    return trailer(
+        128, 5, 2.8, 'Cm Ab Cm Db Cm Ab Fm G', 'Ab Eb Bb Cm Ab Fm G G',
+        'C4:1.5 C4:.5 G4:2 | Ab4:2 Eb4:2 | G4:1.5 F4:.5 Eb4:1 C4:1 | Db4:3 r:1 | C4:1.5 C4:.5 G4:2 | C5:2 Ab4:2 | F4:1 G4:1 Ab4:1 C5:1 | B4:3 r:1',
+        'C5:3 Eb5:1 | Bb4:2 G4:2 | D5:1.5 Eb5:.5 D5:1 Bb4:1 | C5:3 r:1 | Eb5:2 C5:2 | F5:2 C5:2 | D5:2 B4:2 | G5:3 r:1',
+        ['0..00.0.0..00.1.', '0..00.0.0.0.2.1.'], ['0.1.2.1.0.1.2.1.'],
+        {45: ['9.....8.9...6.6.', '9.....8.9.6.7.89'], 38: ['....7.......8...']}, solo=42, solo_shift=-12,
+        color=[(30, ['0.......0.......'], 41, -27, .3)])
 
 
 def harbor():
-    """Puerto: jazz de noche, piano eléctrico, trompeta con sordina y escobillas."""
-    b = 4
-    A = 'Gm7 C7 Gm7 C7 Ebmaj7 F Dm7 Gm7'.split()
-    B = 'Cm7 F7 Bbmaj7 Ebmaj7 Cm7 D7 Gm7 Gm7'.split()
-    C = 'Ebmaj7 Dm7 Gm7 Gm7 Ebmaj7 F Gm7 D7'.split()
-    ma = 'r:1 D5:1 C5:.5 Bb4:1.5 | G4:3 r:1 | r:1 Bb4:1 C5:.5 D5:1.5 | E5:2 C5:2 | D5:1.5 Bb4:.5 G4:2 | A4:2 C5:2 | F4:1 A4:1 C5:1 A4:1 | Bb4:3 r:1'
-    mb = 'Eb5:2 D5:1 C5:1 | A4:3 r:1 | D5:2 F5:1 D5:1 | Bb4:3 r:1 | C5:1 Eb5:1 D5:1 C5:1 | F#4:2 A4:2 | Bb4:4 | r:4'
-    mc = 'r:2 G4:1 Bb4:1 | A4:3 r:1 | r:2 D5:1 Bb4:1 | G4:3 r:1 | r:2 G4:1 Bb4:1 | C5:2 A4:2 | G4:4 | F#4:3 r:1'
-    s = [A, B, C, A]
-    groove = [[(0, 0, 1.2), (1.5, 0, .4), (2.5, 1, .9), (3.5, 2, .4)], [(0, 0, 1.2), (2, 1, .9), (3, 0, .8)]]
-    kit = {36: ['6....3..', '6..3....'], 38: ['..3...3.', '..3...31'], 51: ['3.2.3.2.', '3.223.2.']}
-    base = [
-        ([(c, pad(c, b, 58, 56)) for c in s], 4, -25, -.2, .35),
-        ([(c, bass(c, b, groove if c is not C else [[(0, 0, 2.8), (3, 1, .9)]], 40)) for c in s], 35, -23, 0, .12),
-        ([(A, melody(ma, 0, 74)), (B, []), (C, []), (A, [])], 59, -25, .15, .5),
-        ([(A, []), (B, melody(mb, 0, 74)), (C, melody(mc, 0, 68)), (A, [])], 11, -24, .2, .5),
-        ([(A, []), (B, []), (C, []), (A, melody(ma, -12, 76))], 66, -24, .15, .45),
-        ([(c, pad(c, b, 62, 48)) for c in s], 49, -31, .1, .6),
-        ([(c, drums(8, b, kit) if c is not C else drums(8, b, {51: ['3...2...']})) for c in s], (KIT, 40), -28, 0, .3),
-    ]
-    fury = [
-        ([(c, arp(c, b, ['0.0.0.1.', '0.0.2.1.'], center=43, vel=82, dur=.6)) for c in s], 33, -24, 0, .1),
-        ([(c, arp(c, b, ['0.0201.2', '0.0201.1'], center=55, vel=74, dur=.42)) for c in s], 48, -27, .3, .3),
-        ([(c, pad(c, b, 57, 72)) for c in s], 61, -28, -.25, .45),
-        ([(c, drums(8, b, {36: ['8..5.6..', '8..5..5.'], 38: ['..6...6.'], 45: ['.......4', '......44']})) for c in s], (KIT, 0), -24, 0, .3),
-    ]
-    return dict(bpm=88, beats=b, room=1.5, seed=6, base=base, fury=fury)
+    """Puerto: persecución de espías, con bajo eléctrico y trompetas."""
+    return trailer(
+        136, 6, 1.6, 'Gm Eb F Gm Gm Eb Cm D', 'Eb Bb F Gm Eb Bb Cm D',
+        'G4:.5 A4:.5 Bb4:1 D5:2 | Eb5:1 D5:1 Bb4:2 | C5:1.5 Bb4:.5 A4:1 F4:1 | G4:3 r:1 | G4:.5 A4:.5 Bb4:1 D5:2 | G5:2 F5:1 Eb5:1 | Eb5:1 D5:1 C5:1 G4:1 | F#4:3 r:1',
+        'G5:3 F5:1 | F5:2 D5:2 | C5:1.5 D5:.5 C5:1 A4:1 | Bb4:3 r:1 | Eb5:2 G5:2 | F5:2 D5:2 | C5:1 Eb5:1 G5:2 | F#5:3 r:1',
+        ['0..0..0.0.1.2.1.', '0..0..0.0.2.1.0.'], ['..12..12..12.121'],
+        {48: ['9.....6.7..6....', '9.....6.7..6.678'], 43: ['....7.......8...']}, solo=59,
+        color=[(33, ['0..0..3.0.2.3.2.', '0..0..3.0.3.2.1.'], 38, -22, 0)])
 
 
 THEMES = dict(city=city, beach=beach, mountains=mountains, farm=farm, volcano=volcano, harbor=harbor)
@@ -404,12 +412,12 @@ def build(arena):
             tracks.append((notes, program, db, pan, send))
         length = round(total * 60 / bpm * SR)
         stems[stem] = mix(tracks, bpm, length, theme['room'], theme['seed'] + (50 if stem == 'fury' else 0))
-    gain = 10 ** ((-19 - loudness(stems['base'])) / 20)
+    gain = 10 ** ((-16 - loudness(stems['base'])) / 20)
     OUT.mkdir(parents=True, exist_ok=True)
     for stem, audio in stems.items():
         # La furia suma, no tapa: queda 2 dB por debajo de la base.
-        g = gain if stem == 'base' else 10 ** ((-21 - loudness(audio)) / 20)
-        audio = limit(audio * g, 0.6 if stem == 'base' else 0.4)
+        g = gain if stem == 'base' else 10 ** ((-18 - loudness(audio)) / 20)
+        audio = limit(audio * g, 0.8 if stem == 'base' else 0.55)
         edge = round(PAD * SR)
         looped = np.vstack([audio[-edge:], audio, audio[:edge]])
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-map_metadata', '-1',
