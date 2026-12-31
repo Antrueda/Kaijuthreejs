@@ -1,4 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronsUp,
+  Flame,
+  Grab,
+  Megaphone,
+  Shield,
+  Sword,
+  Unlink,
+  Wind,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
+
+type TouchAction = 'special' | 'grab' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst';
+type TouchButton = TouchAction | 'guard' | 'attack';
 
 interface TouchControlsOverlayProps {
   ultimateReady: boolean;
@@ -8,13 +23,37 @@ interface TouchControlsOverlayProps {
   onGuard: (held: boolean) => void;
   onRun: (held: boolean) => void;
   onJumpHold: (held: boolean) => void;
-  onVerticalHold: (held: boolean) => void;
-  onAction: (
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
-  ) => void;
+  /** The single attack button: once when pressed, then again and again while it is held. */
+  onAttack: (repeat: boolean) => void;
+  onAttackEnd: () => void;
+  onAction: (action: TouchAction) => void;
 }
 
-const MAX_RADIUS = 40;
+const LOOK: Record<TouchButton, { label: string; icon: LucideIcon; color: string }> = {
+  attack: { label: 'Ataque', icon: Sword, color: 'bg-slate-100/75 border-white text-slate-950' },
+  special: { label: 'Especial', icon: Zap, color: 'bg-sky-500/75 border-sky-200 text-slate-950' },
+  jump: { label: 'Salto', icon: ChevronsUp, color: 'bg-emerald-500/75 border-emerald-200 text-slate-950' },
+  guard: { label: 'Escudo', icon: Shield, color: 'bg-[#0d141f]/70 border-sky-300/70 text-sky-100' },
+  dodge: { label: 'Dash', icon: Wind, color: 'bg-[#0d141f]/70 border-sky-300/70 text-sky-100' },
+  grab: { label: 'Agarre', icon: Grab, color: 'bg-[#0d141f]/70 border-white/50 text-white' },
+  taunt: { label: 'Rugido', icon: Megaphone, color: 'bg-[#0d141f]/70 border-white/40 text-slate-200' },
+  ultimate: { label: '¡Furia!', icon: Flame, color: 'bg-amber-400 border-amber-100 text-slate-950' },
+  burst: { label: 'Romper', icon: Unlink, color: 'bg-sky-300 border-white text-slate-950' },
+};
+
+/** Centre of each button from the bottom right corner (left corner when x is negative) and its diameter, in pixels. */
+const LAYOUT: Record<TouchButton, [x: number, y: number, size: number]> = {
+  attack: [62, 66, 96], jump: [152, 42, 66], special: [142, 118, 66],
+  dodge: [70, 160, 56], grab: [134, 188, 52], guard: [214, 74, 54],
+  ultimate: [208, 142, 62], burst: [208, 142, 62], taunt: [-32, 196, 44],
+};
+
+const STICK_RADIUS = 48;
+/** Pushing the thumb well past the ring runs; walking never does it by accident. */
+const RUN_DISTANCE = STICK_RADIUS * 1.6;
+/** Milliseconds between presses while the attack button is held; the fight itself decides when each blow lands. */
+const ATTACK_REPEAT = 130;
+const STICK_HOME = { x: 84, y: 84 };
 
 export function TouchControlsOverlay({
   ultimateReady,
@@ -24,251 +63,148 @@ export function TouchControlsOverlay({
   onGuard,
   onRun,
   onJumpHold,
-  onVerticalHold,
+  onAttack,
+  onAttackEnd,
   onAction,
 }: TouchControlsOverlayProps) {
-  const padRef = useRef<HTMLDivElement>(null);
-  const pointerIdRef = useRef<number | null>(null);
-  const [thumb, setThumb] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [guardActive, setGuardActive] = useState(false);
-  const [runActive, setRunActive] = useState(false);
+  const stick = useRef<{ id: number; x: number; y: number } | null>(null);
+  /** Where the ring is while the thumb is down, inside the touch area; null puts it back in its corner. */
+  const [base, setBase] = useState<{ x: number; y: number } | null>(null);
+  const [thumb, setThumb] = useState({ x: 0, y: 0 });
+  const attackRepeat = useRef(0);
+  const [running, setRunning] = useState(false);
 
-  const updateFromClientPoint = (clientX: number, clientY: number) => {
-    const el = padRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(MAX_RADIUS, dist);
-    const angle = dist > 0.001 ? Math.atan2(dy, dx) : 0;
-    const tx = Math.cos(angle) * clamped;
-    const ty = Math.sin(angle) * clamped;
-    setThumb({ x: tx, y: ty });
-    onMove(tx / MAX_RADIUS, ty / MAX_RADIUS);
+  const stopAttack = () => {
+    window.clearInterval(attackRepeat.current);
+    onAttackEnd();
   };
 
-  const handlePadDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    pointerIdRef.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    updateFromClientPoint(e.clientX, e.clientY);
-  };
-
-  const handlePadMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pointerIdRef.current !== e.pointerId) return;
-    e.preventDefault();
-    updateFromClientPoint(e.clientX, e.clientY);
-  };
-
-  const handlePadEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pointerIdRef.current !== e.pointerId) return;
-    pointerIdRef.current = null;
-    setThumb({ x: 0, y: 0 });
+  const release = () => {
     onMove(0, 0);
+    onRun(false);
+    onGuard(false);
+    onJumpHold(false);
+    stopAttack();
+  };
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
+  // The pause and the end of the fight remove the buttons without any "finger up".
+  useEffect(() => () => releaseRef.current(), []);
+
+  const moveStick = (e: React.PointerEvent<HTMLDivElement>) => {
+    const from = stick.current;
+    if (!from || from.id !== e.pointerId) return;
+    const dx = e.clientX - from.x;
+    const dy = e.clientY - from.y;
+    const dist = Math.hypot(dx, dy);
+    const k = Math.min(1, STICK_RADIUS / Math.max(dist, 0.001));
+    setThumb({ x: dx * k, y: dy * k });
+    onMove((dx * k) / STICK_RADIUS, (dy * k) / STICK_RADIUS);
+    const run = dist > RUN_DISTANCE;
+    if (run !== running) {
+      setRunning(run);
+      if (run) onRun(true);
+      else onRun(false);
+    }
   };
 
-  const fireAction = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
-  ) => {
+  const startStick = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
-    onAction(action);
-  };
-
-  const handleRunDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
+    if (stick.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setRunActive(true);
-    onRun(true);
+    const area = e.currentTarget.getBoundingClientRect();
+    stick.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    setBase({ x: e.clientX - area.left, y: e.clientY - area.top });
   };
 
-  const handleRunEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setRunActive(false);
+  const endStick = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stick.current?.id !== e.pointerId) return;
+    stick.current = null;
+    setBase(null);
+    setThumb({ x: 0, y: 0 });
+    setRunning(false);
+    onMove(0, 0);
     onRun(false);
   };
 
-  const handleGuardDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const press = (e: React.PointerEvent<HTMLButtonElement>, id: TouchButton) => {
     e.preventDefault();
-    e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setGuardActive(true);
-    onGuard(true);
+    if (id === 'guard') return onGuard(true);
+    if (id === 'jump') onJumpHold(true);
+    if (id === 'attack') {
+      window.clearInterval(attackRepeat.current);
+      attackRepeat.current = window.setInterval(() => onAttack(true), ATTACK_REPEAT);
+      return onAttack(false);
+    }
+    onAction(id);
   };
 
-  const handleGuardEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setGuardActive(false);
-    onGuard(false);
+  const lift = (id: TouchButton) => {
+    if (id === 'guard') onGuard(false);
+    if (id === 'jump') onJumpHold(false);
+    if (id === 'attack') stopAttack();
   };
+
+  const ring = base ? { left: base.x, top: base.y } : { left: STICK_HOME.x, bottom: STICK_HOME.y - STICK_RADIUS };
 
   return (
-    <div
-      className="pointer-events-none fixed inset-x-0 bottom-24 sm:bottom-20 z-20 flex items-end justify-between px-4 sm:px-6 select-none touch-none"
-      aria-label="Controles táctiles"
-    >
-      {/* Left Virtual Joystick */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2">
+    <div className="pointer-events-none absolute inset-0 z-20 select-none touch-none" aria-label="Controles táctiles">
+      {/* The stick appears under the thumb, anywhere in this area */}
+      <div
+        onPointerDown={startStick}
+        onPointerMove={moveStick}
+        onPointerUp={endStick}
+        onPointerCancel={endStick}
+        className="pointer-events-auto absolute left-0 bottom-0 w-[38%] h-[58%] touch-none"
+        role="application"
+        aria-label="Palanca de movimiento: empuja más lejos para correr"
+      >
         <div
-          ref={padRef}
-          onPointerDown={handlePadDown}
-          onPointerMove={handlePadMove}
-          onPointerUp={handlePadEnd}
-          onPointerCancel={handlePadEnd}
-          className="relative w-28 h-28 rounded-full bg-[#0d141f]/80 border border-white/20 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
-          role="application"
-          aria-label="Joystick de movimiento"
+          className={`absolute flex items-center justify-center rounded-full border-2 pointer-events-none ${
+            running ? 'bg-amber-400/25 border-amber-300' : 'bg-[#0d141f]/45 border-white/35'
+          }`}
+          style={{
+            ...ring,
+            width: STICK_RADIUS * 2,
+            height: STICK_RADIUS * 2,
+            marginLeft: -STICK_RADIUS,
+            marginTop: base ? -STICK_RADIUS : undefined,
+          }}
         >
-          <div className="absolute w-14 h-14 rounded-full border border-white/10 pointer-events-none" />
-          <div className="absolute inset-x-3 top-1/2 h-px bg-white/10 pointer-events-none" />
-          <div className="absolute inset-y-3 left-1/2 w-px bg-white/10 pointer-events-none" />
           <div
-            className="w-11 h-11 rounded-full bg-amber-500/90 border border-amber-200/80 shadow-md pointer-events-none"
+            className="w-12 h-12 rounded-full bg-amber-500/90 border border-amber-200"
             style={{ transform: `translate(${thumb.x}px, ${thumb.y}px)` }}
           />
-        </div>
-        <button
-          type="button"
-          onPointerDown={handleRunDown}
-          onPointerUp={handleRunEnd}
-          onPointerCancel={handleRunEnd}
-          onLostPointerCapture={handleRunEnd}
-          className={`min-w-[112px] min-h-[42px] px-4 rounded-lg border text-xs font-bold tracking-wide touch-none cursor-pointer transition-colors ${
-            runActive
-              ? 'bg-amber-400 border-amber-100 text-slate-950'
-              : 'bg-[#0d141f]/85 border-amber-400/40 text-amber-200 active:bg-amber-400 active:text-slate-950'
-          }`}
-        >
-          {runActive ? 'CORRIENDO' : 'MANTENER: CORRER'}
-        </button>
-      </div>
-
-      {/* Right Action Cluster (all >= 44px touch targets) */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
-        <div className="flex items-center gap-2">
-          {burstReady && (
-            <button
-              type="button"
-              onPointerDown={(e) => fireAction(e, 'burst')}
-              className="min-h-[44px] px-3.5 rounded-lg bg-sky-400 border border-sky-100 text-xs font-display font-bold tracking-wide text-slate-950 active:bg-sky-200 whitespace-nowrap touch-none cursor-pointer"
-            >
-              Rompe-Combos (-35%)
-            </button>
-          )}
-          {ultimateReady && (
-            <button
-              type="button"
-              onPointerDown={(e) => fireAction(e, 'ultimate')}
-              className="min-h-[44px] px-4 rounded-lg bg-amber-400 border border-amber-100 text-xs font-display font-bold tracking-wide text-slate-950 active:bg-amber-200 whitespace-nowrap touch-none cursor-pointer"
-            >
-              Definitiva (100%)
-            </button>
+          {running && (
+            <span className="absolute -top-5 text-[11px] font-bold text-amber-300 drop-shadow-[0_1px_2px_#000]">CORRER</span>
           )}
         </div>
-        {/* Utility row: Taunt, Guard, Dodge, Grab, Vertical */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'taunt')}
-            disabled={!tauntReady}
-            className={`min-w-[54px] min-h-[44px] px-2.5 rounded-lg border text-[11px] font-bold whitespace-nowrap touch-none ${
-              tauntReady
-                ? 'bg-sky-600/85 border-sky-300/60 text-white active:bg-sky-400 active:text-slate-950 cursor-pointer'
-                : 'bg-[#0d141f]/55 border-white/10 text-slate-500 cursor-not-allowed'
-            }`}
-          >
-            Rugido
-          </button>
-          <button
-            type="button"
-            onPointerDown={handleGuardDown}
-            onPointerUp={handleGuardEnd}
-            onPointerCancel={handleGuardEnd}
-            className={`min-w-[54px] min-h-[44px] px-2.5 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-colors touch-none cursor-pointer ${
-              guardActive
-                ? 'bg-sky-500 border-sky-200 text-slate-950'
-                : 'bg-[#0d141f]/82 border-sky-400/40 text-sky-200 active:bg-sky-500 active:text-slate-950'
-            }`}
-          >
-            Escudo
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'dodge')}
-            className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-[#0d141f]/82 border border-sky-400/45 text-[11px] font-bold text-sky-200 active:bg-sky-400 active:text-slate-950 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Dash
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'grab')}
-            className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-[#0d141f]/82 border border-white/20 text-[11px] font-semibold text-slate-100 active:bg-slate-600 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Agarre
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              onVerticalHold(true);
-              fireAction(e, 'vertical');
-            }}
-            onPointerUp={() => onVerticalHold(false)}
-            onPointerCancel={() => onVerticalHold(false)}
-            onLostPointerCapture={() => onVerticalHold(false)}
-            className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-emerald-600/85 border border-emerald-300/60 text-[11px] font-bold text-slate-950 active:bg-emerald-400 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Arriba / Abajo
-          </button>
-        </div>
-
-        {/* Primary combat row: Attack, Heavy, Special, Jump */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'attack')}
-            className="min-w-[60px] min-h-[52px] px-3 rounded-xl bg-[#0d141f]/85 border border-white/25 text-xs font-bold text-white active:bg-slate-600 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Combo
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'heavy')}
-            className="min-w-[60px] min-h-[52px] px-3 rounded-xl bg-amber-500/90 border border-amber-200/70 text-xs font-bold text-slate-950 active:bg-amber-300 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Fuerte
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => fireAction(e, 'special')}
-            className="min-w-[60px] min-h-[52px] px-3 rounded-xl bg-sky-500/90 border border-sky-200/70 text-xs font-bold text-slate-950 active:bg-sky-300 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Especial
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              onJumpHold(true);
-              fireAction(e, 'jump');
-            }}
-            onPointerUp={() => onJumpHold(false)}
-            onPointerCancel={() => onJumpHold(false)}
-            onLostPointerCapture={() => onJumpHold(false)}
-            className="min-w-[58px] min-h-[52px] px-3 rounded-xl bg-slate-800/90 border border-white/25 text-xs font-bold text-slate-100 active:bg-slate-600 whitespace-nowrap touch-none cursor-pointer"
-          >
-            Salto
-          </button>
-        </div>
       </div>
+
+      {(Object.keys(LAYOUT) as TouchButton[]).map((id) => {
+        if (id === 'burst' && !burstReady) return null;
+        if (id === 'ultimate' && (!ultimateReady || burstReady)) return null;
+        const [x, y, size] = LAYOUT[id];
+        const { label, icon: Icon, color } = LOOK[id];
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={label}
+            disabled={id === 'taunt' && !tauntReady}
+            onPointerDown={(e) => press(e, id)}
+            onPointerUp={() => lift(id)}
+            onPointerCancel={() => lift(id)}
+            onLostPointerCapture={() => lift(id)}
+            className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border-2 touch-none active:brightness-150 active:scale-95 disabled:opacity-40 ${color}`}
+            style={{ [x < 0 ? 'left' : 'right']: Math.abs(x) - size / 2, bottom: y - size / 2, width: size, height: size }}
+          >
+            <Icon style={{ width: size * 0.36, height: size * 0.36 }} />
+            <span className={`font-bold leading-none mt-0.5 ${size >= 60 ? 'text-[11px]' : 'text-[9px]'}`}>{label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -315,6 +315,10 @@ export class UnifiedInputManager {
     this.touch.jumpHeld = held;
   }
 
+  public isTouchSteering(): boolean {
+    return Math.hypot(this.touch.moveX, this.touch.moveZ) > 0.35;
+  }
+
   public setTouchVertical(held: boolean): void {
     this.touch.verticalHeld = held;
   }

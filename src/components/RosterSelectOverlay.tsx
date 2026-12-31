@@ -288,18 +288,20 @@ export function RosterSelectOverlay({
       <button
         type="button"
         onClick={onOpenProgress}
+        aria-label="Progreso"
         className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Trophy className="w-4 h-4 text-amber-400" />
-        Progreso
+        <span className="hidden lg:inline">Progreso</span>
       </button>
       <button
         type="button"
         onClick={onOpenCommands}
+        aria-label="Comandos"
         className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <BookOpen className="w-4 h-4 text-amber-400" />
-        Comandos
+        <span className="hidden lg:inline">Comandos</span>
       </button>
       <button
         type="button"
@@ -308,7 +310,7 @@ export function RosterSelectOverlay({
         className="flex items-center gap-1.5 px-3 py-2 bg-[#0b111b]/88 hover:bg-slate-800 border border-white/15 text-slate-100 font-semibold text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Settings className="w-4 h-4 text-amber-400" />
-        <span className="hidden sm:inline">Ajustes</span>
+        <span className="hidden lg:inline">Ajustes</span>
       </button>
     </>
   );
@@ -491,7 +493,7 @@ export function RosterSelectOverlay({
     const goesToArena = modeUsesArenaStep(gameMode);
 
     return (
-      <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-5 pointer-events-none">
+      <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-5 short:p-2 pointer-events-none">
         <header className="flex flex-wrap items-center justify-between gap-2.5 pointer-events-auto">
           <div className="flex items-center gap-2.5">
             <button
@@ -538,7 +540,7 @@ export function RosterSelectOverlay({
           </div>
         </header>
 
-        <div className="flex-1 flex items-stretch justify-between gap-4 my-3 min-h-0">
+        <div className="flex-1 flex items-stretch justify-between gap-4 my-3 short:my-1.5 min-h-0">
           {/* Left column: comfortable 6-Kaiju selector + active species stats */}
           <aside className="hidden lg:flex flex-col w-72 bg-[#0b111b]/90 border border-white/15 rounded-xl p-3.5 pointer-events-auto justify-between overflow-y-auto">
             <div>
@@ -623,7 +625,7 @@ export function RosterSelectOverlay({
           >
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="mb-1 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0b111b]/88 border border-white/15 cursor-default"
+              className="mb-1 flex short:hidden flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0b111b]/88 border border-white/15 cursor-default"
             >
               <span className="hidden sm:inline text-[11px] text-slate-400 px-1.5">
                 Arrastra para girar 360°
@@ -867,7 +869,7 @@ export function RosterSelectOverlay({
         </div>
 
         {/* Compact portrait strip for tablet/mobile where the left sidebar is hidden */}
-        <div className="lg:hidden w-full bg-[#0b111b]/92 border border-white/15 rounded-xl p-2.5 pointer-events-auto">
+        <div className="lg:hidden w-full bg-[#0b111b]/92 border border-white/15 rounded-xl p-2.5 short:p-1.5 pointer-events-auto">
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
             {ROSTER.map((s) => {
               const isP1 = s.speciesId === playerId;
@@ -880,12 +882,12 @@ export function RosterSelectOverlay({
                     isP1 ? 'border-amber-400' : 'border-white/10'
                   }`}
                 >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
+                  <div className="relative aspect-[4/3] short:aspect-auto short:h-14 w-full overflow-hidden bg-slate-950">
                     <img
                       src={s.portraitSrc}
                       alt={s.monsterName}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-top"
+                      className="w-full h-full object-cover object-top short:object-[50%_35%]"
                     />
                     <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/90 to-transparent" />
                     <span className="absolute bottom-1 left-1.5 right-1.5 font-display text-[11px] font-bold text-white leading-tight truncate">

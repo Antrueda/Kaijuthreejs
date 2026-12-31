@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* A phone held sideways */
+@custom-variant short (@media (max-height: 500px));
+
 @theme {
   --font-display: "Chakra Petch", sans-serif;
   --font-sans: "Plus Jakarta Sans", sans-serif;

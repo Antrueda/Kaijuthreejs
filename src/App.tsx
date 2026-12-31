@@ -141,13 +141,25 @@ export function App() {
   const p1Help = getControlRows(p1Source, keyBindings.p1, { sharedKeyboard, glides: snap?.player.species.speciesId === 'cyber_drake' });
   const p2Help = getControlRows(p2Source, keyBindings.p2, { sharedKeyboard });
 
+  // On a phone the cards and the clock go to the top, because the thumbs need the bottom.
+  const phoneHud = touchEnabled || window.innerWidth < 768 || window.innerHeight < 500;
+
+  const fourFighters = snap?.gameMode === 'ffa_4' || snap?.gameMode === 'team_2v2';
+  const phoneInfoRow =
+    phoneHud && !!snap && (snap.suddenDeathActive || ['online', 'practice', 'arcade', 'survival', 'tournament', 'challenge'].includes(snap.gameMode));
+
   // The cards move with the window, their size setting and the controls strip, so measure them after every render.
   useEffect(() => {
-    const cards = hudCardsRef.current;
+    const cards = hudCardsRef.current?.getBoundingClientRect();
     if (!cards) return;
-    const { top, width } = cards.getBoundingClientRect();
-    engineRef.current?.setHudFraction(1 - top / window.innerHeight);
-    setHelpBeside(!sharedScreen && (window.innerWidth - width) / 2 >= HELP_SIDE_WIDTH);
+    if (!phoneHud) {
+      engineRef.current?.setHudFraction(1 - cards.top / window.innerHeight);
+      setHelpBeside(!sharedScreen && (window.innerWidth - cards.width) / 2 >= HELP_SIDE_WIDTH);
+    } else {
+      // Held upright, the buttons fill the whole width; held sideways, only the corners.
+      const upright = window.innerHeight > window.innerWidth;
+      engineRef.current?.setHudFraction(touchEnabled ? (upright ? 230 / window.innerHeight : 0.1) : 0, cards.bottom / window.innerHeight);
+    }
   });
 
   useEffect(() => {
@@ -479,7 +491,7 @@ export function App() {
         <div className="pointer-events-none fixed inset-0 z-25 flex items-center justify-center">
           <div
             key={snap.introLabel}
-            className="font-display text-7xl sm:text-9xl font-black tracking-tight text-amber-300 drop-shadow-[0_6px_28px_rgba(0,0,0,0.92)]"
+            className="font-display text-6xl sm:text-9xl short:text-6xl font-black tracking-tight text-amber-300 drop-shadow-[0_6px_28px_rgba(0,0,0,0.92)]"
           >
             {snap.introLabel}
           </div>
@@ -626,19 +638,29 @@ export function App() {
       {snap && snap.phase !== 'select' && !snap.webglError && (
         <>
           {/* Top Bar */}
-          <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2.5 px-3 sm:px-6 py-3 pointer-events-none">
-            <div className="flex items-center gap-2.5 bg-[#0d141f]/90 border border-white/12 rounded-lg px-3 py-1.5 pointer-events-auto">
-              <span className="font-display text-sm sm:text-base font-bold text-white whitespace-nowrap">
+          <div
+            className={`absolute top-0 z-20 flex items-center pointer-events-none ${phoneHud && fourFighters ? 'landscape:top-[88px]' : ''} ${
+              phoneHud
+                ? 'left-1/2 -translate-x-1/2 w-[330px] flex-wrap justify-center gap-1.5 py-2'
+                : 'inset-x-0 justify-between gap-2.5 px-3 sm:px-6 py-3'
+            }`}
+          >
+            <div
+              className={`items-center gap-2.5 bg-[#0d141f]/90 border border-white/12 rounded-lg px-3 pointer-events-auto ${
+                phoneHud ? `order-last py-1 [&>[aria-hidden]]:hidden ${phoneInfoRow && snap.gameMode !== 'practice' ? 'flex' : 'hidden'}` : 'flex py-1.5'
+              }`}
+            >
+              <span className={`font-display text-sm sm:text-base font-bold text-white whitespace-nowrap ${phoneHud ? 'hidden' : ''}`}>
                 {snap.arenaName}
               </span>
               <span aria-hidden="true" className="text-slate-600">·</span>
-              <span className="text-xs text-slate-300 whitespace-nowrap">
+              <span className={`text-xs text-slate-300 whitespace-nowrap ${phoneHud ? 'hidden' : ''}`}>
                 Estructuras{' '}
                 <span className="font-mono-tabular text-white">
                   {snap.buildingsRemaining}/{snap.buildingsTotal}
                 </span>
               </span>
-              {snap.weatherLabel && (
+              {snap.weatherLabel && !phoneHud && (
                 <>
                   <span aria-hidden="true" className="hidden md:inline text-slate-600">·</span>
                   <span className="hidden md:inline text-xs text-slate-400 whitespace-nowrap">
@@ -723,8 +745,8 @@ export function App() {
             </div>
 
             {snap.gameMode === 'practice' ? (
-              <div className="hidden md:flex items-center gap-1.5 bg-[#0d141f]/92 border border-sky-400/30 rounded-lg p-1 pointer-events-auto">
-                <span className="px-2 text-[11px] font-semibold text-slate-400 whitespace-nowrap">Dummy:</span>
+              <div className={`${phoneHud ? 'order-last flex' : 'hidden md:flex'} items-center gap-1.5 bg-[#0d141f]/92 border border-sky-400/30 rounded-lg p-1 pointer-events-auto`}>
+                <span className={`${phoneHud ? 'hidden' : ''} px-2 text-[11px] font-semibold text-slate-400 whitespace-nowrap`}>Dummy:</span>
                 {(['idle', 'shield', 'attack'] as PracticeDummyBehavior[]).map((b) => {
                   const label = b === 'idle' ? 'Quieto' : b === 'shield' ? 'Escudo' : 'Atacar';
                   const active = snap.practiceBehavior === b;
@@ -786,7 +808,7 @@ export function App() {
               <button
                 onClick={() => setCommandsOpen(true)}
                 aria-label="Lista de comandos"
-                className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                className={`${phoneHud ? 'hidden' : 'flex'} items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer`}
               >
                 <BookOpen className="w-3.5 h-3.5 text-amber-400" />
                 <span className="hidden sm:inline">Comandos</span>
@@ -794,7 +816,7 @@ export function App() {
               <button
                 onClick={() => engineRef.current?.toggleMute()}
                 aria-label={snap.muted ? 'Activar audio' : 'Silenciar audio'}
-                className="p-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                className={`${phoneHud ? 'hidden' : ''} p-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer`}
               >
                 {snap.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
@@ -809,17 +831,17 @@ export function App() {
               )}
               <button
                 onClick={() => (snap.gameMode === 'online' ? handleBackToRoom() : engineRef.current?.returnToSelect())}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                className={`${phoneHud ? (snap.gameMode === 'online' ? 'flex' : 'hidden') : 'hidden sm:flex'} items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer`}
               >
                 <Users className="w-3.5 h-3.5" />
-                {snap.gameMode === 'online' ? 'Salir a la sala' : 'Escenario'}
+                {snap.gameMode === 'online' ? (phoneHud ? 'Salir' : 'Salir a la sala') : 'Escenario'}
               </button>
             </div>
           </div>
 
           {/* Active Map Event Badge */}
           {snap.activeEventLabel && snap.phase === 'playing' && (
-            <div className="pointer-events-none absolute top-14 inset-x-0 z-20 flex justify-center">
+            <div className={`pointer-events-none absolute top-14 ${phoneHud ? 'portrait:mt-28' : ''} inset-x-0 z-20 flex justify-center`}>
               <div className="px-3.5 py-1 rounded-md bg-rose-600/95 border border-rose-300/60 text-xs font-bold uppercase tracking-wider text-white">
                 {snap.activeEventLabel}
               </div>
@@ -828,7 +850,7 @@ export function App() {
 
           {/* Transient event banner */}
           {snap.eventBanner && snap.phase === 'playing' && (
-            <div className="pointer-events-none absolute top-20 inset-x-0 z-20 flex justify-center">
+            <div className={`pointer-events-none absolute top-20 ${phoneHud ? 'portrait:mt-28' : ''} inset-x-0 z-20 flex justify-center`}>
               <div
                 key={snap.eventBanner.seq}
                 className="font-display text-2xl sm:text-3xl font-bold tracking-wider drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)]"
@@ -842,13 +864,13 @@ export function App() {
           {/* Active Grab / Rubble Prompt */}
           {(snap.player.isGrabbing || snap.enemy.isGrabbing || snap.player.carryingRubble) &&
             snap.phase === 'playing' && (
-              <div className="pointer-events-none absolute top-28 inset-x-0 z-20 flex justify-center">
+              <div className={`pointer-events-none absolute top-28 ${phoneHud ? 'portrait:mt-28' : ''} inset-x-0 z-20 flex justify-center`}>
                 <div className="px-4 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-display text-sm font-bold tracking-wide">
                   {snap.player.isGrabbing
                     ? `${snap.gameMode === 'online' ? 'Tú' : 'P1'}: Lánzalo, salta con él o estréllalo (${snap.player.grabHoldRemaining.toFixed(1)}s)`
                     : snap.enemy.isGrabbing
                       ? `${snap.gameMode === 'online' ? 'Rival' : 'P2'}: Lánzalo, salta con él o estréllalo (${snap.enemy.grabHoldRemaining.toFixed(1)}s)`
-                      : 'P1: Apunta con WASD y pulsa F / J / U para lanzar la roca'}
+                      : touchEnabled ? 'Apunta con la palanca y pulsa Agarre para lanzar la roca' : 'P1: Apunta con WASD y pulsa F / J / U para lanzar la roca'}
                 </div>
               </div>
             )}
@@ -863,19 +885,28 @@ export function App() {
               onGuard={(held) => engineRef.current?.setTouchGuard(held)}
               onRun={(held) => engineRef.current?.setTouchRun(held)}
               onJumpHold={(held) => engineRef.current?.setTouchJump(held)}
-              onVerticalHold={(held) => engineRef.current?.setTouchVertical(held)}
+              onAttack={(repeat) => engineRef.current?.pressAutoStrike(repeat)}
+              onAttackEnd={() => engineRef.current?.setTouchVertical(false)}
               onAction={(action) => engineRef.current?.triggerActionButton(action)}
             />
           )}
 
           {/* Bottom-center fighter HUD (2 or 4 fighters) + accessibility scale */}
-          <div className="absolute bottom-3 inset-x-0 z-20 flex flex-col items-center gap-2 px-3 pointer-events-none">
+          <div
+            className={`absolute inset-x-0 flex flex-col items-center gap-2 px-3 pointer-events-none ${
+              phoneHud ? `z-10 top-2 ${phoneInfoRow ? 'portrait:top-[88px]' : 'portrait:top-[52px]'}` : 'z-20 bottom-3'
+            }`}
+          >
             <div
               ref={hudCardsRef}
-              className="flex items-stretch justify-center gap-2.5 sm:gap-4 flex-wrap pointer-events-auto origin-bottom"
-              style={{ transform: `scale(${accessibility.hudScale})` }}
+              className={
+                phoneHud
+                  ? `grid w-full grid-cols-2 gap-1.5 [&>:nth-child(even)]:justify-self-end ${fourFighters ? 'landscape:grid-cols-4' : ''}`
+                  : 'flex items-stretch justify-center gap-2.5 sm:gap-4 flex-wrap pointer-events-auto origin-bottom'
+              }
+              style={phoneHud ? { zoom: accessibility.hudScale } : { transform: `scale(${accessibility.hudScale})` }}
             >
-              {snap.gameMode === 'ffa_4' || snap.gameMode === 'team_2v2' ? (
+              {fourFighters ? (
                 snap.fighters.map((f, idx) => (
                   <FighterHUDCard
                     key={f.id}
@@ -891,7 +922,7 @@ export function App() {
                   />
                 ))
               ) : (
-                <div className={`flex gap-2.5 sm:gap-4 ${isGuest ? 'flex-row-reverse' : ''}`}>
+                <div className={`flex gap-2.5 sm:gap-4 ${phoneHud ? 'col-span-2 justify-between' : ''} ${isGuest ? 'flex-row-reverse' : ''}`}>
                   <FighterHUDCard
                     fighter={snap.player}
                     sideLabel={snap.gameMode === 'online' ? 'TÚ' : 'P1'}
@@ -899,6 +930,7 @@ export function App() {
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
                     align={isGuest ? 'right' : 'left'}
                     highContrast={accessibility.highContrast}
+                    compact={phoneHud}
                   />
                   <FighterHUDCard
                     fighter={snap.enemy}
@@ -923,12 +955,13 @@ export function App() {
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
                     align={isGuest ? 'left' : 'right'}
                     highContrast={accessibility.highContrast}
+                    compact={phoneHud}
                   />
                 </div>
               )}
             </div>
 
-            {!touchEnabled && (
+            {!touchEnabled && !phoneHud && (
               <>
                 {controlsOpen && helpBeside && (
                   <>
@@ -973,14 +1006,14 @@ export function App() {
       {/* Pause Modal */}
       {snap?.phase === 'paused' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-xs bg-[#0e1622] border border-white/15 rounded-xl p-6 text-center">
+          <div className="w-full max-w-xs short:max-w-xl max-h-full overflow-y-auto bg-[#0e1622] border border-white/15 rounded-xl p-6 short:p-4 text-center">
             <h2 className="font-display text-2xl font-bold text-white mb-2">Pausa</h2>
             {snap.autoPausedIdle && (
               <p className="text-xs text-sky-300 mb-3 leading-relaxed">
                 Partida pausada automáticamente tras 60 segundos sin actividad para evitar reinicios o derrotas accidentales.
               </p>
             )}
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col short:grid short:grid-cols-2 gap-2.5">
               <button
                 onClick={() => engineRef.current?.togglePause()}
                 className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1028,7 +1061,7 @@ export function App() {
       {/* Match Over Modal */}
       {snap?.phase === 'match_over' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-4">
-          <div className="w-full max-w-md bg-[#0e1622] border border-white/15 rounded-xl p-6 text-center space-y-4">
+          <div className="w-full max-w-md max-h-full overflow-y-auto bg-[#0e1622] border border-white/15 rounded-xl p-6 short:p-4 text-center space-y-4 short:space-y-2">
             <div>
               <p className="text-xs text-slate-400 mb-1">
                 {snap.arenaName} · {formatMatchTime(snap.matchTime)}

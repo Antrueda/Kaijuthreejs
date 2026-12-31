@@ -19,6 +19,7 @@ import {
   getKaijuMoves, GLIDE_FALL, GLIDE_SPEED, MAGNETIC_FLIGHT_TIME, MAGNETIC_PULL_TIME, OVERDRIVE_GLIDE, OVERDRIVE_MAX, OVERDRIVE_SPEED,
   OVERDRIVE_TIME, SHATTER_DAMAGE,
 } from './combat/kaijuMoves';
+import { pickAutoStrike } from './combat/autoStrike';
 import { CPU_STYLES } from './combat/cpuStyles';
 import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { buildRootShell, poseRootShell, rootMaterial, rootSpikeGeometry } from './render/rootModels';
@@ -756,6 +757,7 @@ export class KaijuArenaEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private hudFraction = 0;
+  private hudTopFraction = 0;
   private reflectCam!: THREE.PerspectiveCamera;
   private waterReflectTarget!: THREE.WebGLRenderTarget;
   private hemiLight!: THREE.HemisphereLight;
@@ -2691,6 +2693,35 @@ export class KaijuArenaEngine {
     } else {
       this.inputManager.triggerTouchAction(action);
     }
+  }
+
+  /** The phone's single attack button: chooses the normal attack for the moment. `repeat` is the button still held. */
+  public pressAutoStrike(repeat: boolean): void {
+    const f = this.me;
+    if (!f || this.phase !== 'playing' || (repeat && (f.grabTarget || f.carryingRubble))) return;
+    const rival = this.findNearestEnemy(f);
+    const dx = rival.pos.x - f.pos.x;
+    const dz = rival.pos.z - f.pos.z;
+    const distance = Math.hypot(dx, dz);
+    const moves = getKaijuMoves(f.species.speciesId);
+    const pick = pickAutoStrike({
+      onFloor: f.isOnFloor,
+      distance,
+      above: rival.pos.y - f.pos.y,
+      facing: dx * Math.sin(f.yaw) + dz * Math.cos(f.yaw) > distance * 0.6,
+      rivalDamage: rival.damagePercent,
+      opening: this.cpuSeesOpening(f, rival),
+      comboStep: f.comboStep,
+      justUppercut: f.attackPose === 'uppercut',
+      comboReach: 3.6 * moves.reach,
+      heavyReach: Math.max(6.2, moves.rootReach * 0.8, rival.activeStatus === 'ink' ? moves.inkedPullReach : moves.pullReach),
+      heavyReady: f.heavyCooldown <= 0 && f.attackCooldown <= 0 && !f.pendingStrike,
+      grabbing: f.grabTarget !== null,
+      steering: this.inputManager.isTouchSteering(),
+    });
+    // Held in the air it dives with the rival, but never past the edge.
+    if (pick === 'vertical' && !f.isOnFloor && Math.abs(f.pos.x) < ARENA_HALF_W && Math.abs(f.pos.z) < ARENA_HALF_D) this.setTouchVertical(true);
+    this.triggerActionButton(pick);
   }
 
   public setTouchJoystick(x: number, z: number): void {
@@ -9596,15 +9627,17 @@ export class KaijuArenaEngine {
     return { floatingDamages, offscreenIndicators };
   }
 
-  /** Fraction of the window, from the bottom, covered by the fighter cards. Only the camera may use it. */
-  public setHudFraction(fraction: number): void {
+  /** Fractions of the window, from the bottom and from the top, covered by the HUD. Only the camera may use them. */
+  public setHudFraction(fraction: number, topFraction = 0): void {
     this.hudFraction = fraction;
+    this.hudTopFraction = topFraction;
   }
 
   private frameFighters(): DynamicCameraFrame {
     return calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W, {
       aspect: this.camera.aspect,
       hudFraction: this.hudFraction,
+      hudTopFraction: this.hudTopFraction,
     });
   }
 
