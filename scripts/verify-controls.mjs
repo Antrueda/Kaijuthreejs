@@ -6,7 +6,7 @@ import ts from 'typescript';
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const source = read('src/game/inputManager.ts').replace(
   /import \{ DEFAULT_KEY_BINDINGS \}.*/,
-  "const DEFAULT_KEY_BINDINGS = { p1: { guard: 'KeyC', dodge: 'KeyL' }, p2: {} };",
+  "const DEFAULT_KEY_BINDINGS = { p1: { guard: 'KeyC', dodge: 'KeyL', vertical: 'KeyI' }, p2: {} };",
 );
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const { UnifiedInputManager } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
@@ -37,18 +37,47 @@ assert.ok(gamepad().dodgeJustPressed, 'botón de mando pulsado durante la pausa'
 input.endFrame();
 assert.ok(!keyboard().dodgeJustPressed && !keyboard().guardJustPressed && !gamepad().dodgeJustPressed, 'cada pulsación cuenta una vez');
 
+// One button for the uppercut and the meteor, on every device.
+key('keydown', 'KeyI');
+assert.ok(keyboard().verticalJustPressed && keyboard().verticalHeld, 'tecla I');
+assert.ok(!input.readPlayerFrame({ kind: 'keyboard_p1' }, false, false).verticalJustPressed, 'teclado compartido: I es del jugador 2');
+key('keyup', 'KeyI');
+input.endFrame();
+input.triggerTouchAction('vertical');
+assert.ok(keyboard().verticalJustPressed && !keyboard().verticalHeld, 'toque táctil');
+input.endFrame();
+input.setTouchVertical(true);
+assert.ok(keyboard().verticalHeld && !keyboard().verticalJustPressed, 'botón táctil mantenido');
+input.setTouchVertical(false);
+assert.ok(!keyboard().verticalHeld, 'botón táctil suelto');
+pad.buttons[7].pressed = true;
+assert.ok(gamepad().verticalJustPressed && !gamepad().guardHeld, 'RT golpea y no cubre');
+pad.buttons[7].pressed = false;
+input.endFrame();
+
 const engine = read('src/game/engine.ts');
 assert.match(engine, /hitstopTimer - realDelta\);[\s\S]{0,160}inputManager\.holdFrame\(\)/, 'la pausa de impacto guarda las pulsaciones');
 assert.match(engine, /PARRYING && f\.guardHeld && f\.isOnFloor\) \{\s*f\.combatState = CombatState\.SHIELDING/, 'la parada pasa a escudo');
 const steering = engine.slice(engine.indexOf('private applyActionFrame('), engine.indexOf('private resolveStructureCollisions('));
 assert.doesNotMatch(steering, /\*= 0\.\d+;|lerp\([^;]*, 0\.\d+\);|diff \* 0\.|Yaw \* 0\./, 'movimiento ajustado por fotograma: usa at60()');
 
-// The combo while walking: a held direction must not turn every attack into an uppercut, sweep or lunge.
+// The combo while walking: a held direction must not turn every attack into a sweep or lunge.
 const pick = steering.match(/const picksBlow = (.*);/)?.[1];
 const tapTime = Number(engine.match(/DIRECTION_TAP_TIME = ([\d.]+)/)?.[1]);
 const picksBlow = (f) => new Function('f', 'DIRECTION_TAP_TIME', `return ${pick}`)(f, tapTime);
 assert.ok(picksBlow({ isOnFloor: true, moveHeldTime: 0.1 }), 'dirección recién pulsada: golpe direccional');
 assert.ok(!picksBlow({ isOnFloor: true, moveHeldTime: 0.4 }), 'caminando: combo');
-assert.ok(picksBlow({ isOnFloor: false, moveHeldTime: 0.4 }), 'en el aire: abajo sigue siendo el meteoro');
-for (const held of ['frame.upHeld', 'frame.downHeld', 'lateralHeld']) assert.ok(steering.includes(`picksBlow && ${held}`), held);
+assert.ok(!picksBlow({ isOnFloor: false, moveHeldTime: 0.1 }), 'en el aire la dirección no cambia el golpe');
+for (const held of ['frame.downHeld', 'lateralHeld']) assert.ok(steering.includes(`picksBlow && ${held}`), held);
+assert.doesNotMatch(steering, /specialJustPressed && frame\.upHeld/, 'el especial solo dispara');
+// In the air a tap sends only the rival down; the kaiju dives while the button is held.
+const dive = engine.match(/private updateDive\(f: FighterEntity, held: boolean, dt: number\): void (\{[\s\S]*?\n  \})/)[1];
+const updateDive = new Function('f', 'held', 'dt', 'CombatState', 'DIVE_HOLD_TIME', 'DIVE_SPEED', dive);
+const flyer = () => ({ verticalHeldTime: 0, diveReady: true, meteorActive: false, isOnFloor: false, combatState: 0, vel: { y: 2 } });
+const run = (f, held, steps) => { for (let i = 0; i < steps; i++) updateDive(f, held, 1 / 60, { NORMAL: 0 }, 0.14, -22); return f; };
+const tapped = run(run(flyer(), true, 5), false, 5);
+assert.ok(!tapped.meteorActive && tapped.vel.y === 2, 'un toque no baja al kaiju');
+const diving = run(flyer(), true, 20);
+assert.ok(diving.meteorActive && diving.vel.y === -22, 'mantener baja en picada');
+assert.ok(!run(diving, false, 1).meteorActive && diving.vel.y > -10, 'soltar frena la bajada');
 console.log('Controles OK: pulsaciones en la pausa de impacto, escudo, combo al caminar y movimiento por tiempo.');

@@ -114,8 +114,13 @@ const STARTING_STOCKS = 3;
 const MAX_JUMPS = 2;
 const GRAB_HOLD_DURATION = 2.85;
 const GRAB_THROW_MIN_HOLD = 0.24;
+/** Height of the jump with a held rival, against the usual jump. */
+const GRAB_LIFT = 1.15;
 /** A direction pressed this recently picks the blow; held for longer the kaiju is walking, and attack gives the combo. */
 const DIRECTION_TAP_TIME = 0.2;
+/** Seconds the vertical button must stay down in the air before the kaiju dives behind its blow. */
+const DIVE_HOLD_TIME = 0.14;
+const DIVE_SPEED = -22;
 /** Fighters do not block each other: a walking combo stops here instead of passing through the rival and missing. */
 const COMBO_STOP_RANGE = 2.6;
 
@@ -335,6 +340,11 @@ interface FighterEntity {
   moveHeldTime: number;
   heavyChargeTimer: number;
   meteorActive: boolean;
+  /** A meteor thrown by a player, who may still turn it into a dive by holding the button. */
+  diveReady: boolean;
+  verticalHeldTime: number;
+  /** The jump with a held rival, once per grab. */
+  grabLifted: boolean;
   attackAnimTimer: number;
   /** Damage waiting for the blow to reach the rival; lost if the attacker is interrupted. */
   pendingStrike: { timer: number; land: () => void } | null;
@@ -1787,6 +1797,9 @@ export class KaijuArenaEngine {
       moveHeldTime: 0,
       heavyChargeTimer: 0,
       meteorActive: false,
+      diveReady: false,
+      verticalHeldTime: 0,
+      grabLifted: false,
       attackAnimTimer: 0,
       pendingStrike: null,
       magnetTarget: null,
@@ -2638,7 +2651,7 @@ export class KaijuArenaEngine {
   }
 
   public triggerActionButton(
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'guard' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
+    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'guard' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ): void {
     this.sound.unlock();
     if (this.phase !== 'playing') return;
@@ -2673,6 +2686,10 @@ export class KaijuArenaEngine {
 
   public setTouchJump(held: boolean): void {
     this.inputManager.setTouchJump(held);
+  }
+
+  public setTouchVertical(held: boolean): void {
+    this.inputManager.setTouchVertical(held);
   }
 
   private postBanner(text: string, color: string): void {
@@ -4442,8 +4459,12 @@ export class KaijuArenaEngine {
       if (downHeld) {
         moveName = 'Meteoro';
         f.attackPose = 'meteor';
-        f.meteorActive = true;
-        f.vel.y = -22.0;
+        // The vertical button (up and down together) dives only while held; the CPU always dives.
+        f.diveReady = upHeld;
+        if (!upHeld) {
+          f.meteorActive = true;
+          f.vel.y = DIVE_SPEED;
+        }
         f.attackCooldown = 0.44;
         f.attackAnimDuration = 0.34;
         f.attackAnimTimer = 0.34;
@@ -5128,6 +5149,8 @@ export class KaijuArenaEngine {
 
     f.grabTarget = other;
     f.grabHoldTimer = GRAB_HOLD_DURATION;
+    f.grabLifted = false;
+    f.diveReady = false;
     f.grabThrowDirX = Math.sin(f.yaw);
     f.grabThrowDirZ = Math.cos(f.yaw);
     f.grabUpHeld = false;
@@ -5238,16 +5261,28 @@ export class KaijuArenaEngine {
     this.postBanner(explosive ? '¡LANZAMIENTO EXPLOSIVO!' : '¡LANZADO!', f.species.accentColor);
   }
 
-  private performGrappleSlam(f: FighterEntity): void {
+  private liftGrabbedRival(f: FighterEntity): void {
+    if (f.grabLifted || f.pendingStrike || f.snareTimer > 0) return;
+    f.grabLifted = true;
+    f.vel.y = f.jumpVelocity * GRAB_LIFT;
+    f.isOnFloor = false;
+    f.jumpSequence += 1;
+    this.applySquash(f, 0.84, 1.22, 0.84);
+    this.sound.playJump();
+    this.spawnShockRing(f.pos, 0xfacc15, 3.6, 0.24);
+  }
+
+  /** `down` in the air throws the rival at the ground; everywhere else it is the usual slam. */
+  private performGrappleSlam(f: FighterEntity, down = false): void {
     if (!f.grabTarget || f.pendingStrike) return;
     f.attackPose = 'heavy';
     f.attackAnimDuration = 0.66;
     f.attackAnimTimer = 0.66;
     f.currentMoveLabel = 'Derribo de agarre';
-    this.beginStrike(f, GRAB_SLAM_DELAY, 'Grab_Slam', () => this.landGrappleSlam(f));
+    this.beginStrike(f, GRAB_SLAM_DELAY, 'Grab_Slam', () => this.landGrappleSlam(f, down && !f.isOnFloor));
   }
 
-  private landGrappleSlam(f: FighterEntity): void {
+  private landGrappleSlam(f: FighterEntity, plunge: boolean): void {
     const victim = f.grabTarget;
     if (!victim) return;
 
@@ -5282,6 +5317,15 @@ export class KaijuArenaEngine {
     victim.rig.root.updateMatrixWorld(true);
     const tx = Math.sin(f.yaw);
     const tz = Math.cos(f.yaw);
+    if (plunge) {
+      victim.isOnFloor = false;
+      f.diveReady = true;
+      this.applyKaijuHit(victim, 14, 15, 1.05, _vecC.set(tx * 0.3, -0.92, tz * 0.3).normalize(), f, 'Estrellado', 1.0, slamContact);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+      this.spawnShockRing(victim.pos, 0xfacc15, 4.8, 0.3);
+      this.postBanner('¡ESTRELLADO!', f.species.accentColor);
+      return;
+    }
     const slamDirection = _vecC.set(tx, 0.18, tz).normalize();
     // applyKaijuHit owns the single impulse application. Duplicating the
     // deterministic ragdoll impulse here amplified the force twice.
@@ -6092,8 +6136,11 @@ export class KaijuArenaEngine {
         f.grabThrowDirX = frame.moveX / len;
         f.grabThrowDirZ = frame.moveZ / len;
       }
-      if (frame.heavyJustPressed) {
-        this.performGrappleSlam(f);
+      // Counts from the press, so a held button dives as soon as the rival is thrown down.
+      f.verticalHeldTime = frame.verticalHeld ? f.verticalHeldTime + dt : 0;
+      if (frame.jumpJustPressed) this.liftGrabbedRival(f);
+      if (frame.heavyJustPressed || frame.verticalJustPressed) {
+        this.performGrappleSlam(f, frame.verticalJustPressed);
       } else if (
         (frame.grabJustPressed || frame.attackJustPressed || frame.specialJustPressed) &&
         f.grabHoldTimer < GRAB_HOLD_DURATION - GRAB_THROW_MIN_HOLD
@@ -6108,13 +6155,13 @@ export class KaijuArenaEngine {
       else if (frame.heavyJustPressed) this.addGrappleEscapePulse(f, 'heavy');
       else if (frame.dodgeJustPressed) this.addGrappleEscapePulse(f, 'dodge');
       else if (frame.grabJustPressed) this.addGrappleEscapePulse(f, 'grab');
-      else if (frame.attackJustPressed) this.addGrappleEscapePulse(f, 'attack');
-      else if (frame.jumpJustPressed || frame.recoveryJustPressed) this.addGrappleEscapePulse(f, 'jump');
+      else if (frame.attackJustPressed || frame.verticalJustPressed) this.addGrappleEscapePulse(f, 'attack');
+      else if (frame.jumpJustPressed) this.addGrappleEscapePulse(f, 'jump');
       return;
     }
 
     if (f.combatState === CombatState.KNOCKED_DOWN) {
-      if (frame.recoveryJustPressed || frame.jumpJustPressed || frame.guardJustPressed) {
+      if (frame.jumpJustPressed || frame.guardJustPressed) {
         requestActiveRagdollRecovery(f.activeRagdoll);
         f.combatState = CombatState.GETTING_UP;
         f.currentMoveLabel = 'Recuperándose';
@@ -6145,7 +6192,7 @@ export class KaijuArenaEngine {
         this.syncFighterInvulnerability(f);
         return;
       }
-      if (frame.jumpJustPressed || frame.upHeld || frame.recoveryJustPressed) {
+      if (frame.jumpJustPressed || frame.upHeld) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.6;
         f.tempInvulnTimer = 0;
@@ -6163,7 +6210,7 @@ export class KaijuArenaEngine {
         this.postBanner('¡SUBIDA DEL BORDE!', '#7dd3fc');
         return;
       }
-      if (frame.attackJustPressed || frame.heavyJustPressed) {
+      if (frame.attackJustPressed || frame.heavyJustPressed || frame.verticalJustPressed) {
         f.combatState = CombatState.NORMAL;
         f.ledgeCooldown = 0.65;
         f.tempInvulnTimer = 0;
@@ -6201,7 +6248,7 @@ export class KaijuArenaEngine {
     // If carrying rubble, attack / grab / heavy / special hurls it in chosen direction
     if (
       f.carryingRubble &&
-      (frame.grabJustPressed || frame.attackJustPressed || frame.heavyJustPressed || frame.specialJustPressed) &&
+      (frame.grabJustPressed || frame.attackJustPressed || frame.heavyJustPressed || frame.specialJustPressed || frame.verticalJustPressed) &&
       f.combatState === CombatState.NORMAL
     ) {
       this.throwRubble(f, frame.moveX, frame.moveZ, frame.upHeld);
@@ -6216,29 +6263,32 @@ export class KaijuArenaEngine {
       this.cancelRespawnInvuln(f);
       this.startHeavyAttack(f);
     }
+    const vertical = frame.verticalJustPressed;
+    const strikeJustPressed = frame.attackJustPressed || vertical;
     const dashElapsed = f.dodgeDuration - f.dodgeTimer;
     const canDashAttackCancel =
       f.combatState === CombatState.DODGING &&
       dashElapsed >= 0.085 &&
-      frame.attackJustPressed;
+      strikeJustPressed;
     if (canDashAttackCancel) {
       f.combatState = CombatState.NORMAL;
       f.stateTimer = 0;
       f.attackCooldown = 0;
       f.bufferedAttack = false;
       this.cancelRespawnInvuln(f);
-      this.performComboOrDirectionalAttack(f, frame.upHeld, frame.downHeld, true);
+      this.performComboOrDirectionalAttack(f, vertical, vertical || (frame.downHeld && f.isOnFloor), !vertical);
     } else if (
-      (frame.attackJustPressed || f.bufferedAttack) &&
+      (strikeJustPressed || f.bufferedAttack) &&
       f.combatState === CombatState.NORMAL &&
       f.heavyChargeTimer <= 0
     ) {
       const canFireBuffered = f.attackCooldown <= 0 || f.dashCancelWindow > 0.24;
-      if (frame.attackJustPressed || canFireBuffered) {
-        const picksBlow = !f.isOnFloor || f.moveHeldTime <= DIRECTION_TAP_TIME;
-        const useUp = frame.attackJustPressed ? picksBlow && frame.upHeld : f.bufferedUp;
-        const useDown = frame.attackJustPressed ? picksBlow && frame.downHeld : f.bufferedDown;
-        const useLat = frame.attackJustPressed ? picksBlow && lateralHeld : f.bufferedLateral;
+      if (strikeJustPressed || canFireBuffered) {
+        const picksBlow = f.isOnFloor && f.moveHeldTime <= DIRECTION_TAP_TIME;
+        // Up and down together is the vertical button: the floor or the air decides which blow it is.
+        const useUp = strikeJustPressed ? vertical : f.bufferedUp;
+        const useDown = strikeJustPressed ? vertical || (picksBlow && frame.downHeld) : f.bufferedDown && (f.isOnFloor || f.bufferedUp);
+        const useLat = strikeJustPressed ? !vertical && picksBlow && lateralHeld : f.bufferedLateral;
         f.bufferedAttack = false;
         f.bufferedUp = false;
         f.bufferedDown = false;
@@ -6251,8 +6301,13 @@ export class KaijuArenaEngine {
       }
     }
 
+    this.updateDive(f, frame.verticalHeld, dt);
+
     if (
-      (frame.recoveryJustPressed || (frame.specialJustPressed && frame.upHeld)) &&
+      frame.jumpJustPressed &&
+      !f.isOnFloor &&
+      f.jumpsRemaining <= 0 &&
+      !f.hasJumpCancel &&
       (f.combatState === CombatState.NORMAL || f.combatState === CombatState.HITSTUN) &&
       f.heavyChargeTimer <= 0 &&
       f.recoveryAvailable
@@ -6355,6 +6410,22 @@ export class KaijuArenaEngine {
           this.spawnShockRing(f.pos, 0xe2e8f0, 2.8, 0.22);
         }
       }
+    }
+  }
+
+  /** Tapping the vertical button in the air only sends the rival down; holding it takes the kaiju down too. */
+  private updateDive(f: FighterEntity, held: boolean, dt: number): void {
+    f.verticalHeldTime = held ? f.verticalHeldTime + dt : 0;
+    if (!f.diveReady || f.combatState !== CombatState.NORMAL) return;
+    if (f.isOnFloor) {
+      f.diveReady = false;
+    } else if (f.verticalHeldTime >= DIVE_HOLD_TIME) {
+      f.meteorActive = true;
+      f.vel.y = DIVE_SPEED;
+    } else if (!held) {
+      f.diveReady = false;
+      if (f.meteorActive) f.vel.y = Math.max(f.vel.y, DIVE_SPEED / 3);
+      f.meteorActive = false;
     }
   }
 
@@ -10118,6 +10189,7 @@ export class KaijuArenaEngine {
             p1Frame.attackJustPressed ||
             p1Frame.heavyJustPressed ||
             p1Frame.specialJustPressed ||
+            p1Frame.verticalJustPressed ||
             p1Frame.grabJustPressed ||
             p1Frame.dodgeJustPressed ||
             p1Frame.jumpJustPressed ||

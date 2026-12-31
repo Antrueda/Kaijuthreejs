@@ -44,13 +44,13 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     input: 'F → WASD + F/J',
     p2Input: 'Num 4 / ; → Flechas',
     category: 'Básico',
-    description: 'Mantén la sujeción hasta 2.85 s. WASD/F/J orientan el lanzamiento; U/E ejecuta un derribo. El rival puede escapar combinando golpes, esquiva, salto y especial.',
+    description: 'Mantén la sujeción hasta 2.85 s. WASD/F/J orientan el lanzamiento; U/E ejecuta un derribo. Espacio salta con el rival una vez por agarre y en el aire I/V lo estrella contra el suelo; si la mantienes, bajas con él. El rival puede escapar combinando golpes, esquiva, salto y especial.',
   },
   {
     name: 'Uppercut',
-    input: 'Toque de W + J (en suelo)',
-    p2Input: 'Toque de ↑ + Num 1 / I',
-    category: 'Direccional',
+    input: 'I / V / Clic rueda (en suelo)',
+    p2Input: 'Num 9 / N (en suelo)',
+    category: 'Básico',
     description: 'Eleva al rival en vertical. Si conecta, pulsa Espacio para cancelar el salto e iniciar un combo aéreo.',
   },
   {
@@ -76,10 +76,10 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
   },
   {
     name: 'Meteoro en Picada',
-    input: 'S + J (en el aire)',
-    p2Input: '↓ + Num 1 / I (aire)',
+    input: 'I / V / Clic rueda (en el aire)',
+    p2Input: 'Num 9 / N (en el aire)',
     category: 'Aéreo',
-    description: 'Descenso veloz que estrella al rival contra el suelo con onda expansiva.',
+    description: 'Lanza al rival en picada. Si mantienes el botón, tu kaiju baja con él y revienta el suelo con una onda expansiva; al soltarlo deja de bajar.',
   },
   {
     name: 'Proyectil Único',
@@ -97,10 +97,10 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
   },
   {
     name: 'Recuperación Aérea',
-    input: 'W + K / W + Clic Der',
-    p2Input: '↑ + Num 2 / O',
+    input: 'Espacio sin saltos (3.º)',
+    p2Input: 'Enter / Num 0 sin saltos (3.º)',
     category: 'Recuperación',
-    description: 'Impulso vertical energético hacia el centro de la arena. Se recarga al tocar suelo o escombros.',
+    description: 'Con los dos saltos gastados, otra pulsación da un impulso hacia el centro de la arena. Se recarga al tocar suelo o escombros.',
   },
   {
     name: 'Correr / Sprint',
@@ -132,7 +132,7 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
   },
   {
     name: 'Recoger y Lanzar Escombros',
-    input: 'F (cerca de escombros) → F/J/U',
+    input: 'F (cerca de escombros) → F/J/U/I',
     p2Input: 'Num 4 / ; → Num 1/4',
     category: 'Básico',
     description: 'Arranca un bloque de un edificio derrumbado y lánzalo en tu dirección de movimiento.',

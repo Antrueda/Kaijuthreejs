@@ -8,8 +8,9 @@ interface TouchControlsOverlayProps {
   onGuard: (held: boolean) => void;
   onRun: (held: boolean) => void;
   onJumpHold: (held: boolean) => void;
+  onVerticalHold: (held: boolean) => void;
   onAction: (
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
+    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ) => void;
 }
 
@@ -23,6 +24,7 @@ export function TouchControlsOverlay({
   onGuard,
   onRun,
   onJumpHold,
+  onVerticalHold,
   onAction,
 }: TouchControlsOverlayProps) {
   const padRef = useRef<HTMLDivElement>(null);
@@ -71,7 +73,7 @@ export function TouchControlsOverlay({
 
   const fireAction = (
     e: React.PointerEvent<HTMLButtonElement>,
-    action: 'attack' | 'heavy' | 'special' | 'grab' | 'recovery' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
+    action: 'attack' | 'heavy' | 'special' | 'grab' | 'vertical' | 'dodge' | 'jump' | 'ultimate' | 'taunt' | 'burst'
   ) => {
     e.preventDefault();
     e.stopPropagation();
@@ -171,7 +173,7 @@ export function TouchControlsOverlay({
             </button>
           )}
         </div>
-        {/* Utility row: Taunt, Guard, Dodge, Grab, Recovery */}
+        {/* Utility row: Taunt, Guard, Dodge, Grab, Vertical */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
@@ -214,10 +216,17 @@ export function TouchControlsOverlay({
           </button>
           <button
             type="button"
-            onPointerDown={(e) => fireAction(e, 'recovery')}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onVerticalHold(true);
+              fireAction(e, 'vertical');
+            }}
+            onPointerUp={() => onVerticalHold(false)}
+            onPointerCancel={() => onVerticalHold(false)}
+            onLostPointerCapture={() => onVerticalHold(false)}
             className="min-w-[54px] min-h-[44px] px-2.5 rounded-lg bg-emerald-600/85 border border-emerald-300/60 text-[11px] font-bold text-slate-950 active:bg-emerald-400 whitespace-nowrap touch-none cursor-pointer"
           >
-            Recup.
+            Arriba / Abajo
           </button>
         </div>
 
