@@ -1,4 +1,4 @@
-// Plays the real clips of the six kaijus: damage lands when the blow is at the rival, loops close, and each stands its own way.
+// Plays the real clips of the six kaijus: damage lands when the blow is at the rival, loops close, feet do not slide and each stands its own way.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
@@ -19,6 +19,7 @@ const models = {
   CyberDrake: 'cyber_drake/cyber_drake_runtime.glb', AbyssKraken: 'abyss_kraken/abyss_kraken_runtime.glb',
 };
 const hands = ['Hand.L', 'Hand.R'];
+const roster = read('src/game/roster.ts').toString();
 const moves = [
   ['Attack_Jab', 0.2, STRIKE_DELAY.jab, hands], ['Attack_Claw_Cross', 0.22, STRIKE_DELAY.cross, hands],
   ['Attack_Finisher', 0.32, STRIKE_DELAY.finisher, hands], ['Attack_Uppercut', 0.28, STRIKE_DELAY.uppercut, hands],
@@ -130,6 +131,18 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     'Attack_Jab', 'Attack_Claw_Cross', 'Attack_Finisher', 'Attack_Uppercut', 'Attack_Tail_Sweep', 'Attack_Lunge', 'Attack_Heavy_Slam'];
   for (const clip of grounded) {
     assert.ok(distance(pose(clip, 1), pose('Idle_Threat', 0)) < 0.4, `${kaiju} ${clip}: no vuelve a su postura`);
+  }
+  // The planted foot goes back as fast as the kaiju advances, or it would slide.
+  const id = file.split('/')[0];
+  const walk = Number(roster.match(new RegExp(`speciesId: '${id}'[\\s\\S]*?walkSpeed: ([\\d.]+)`))[1]);
+  for (const [gait, speed] of [['Gait_Heavy_Walk', walk], ['Gait_Sprint', walk * (id === 'pyroclast' ? 1.62 : 1.48)]]) {
+    const { duration } = animations.find((c) => c.name.endsWith(gait));
+    const path = Array.from({ length: 121 }, (_, i) => pose(gait, i / 120, ['Ankle.L']));
+    const floor = Math.min(...path.map((p) => p[1]));
+    const planted = path.slice(1).map((p, i) => [Math.max(p[1], path[i][1]) - floor, ((path[i][2] - p[2]) * 120) / duration])
+      .filter(([height, back]) => height < 0.03 && back > 0).map(([, back]) => back).sort((a, b) => a - b);
+    const back = planted[planted.length >> 1] / speed;
+    assert.ok(Math.abs(back - 1) < 0.25, `${kaiju} ${gait}: el pie apoyado retrocede al ${Math.round(back * 100)} % de lo que avanza`);
   }
   stances.push([kaiju, pose('Idle_Threat', 0)]);
   return [kaiju, out];
