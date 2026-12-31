@@ -8043,6 +8043,7 @@ export class KaijuArenaEngine {
       walkSpeed: f.walkSpeed,
       sprinting: f.isSprinting,
       gliding: f.gliding,
+      diving: f.meteorActive,
       verticalSpeed: f.vel.y,
       dodgeSide: f.dodgeSide,
       dodgeDirection: f.dodgeDirection,
