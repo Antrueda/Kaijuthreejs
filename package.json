@@ -14,6 +14,7 @@
     "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
     "verify:launch-tumble": "node scripts/verify-launch-tumble.mjs",
     "verify:hud": "node scripts/verify-hud.mjs",
+    "verify:camera": "node scripts/verify-camera.mjs",
     "verify:online": "node scripts/verify-online.mjs",
     "verify:controls": "node scripts/verify-controls.mjs",
     "verify:platforms": "node scripts/verify-platforms.mjs",

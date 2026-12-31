@@ -38,7 +38,7 @@ import { getGrappleEscapeGain, getGrappleGripDrain, getGrappleEscapeThreshold } 
 import { bounceLaunched, createLaunchTumble, kickLaunchTumble, resetLaunchTumble, steerLaunched, stepLaunchTumble, type LaunchTumble } from './physics/launchTumble';
 import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
-import { calculateDynamicCameraFrame } from './camera/dynamicCamera';
+import { calculateDynamicCameraFrame, type DynamicCameraFrame, FIGHT_FOV } from './camera/dynamicCamera';
 import { STEP_UP, findPlatformHit, findPlatformSupport, findPlatformWall, stepPlatforms, type PlatformState } from './platforms';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
 import { applySkinToRig, buildKaijuRig, KaijuRig } from './kaijuModels';
@@ -727,6 +727,7 @@ export class KaijuArenaEngine {
   private renderer!: THREE.WebGLRenderer;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
+  private hudFraction = 0;
   private reflectCam!: THREE.PerspectiveCamera;
   private waterReflectTarget!: THREE.WebGLRenderTarget;
   private hemiLight!: THREE.HemisphereLight;
@@ -9629,6 +9630,18 @@ export class KaijuArenaEngine {
     return { floatingDamages, offscreenIndicators };
   }
 
+  /** Fraction of the window, from the bottom, covered by the fighter cards. Only the camera may use it. */
+  public setHudFraction(fraction: number): void {
+    this.hudFraction = fraction;
+  }
+
+  private frameFighters(): DynamicCameraFrame {
+    return calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W, {
+      aspect: this.camera.aspect,
+      hudFraction: this.hudFraction,
+    });
+  }
+
   private updateCamera(realDelta: number): void {
     if (this.phase === 'select') {
       if (this.lobbyScreen === 'fighters' && this.player) {
@@ -9681,7 +9694,7 @@ export class KaijuArenaEngine {
         _camTargetLook.set(focus.x, focus.y + 2.2, focus.z);
       } else {
         const t = (p - 0.78) / 0.22;
-        const frame = calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W);
+        const frame = this.frameFighters();
         _camTargetPos.set(
           THREE.MathUtils.lerp(-3.5 + this.player.pos.x, frame.x, t),
           THREE.MathUtils.lerp(4.5, frame.y, t),
@@ -9709,8 +9722,7 @@ export class KaijuArenaEngine {
       _camTargetLook.copy(this.koSlowMoPos);
     } else if (this.killCamActive) {
       if (this.killCamVariant === 'final') {
-        const remaining = this.getLivingFighters();
-        const frame = calculateDynamicCameraFrame(remaining.map((fighter) => fighter.pos), BLAST_HALF_W);
+        const frame = this.frameFighters();
         _camTargetPos.set(frame.x + 1.8, frame.y + 1.2, frame.z + 4.0);
         _camTargetLook.set(frame.lookX, frame.lookY, frame.lookZ);
       } else {
@@ -9718,8 +9730,7 @@ export class KaijuArenaEngine {
         _camTargetLook.copy(this.killCamImpactPos);
       }
     } else {
-      const living = this.getLivingFighters();
-      const frame = calculateDynamicCameraFrame(living.map((f) => f.pos), BLAST_HALF_W);
+      const frame = this.frameFighters();
       _camTargetPos.set(frame.x, frame.y, frame.z);
       _camTargetLook.set(frame.lookX, frame.lookY, frame.lookZ);
     }
@@ -9741,8 +9752,8 @@ export class KaijuArenaEngine {
           ? 53.5
           : this.me.isSprinting
             ? 51.5
-            : 48
-        : 48;
+            : FIGHT_FOV
+        : FIGHT_FOV;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, realDelta * 8));
       this.camera.updateProjectionMatrix();
