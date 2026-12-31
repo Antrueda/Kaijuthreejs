@@ -445,6 +445,8 @@ interface FighterEntity {
   /** CPU: the rival beam it has already reacted to, and what it will do about it. */
   aiSeenBeam: FuryBeam | null;
   aiBeamPlan: 'clash' | 'deflect' | 'dodge' | 'none';
+  /** Seconds it still saves a full meter for a beam; null until it fills. */
+  aiBeamWait: number | null;
   // Rubble pickup & directional throw
   carryingRubble: boolean;
   rubbleMesh: THREE.Mesh;
@@ -1930,6 +1932,7 @@ export class KaijuArenaEngine {
       beam: null,
       aiSeenBeam: null,
       aiBeamPlan: 'none',
+      aiBeamWait: null,
       carryingRubble: false,
       rubbleMesh,
       stunStarsGroup,
@@ -2677,6 +2680,7 @@ export class KaijuArenaEngine {
   }
 
   public returnToSelect(): void {
+    this.beamVisuals.draw([], [], 0, this.camera);
     this.endOnlineMatch();
     this.clearProjectiles();
     this.clearStatusZones();
@@ -7094,16 +7098,21 @@ export class KaijuArenaEngine {
     }
 
     if (this.gameMode !== 'practice' && this.cpuAnswersBeam(ai, cfg.parryChance)) return;
-    if (
-      ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && ai.isOnFloor && target.combatState !== CombatState.DODGING &&
-      target.pos.distanceTo(ai.pos) > getKaijuMoves(ai.species.speciesId).ultimateReach && Math.random() < at60(0.012, dt)
-    ) {
-      this.startFuryBeam(ai);
-      return;
-    }
-    if (ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && target.pos.distanceTo(ai.pos) <= getKaijuMoves(ai.species.speciesId).ultimateReach - 1) {
-      this.triggerUltimate(ai);
-      return;
+    if (ai.furyMeter < 100) ai.aiBeamWait = null;
+    else if (!this.ultimateActive && this.gameMode !== 'practice') {
+      const reach = getKaijuMoves(ai.species.speciesId).ultimateReach;
+      const distance = target.pos.distanceTo(ai.pos);
+      // With the meter full it either wants the ultimate, or saves it a while for a beam from afar.
+      ai.aiBeamWait ??= Math.random() < 0.5 ? 6 : 0;
+      ai.aiBeamWait -= dt;
+      if (ai.isOnFloor && target.combatState !== CombatState.DODGING && distance > (ai.aiBeamWait > 0 ? 6.5 : reach) && Math.random() < at60(0.05, dt)) {
+        this.startFuryBeam(ai);
+        return;
+      }
+      if (ai.aiBeamWait <= 0 && distance <= reach - 1) {
+        this.triggerUltimate(ai);
+        return;
+      }
     }
 
     const smartRatio =
