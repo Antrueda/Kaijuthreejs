@@ -26,6 +26,7 @@ export type ArenaId = 'city' | 'beach' | 'mountains' | 'farm' | 'volcano' | 'har
 export type GameMode =
   | 'versus'
   | 'local_2p'
+  | 'online'
   | 'practice'
   | 'arcade'
   | 'survival'
@@ -410,6 +411,13 @@ export interface MatchSummary {
   reactionsThisMatch?: number;
 }
 
+export interface OnlineSnapshot {
+  status: 'loading' | 'rival_loading' | 'ok' | 'waiting' | 'diverged';
+  /** Steps of 1/60 s between a press and its effect. */
+  delay: number;
+  stalledSteps: number;
+}
+
 export interface GameSnapshot {
   phase: GamePhase;
   gameMode: GameMode;
@@ -459,5 +467,6 @@ export interface GameSnapshot {
   p2InputLabel: string;
   muted: boolean;
   autoPausedIdle?: boolean;
+  online: OnlineSnapshot | null;
   webglError: string | null;
 }

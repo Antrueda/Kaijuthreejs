@@ -6,6 +6,7 @@ import {
   Crown,
   Flame,
   Gamepad2,
+  Globe,
   MapPin,
   Medal,
   Pause,
@@ -69,6 +70,7 @@ interface RosterSelectOverlayProps {
   onSelectMutation: (m: KaijuMutation) => void;
   onSelectP1Source: (src: PlayerInputSource) => void;
   onSelectP2Source: (src: PlayerInputSource) => void;
+  onOpenOnline: () => void;
   onOpenCommands: () => void;
   onOpenProgress: () => void;
   onOpenSettings: () => void;
@@ -118,12 +120,12 @@ function modeUsesArenaStep(mode: GameMode): boolean {
   );
 }
 
-function serializeSource(src: PlayerInputSource): string {
+export function serializeSource(src: PlayerInputSource): string {
   if (src.kind === 'gamepad') return `gamepad:${src.index}`;
   return src.kind;
 }
 
-function parseSource(
+export function parseSource(
   val: string,
   pads: DetectedGamepad[],
   fallback: PlayerInputSource
@@ -168,6 +170,7 @@ export function RosterSelectOverlay({
   onSelectMutation,
   onSelectP1Source,
   onSelectP2Source,
+  onOpenOnline,
   onOpenCommands,
   onOpenProgress,
   onOpenSettings,
@@ -409,6 +412,14 @@ export function RosterSelectOverlay({
               >
                 <Swords className="w-5 h-5" />
                 Jugar Versus
+              </button>
+              <button
+                type="button"
+                onClick={onOpenOnline}
+                className="flex items-center gap-2 px-7 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-base sm:text-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Globe className="w-5 h-5" />
+                Jugar online
               </button>
               <button
                 type="button"

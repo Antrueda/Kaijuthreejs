@@ -30,7 +30,7 @@ const checks = [
   ['el motor aplica el perfil a la resolución', /renderer\.setPixelRatio\(settings\.pixelRatio\)/],
   ['las sombras usan el perfil adaptativo', /renderer\.shadowMap\.enabled = settings\.shadowsEnabled/],
   ['la resolución de sombras escala por niveles', /shadow\.mapSize\.set\(settings\.shadowMapSize, settings\.shadowMapSize\)/],
-  ['el movimiento secundario respeta la calidad', /qualityScale: this\.secondaryMotionQualityScale/],
+  ['el movimiento secundario respeta la calidad', /qualityScale: this\.online \? 1 : this\.secondaryMotionQualityScale/],
   ['los materiales reflectantes recuperan su intensidad base por calidad', /material\.envMapIntensity = \(fighter\.rig\.baseReflectiveEnvIntensities\[index\] \?\? material\.envMapIntensity\) \* settings\.reflectionScale/],
   ['el rib light acompaña los niveles de calidad', /rimLight\.intensity = 0\.95 \* settings\.rimLightScale/],
   ['la configuración inicial de renderer aplica el perfil', /this\.rimLight\.position\.set[\s\S]{0,100}this\.applyAdaptiveRendererSettings\(\)/],

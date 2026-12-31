@@ -90,7 +90,7 @@ function closestEllipsoidSurface(point: ContactVector3, radius: ContactScale): S
   const dx = point.x;
   const dy = point.y;
   const dz = point.z;
-  const normalizedDistanceSq = (dx / rx) ** 2 + (dy / ry) ** 2 + (dz / rz) ** 2;
+  const normalizedDistanceSq = Math.pow(dx / rx, 2) + Math.pow(dy / ry, 2) + Math.pow(dz / rz, 2);
   let offset: ContactVector3;
 
   if (normalizedDistanceSq > 1 + 1e-7) {
@@ -98,9 +98,9 @@ function closestEllipsoidSurface(point: ContactVector3, radius: ContactScale): S
     const b2 = ry * ry;
     const c2 = rz * rz;
     const equation = (lambda: number): number =>
-      (a2 * dx * dx) / ((lambda + a2) ** 2) +
-      (b2 * dy * dy) / ((lambda + b2) ** 2) +
-      (c2 * dz * dz) / ((lambda + c2) ** 2);
+      (a2 * dx * dx) / Math.pow(lambda + a2, 2) +
+      (b2 * dy * dy) / Math.pow(lambda + b2, 2) +
+      (c2 * dz * dz) / Math.pow(lambda + c2, 2);
     let low = 0;
     let high = Math.max(rx * Math.abs(dx), ry * Math.abs(dy), rz * Math.abs(dz), 1e-3);
     while (equation(high) > 1 && high < 1e8) high *= 2;

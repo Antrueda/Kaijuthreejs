@@ -28,6 +28,7 @@ const MODE_LABEL: Record<GameMode, string> = {
   tournament: 'Torneo',
   challenge: 'Reto',
   local_2p: '2P Local',
+  online: 'Online',
   practice: 'Práctica',
   ffa_4: '4 Kaiju FFA',
   team_2v2: 'Equipos 2v2',

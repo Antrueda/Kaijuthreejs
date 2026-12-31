@@ -9,10 +9,12 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "sala": "vite build --mode sala --outDir dist-sala && vite preview --mode sala --outDir dist-sala --host 0.0.0.0 --port 3000 --strictPort --open",
     "verify:balance": "node scripts/verify-balance.mjs",
     "verify:strike-timing": "node scripts/verify-strike-timing.mjs",
     "verify:launch-tumble": "node scripts/verify-launch-tumble.mjs",
     "verify:hud": "node scripts/verify-hud.mjs",
+    "verify:online": "node scripts/verify-online.mjs",
     "verify:controls": "node scripts/verify-controls.mjs",
     "verify:platforms": "node scripts/verify-platforms.mjs",
     "verify:effect-models": "node scripts/verify-effect-models.mjs",
@@ -76,6 +78,7 @@
   "dependencies": {
     "jolt-physics": "1.1.2",
     "lucide-react": "^0.469.0",
+    "peerjs": "^1.5.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.172.0"
@@ -88,6 +91,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "ws": "^8.23.4"
   }
 }

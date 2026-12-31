@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { CommandListModal } from './components/CommandListModal';
 import { FighterHUDCard } from './components/FighterHUDCard';
+import { OnlineLobby } from './components/OnlineLobby';
 import { ProgressModal } from './components/ProgressModal';
 import { LobbyScreen, RosterSelectOverlay } from './components/RosterSelectOverlay';
 import { SettingsModal } from './components/SettingsModal';
@@ -23,6 +24,7 @@ import { ARENAS } from './game/arenas';
 import { CHALLENGES, getChallengeLabel } from './game/challenges';
 import { KaijuArenaEngine } from './game/engine';
 import { loadProgress } from './game/progressStore';
+import { normalizeRoomCode, OnlineRoom, type OnlineRoomState } from './game/net/room';
 import { MUTATIONS, ROSTER } from './game/roster';
 import { loadSettings, saveSettings } from './game/settingsStore';
 import {
@@ -90,6 +92,10 @@ export function App() {
   const [lobbyScreen, setLobbyScreen] = useState<LobbyScreen>('menu');
   const [flashActive, setFlashActive] = useState(false);
   const lastFlashSeqRef = useRef(0);
+  const roomRef = useRef<OnlineRoom | null>(null);
+  const [room, setRoom] = useState<OnlineRoomState | null>(null);
+  const [inviteCode] = useState(() => normalizeRoomCode(new URLSearchParams(window.location.search).get('sala') ?? ''));
+  const [onlineOpen, setOnlineOpen] = useState(inviteCode !== '');
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -130,8 +136,64 @@ export function App() {
     if (snap?.phase !== 'select') return;
     engineRef.current?.setSelection(playerId, enemyId, mutation, arenaId, playerSkinId);
     engineRef.current?.setCpuDifficulty(cpuDifficulty);
+    engineRef.current?.setMatchRules(matchRules);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap?.phase]);
+
+  const handleOpenRoom = (code: string | null) => {
+    roomRef.current?.leave();
+    const initial: OnlineRoomState = {
+      status: code === null ? 'opening' : 'joining',
+      isHost: code === null,
+      code: code ?? '',
+      error: null,
+      notice: null,
+      pingMs: 0,
+      mine: { kaiju: playerId, ready: false },
+      rival: { kaiju: enemyId, ready: false },
+      arenaId,
+      rules: matchRules,
+    };
+    setRoom(initial);
+    const created: OnlineRoom = new OnlineRoom(initial, {
+      // A room that was left may still have callbacks on their way.
+      onChange: (next) => { if (roomRef.current === created) setRoom(next); },
+      onStart: (config, link) => {
+        setCommandsOpen(false);
+        setProgressOpen(false);
+        engineRef.current?.startOnlineMatch(config, link);
+      },
+      onBegin: () => engineRef.current?.beginOnlineMatch(),
+      onPacket: (packet) => engineRef.current?.receiveOnlinePacket(packet),
+      onRivalQuitMatch: () => {
+        if (engineRef.current?.isFightingOnline()) {
+          engineRef.current.returnToSelect();
+          created.notify('Tu rival ha dejado el combate y ha vuelto a la sala.');
+        } else {
+          created.notify('Tu rival ha vuelto a la sala.');
+        }
+      },
+    });
+    roomRef.current = created;
+  };
+
+  const handleLeaveRoom = () => {
+    roomRef.current?.leave();
+    roomRef.current = null;
+    setRoom(null);
+    if (snap?.phase !== 'select') engineRef.current?.returnToSelect();
+  };
+
+  const handleBackToRoom = () => {
+    roomRef.current?.quitMatch();
+    engineRef.current?.returnToSelect();
+  };
+
+  useEffect(() => {
+    if (inviteCode) handleOpenRoom(inviteCode);
+    return () => roomRef.current?.leave();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const persistSettings = (
     audio: AudioSettings,
@@ -267,7 +329,9 @@ export function App() {
       if (e.key !== 'Enter' && e.code !== 'Space') return;
       if (e.repeat) return;
       e.preventDefault();
-      if (snap.gameMode === 'arcade' && snap.winner === 'player' && snap.arcadeStage < 4) {
+      if (snap.gameMode === 'online') {
+        roomRef.current?.setPick({ ready: true });
+      } else if (snap.gameMode === 'arcade' && snap.winner === 'player' && snap.arcadeStage < 4) {
         engineRef.current?.advanceArcadeStage();
       } else if (snap.gameMode === 'survival' && snap.winner === 'player') {
         engineRef.current?.advanceSurvivalWave();
@@ -284,6 +348,9 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [snap, commandsOpen, progressOpen, settingsOpen]);
+
+  // The guest starts on the right of the arena, so their card goes on the right too.
+  const isGuest = snap?.gameMode === 'online' && room?.isHost === false;
 
   const matchOverTitle =
     snap?.gameMode === 'team_2v2'
@@ -478,6 +545,7 @@ export function App() {
           onSelectMutation={handleSelectMutation}
           onSelectP1Source={handleSelectP1Source}
           onSelectP2Source={handleSelectP2Source}
+          onOpenOnline={() => setOnlineOpen(true)}
           onOpenCommands={() => setCommandsOpen(true)}
           onOpenProgress={() => setProgressOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -558,6 +626,19 @@ export function App() {
                 <>
                   <span aria-hidden="true" className="text-slate-600">·</span>
                   <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap">2P Local</span>
+                </>
+              )}
+              {snap.gameMode === 'online' && room && (
+                <>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span
+                    title={`Ida y vuelta hasta tu rival. Los botones responden ${Math.round(((snap.online?.delay ?? 0) * 1000) / 60)} ms después.`}
+                    className={`text-xs font-semibold whitespace-nowrap font-mono-tabular ${
+                      room.pingMs < 90 ? 'text-emerald-400' : room.pingMs < 170 ? 'text-amber-300' : 'text-rose-400'
+                    }`}
+                  >
+                    Online {room.pingMs} ms
+                  </span>
                 </>
               )}
               {snap.gameMode === 'versus' && (
@@ -687,6 +768,7 @@ export function App() {
               >
                 {snap.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
+              {snap.gameMode !== 'online' && (
               <button
                 onClick={() => engineRef.current?.togglePause()}
                 aria-label={snap.phase === 'paused' ? 'Reanudar' : 'Pausar'}
@@ -694,12 +776,13 @@ export function App() {
               >
                 {snap.phase === 'paused' ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
               </button>
+              )}
               <button
-                onClick={() => engineRef.current?.returnToSelect()}
+                onClick={() => (snap.gameMode === 'online' ? handleBackToRoom() : engineRef.current?.returnToSelect())}
                 className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0d141f]/90 border border-white/12 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Users className="w-3.5 h-3.5" />
-                Escenario
+                {snap.gameMode === 'online' ? 'Salir a la sala' : 'Escenario'}
               </button>
             </div>
           </div>
@@ -732,9 +815,9 @@ export function App() {
               <div className="pointer-events-none absolute top-28 inset-x-0 z-20 flex justify-center">
                 <div className="px-4 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-display text-sm font-bold tracking-wide">
                   {snap.player.isGrabbing
-                    ? `P1: Elige dirección y lanza (${snap.player.grabHoldRemaining.toFixed(1)}s)`
+                    ? `${snap.gameMode === 'online' ? 'Tú' : 'P1'}: Elige dirección y lanza (${snap.player.grabHoldRemaining.toFixed(1)}s)`
                     : snap.enemy.isGrabbing
-                      ? `P2: Elige dirección y lanza (${snap.enemy.grabHoldRemaining.toFixed(1)}s)`
+                      ? `${snap.gameMode === 'online' ? 'Rival' : 'P2'}: Elige dirección y lanza (${snap.enemy.grabHoldRemaining.toFixed(1)}s)`
                       : 'P1: Apunta con WASD y pulsa F / J / U para lanzar la roca'}
                 </div>
               </div>
@@ -776,13 +859,13 @@ export function App() {
                   />
                 ))
               ) : (
-                <>
+                <div className={`flex gap-2.5 sm:gap-4 ${isGuest ? 'flex-row-reverse' : ''}`}>
                   <FighterHUDCard
                     fighter={snap.player}
-                    sideLabel="P1"
+                    sideLabel={snap.gameMode === 'online' ? 'TÚ' : 'P1'}
                     inputLabel={snap.introLabel ? snap.p1InputLabel : undefined}
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
-                    align="left"
+                    align={isGuest ? 'right' : 'left'}
                     highContrast={accessibility.highContrast}
                   />
                   <FighterHUDCard
@@ -792,7 +875,9 @@ export function App() {
                         ? 'DUMMY'
                         : snap.gameMode === 'local_2p'
                           ? 'P2'
-                          : 'CPU'
+                          : snap.gameMode === 'online'
+                            ? 'RIVAL'
+                            : 'CPU'
                     }
                     inputLabel={
                       !snap.introLabel
@@ -804,10 +889,10 @@ export function App() {
                             : undefined
                     }
                     maxStocks={snap.gameMode === 'practice' ? 3 : snap.matchRules.stocks}
-                    align="right"
+                    align={isGuest ? 'left' : 'right'}
                     highContrast={accessibility.highContrast}
                   />
-                </>
+                </div>
               )}
             </div>
 
@@ -1000,14 +1085,14 @@ export function App() {
             {snap.matchSummary && (
               <div className="grid grid-cols-2 gap-2 text-left text-xs">
                 <div className="px-3 py-2 rounded-lg bg-slate-900/80 border border-white/10">
-                  <div className="text-slate-400">Daño infligido P1</div>
+                  <div className="text-slate-400">Daño infligido {snap.gameMode === 'online' ? 'por ti' : 'P1'}</div>
                   <div className="font-mono-tabular font-bold text-base text-amber-300">
                     {Math.round(snap.matchSummary.playerDamageDealt)}%
                   </div>
                 </div>
                 <div className="px-3 py-2 rounded-lg bg-slate-900/80 border border-white/10">
                   <div className="text-slate-400">
-                    Daño infligido {snap.gameMode === 'local_2p' ? 'P2' : 'CPU'}
+                    Daño infligido {snap.gameMode === 'local_2p' ? 'P2' : snap.gameMode === 'online' ? 'por tu rival' : 'CPU'}
                   </div>
                   <div className="font-mono-tabular font-bold text-base text-sky-300">
                     {Math.round(snap.matchSummary.enemyDamageDealt)}%
@@ -1111,7 +1196,15 @@ export function App() {
             )}
 
             <div className="flex items-center gap-2.5">
-              {snap.gameMode === 'arcade' && snap.winner === 'player' && snap.arcadeStage < 4 ? (
+              {snap.gameMode === 'online' ? (
+                <button
+                  onClick={() => roomRef.current?.setPick({ ready: !room?.mine.ready })}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {room?.mine.ready ? 'Esperando al rival…' : room?.rival.ready ? 'Aceptar revancha' : 'Revancha (Enter)'}
+                </button>
+              ) : snap.gameMode === 'arcade' && snap.winner === 'player' && snap.arcadeStage < 4 ? (
                 <button
                   onClick={() => engineRef.current?.advanceArcadeStage()}
                   className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1147,15 +1240,63 @@ export function App() {
                 </button>
               )}
               <button
-                onClick={() => engineRef.current?.returnToSelect()}
+                onClick={() => (snap.gameMode === 'online' ? handleBackToRoom() : engineRef.current?.returnToSelect())}
                 className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Users className="w-4 h-4" />
-                Mapas
+                {snap.gameMode === 'online' ? 'Volver a la sala' : 'Mapas'}
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {onlineOpen && snap?.phase === 'select' && (
+        <OnlineLobby
+          room={room}
+          inviteCode={inviteCode}
+          detectedGamepads={snap.detectedGamepads}
+          inputSource={p1Source}
+          onSelectInput={handleSelectP1Source}
+          onCreate={() => handleOpenRoom(null)}
+          onJoin={handleOpenRoom}
+          onPickKaiju={(kaiju) => roomRef.current?.setPick({ kaiju, ready: false })}
+          onPickArena={(id) => roomRef.current?.setArena(id)}
+          onPickRules={(rules) => roomRef.current?.setRules(rules)}
+          onToggleReady={() => roomRef.current?.setPick({ ready: !room?.mine.ready })}
+          onOpenCommands={() => setCommandsOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onLeaveRoom={handleLeaveRoom}
+          onClose={() => {
+            handleLeaveRoom();
+            setOnlineOpen(false);
+          }}
+        />
+      )}
+
+      {snap?.gameMode === 'online' && snap.phase !== 'select' && room && (
+        room.status === 'closed' || snap.online?.status === 'diverged' ? (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
+            <div role="alert" className="w-full max-w-sm bg-[#0e1622] border border-white/15 rounded-xl p-6 text-center space-y-4">
+              <h2 className="font-display text-2xl font-bold text-white">Combate interrumpido</h2>
+              <p className="text-sm text-slate-300">
+                {room.error ?? 'Las dos pantallas han dejado de mostrar la misma pelea. Volved a la sala y empezad otra.'}
+              </p>
+              <button
+                onClick={() => (room.status === 'closed' ? handleLeaveRoom() : engineRef.current?.returnToSelect())}
+                className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg cursor-pointer"
+              >
+                {room.status === 'closed' ? 'Salir' : 'Volver a la sala'}
+              </button>
+            </div>
+          </div>
+        ) : snap.online && snap.online.status !== 'ok' && snap.phase === 'playing' ? (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-1/3 z-30 flex justify-center">
+            <div className="px-5 py-2.5 rounded-lg bg-[#0d141f]/95 border border-white/15 text-sm font-semibold text-white">
+              {snap.online.status === 'loading' ? 'Cargando el combate…' : 'Esperando a tu rival…'}
+            </div>
+          </div>
+        ) : null
       )}
 
       {/* Command List Modal */}

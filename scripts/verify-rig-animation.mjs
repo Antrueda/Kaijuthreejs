@@ -32,7 +32,7 @@ const checks = [
   ['la amplitud de paso y el rebote corporal son específicos', /Math\.abs\(gaitWave\) \* animationProfile\.stepBounce/],
   ['Mecha-Kong conserva una postura de nudillos', /f\.species\.speciesId === 'mecha_kong'/],
   ['Cyber-Drake adapta el batido de alas a suelo y vuelo', /const wingAmplitude = f\.isOnFloor \? animationProfile\.wingGround : animationProfile\.wingAir/],
-  ['los apéndices usan perfiles de movimiento secundarios con modulación por especie', /sampleSecondaryMotion\([\s\S]{0,430}gaitWeight: gaitWeight \* animationProfile\.appendageMotion[\s\S]{0,180}qualityScale: this\.secondaryMotionQualityScale/],
+  ['los apéndices usan perfiles de movimiento secundarios con modulación por especie', /sampleSecondaryMotion\([\s\S]{0,430}gaitWeight: gaitWeight \* animationProfile\.appendageMotion[\s\S]{0,180}qualityScale: this\.online \? 1 : this\.secondaryMotionQualityScale/],
   ['el contacto escala su fuerza según el perfil de especie', /contactPulse \* heavyFactor \* animationProfile\.contactDrive/],
   ['la postura neutra conserva la inclinación propia de cada especie', /const speciesLean = animationProfile\.forwardLean[\s\S]{0,300}speciesLean \+ f\.recoilX/],
   ['la anticipación y recuperación del ataque usan impulso de especie', /anticipation \* heavyFactor \* animationProfile\.attackDrive/],

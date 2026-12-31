@@ -55,10 +55,11 @@ import {
   saveProgress,
 } from './progressStore';
 import { CHALLENGES, evaluateChallengeMedal, getChallengeById, medalRank } from './challenges';
+import { Lockstep, STEP, encodeInput, seededRandom, useSharedMath } from './net/lockstep';
 import { getSpeciesById, MUTATIONS, ROSTER } from './roster';
 import { DEFAULT_MATCH_RULES, loadSettings } from './settingsStore';
 import { createHeatHazeMaterial } from './shaders';
-import { getSkinById } from './skins';
+import { getSkinById, getSkinsForSpecies } from './skins';
 import {
   createContactShadowTexture,
   createCrackDecalTexture,
@@ -122,7 +123,7 @@ const KILL_CAM_SLOW_SCALE = 0.16;
 const KILL_CAM_REAL_DURATION = 0.68;
 
 /** Turns a fraction or chance tuned per frame at 60 FPS into the one for `dt`, so play feels the same at any frame rate. */
-const at60 = (perFrame: number, dt: number): number => 1 - (1 - perFrame) ** (dt * 60);
+const at60 = (perFrame: number, dt: number): number => 1 - Math.pow(1 - perFrame, dt * 60);
 
 // Pre-allocated math helpers (zero GC inside tick)
 const _vecA = new THREE.Vector3();
@@ -691,6 +692,27 @@ const CPU_DIFFICULTIES: Record<CpuDifficulty, DifficultyConfig> = {
   },
 };
 
+/** Neutral, because mutations only ever help player 1. */
+const NO_MUTATION = { mutationId: 'none', title: '', description: '', effectType: 'NONE', magnitude: 1 } as unknown as KaijuMutation;
+
+export interface OnlineMatchConfig {
+  /** Also tells the packets of this match from late ones of the previous match. */
+  matchId: number;
+  localSlot: 0 | 1;
+  delay: number;
+  species: [KaijuSpecies['speciesId'], KaijuSpecies['speciesId']];
+  arenaId: ArenaId;
+  rules: MatchRules;
+}
+
+export interface OnlineLink {
+  send: (packet: Int32Array) => void;
+  pingMs: () => number;
+  /** Models are in memory; the fight waits for beginOnlineMatch. */
+  onLoaded: () => void;
+  onLoadFailed: () => void;
+}
+
 export class KaijuArenaEngine {
   private container: HTMLElement;
   private onSnapshot: (snap: GameSnapshot) => void;
@@ -724,6 +746,9 @@ export class KaijuArenaEngine {
   private disposed = false;
 
   private phase: GamePhase = 'select';
+  /** Randomness that changes the fight, as opposed to its looks. Seeded online so both sides agree. */
+  private simRandom: () => number = Math.random;
+  private online: { lock: Lockstep; link: OnlineLink; loading: boolean; started: boolean; restoreMath: () => void } | null = null;
   private gameMode: GameMode = 'versus';
   private cpuDifficulty: CpuDifficulty = 'normal';
   private practiceBehavior: PracticeDummyBehavior = 'idle';
@@ -1566,6 +1591,11 @@ export class KaijuArenaEngine {
     return [this.player, this.enemy, ...this.extraFighters].filter((f): f is FighterEntity => Boolean(f));
   }
 
+  /** The fighter of whoever sits at this computer. */
+  private get me(): FighterEntity {
+    return this.online?.lock.localSlot === 1 ? this.enemy : this.player;
+  }
+
   private getLivingFighters(): FighterEntity[] {
     return this.getAllFighters().filter((f) => !f.eliminated);
   }
@@ -2343,6 +2373,7 @@ export class KaijuArenaEngine {
 
   public startMatch(mode?: GameMode): void {
     this.sound.unlock();
+    this.endOnlineMatch();
     if (mode) this.gameMode = mode;
     if (this.gameMode === 'arcade') {
       this.arcadeStage = 1;
@@ -2369,6 +2400,86 @@ export class KaijuArenaEngine {
     this.launchMatchInternal();
   }
 
+  /** Both players call this with the same config, apart from localSlot, and the same build of the game. */
+  public startOnlineMatch(config: OnlineMatchConfig, link: OnlineLink): void {
+    this.sound.unlock();
+    this.endOnlineMatch();
+    this.gameMode = 'online';
+    this.tournamentState = null;
+    this.matchRules = { ...config.rules };
+    this.selectedMutation = NO_MUTATION;
+    this.selectedArenaId = config.arenaId;
+    [this.selectedPlayerId, this.selectedEnemyId] = config.species;
+    const [mine, theirs] = config.species;
+    this.selectedPlayerSkinId = `${mine}_default`;
+    this.selectedEnemySkinId = mine === theirs ? getSkinsForSpecies(theirs)[1].skinId : `${theirs}_default`;
+
+    const lock = new Lockstep(config.matchId, config.localSlot, config.delay, link.send, link.pingMs);
+    const online = { lock, link, loading: true, started: false, restoreMath: useSharedMath() };
+    this.online = online;
+    this.simRandom = seededRandom(config.matchId);
+    // Everything the fight reads must start alike, whatever was played before on each computer.
+    this.timeOfDay = (['day', 'sunset', 'night'] as const)[(config.matchId >>> 0) % 3];
+    this.elapsedClock = 0;
+    this.platformTime = 0;
+    this.visualBudgetTimer = 0;
+    this.launchMatchInternal();
+
+    const fighters = [this.player, this.enemy];
+    const deadline = performance.now() + 120_000;
+    let arenaReady = false;
+    let failed = false;
+    (this.biome?.modelReady ?? Promise.resolve()).then(() => { arenaReady = true; }, () => { failed = true; });
+    const poll = () => {
+      if (this.online !== online || this.disposed) return;
+      const ready = arenaReady && fighters.every((f) => f.pyroclastRuntime ?? f.productionRuntime);
+      if (failed || performance.now() > deadline) {
+        link.onLoadFailed();
+      } else if (ready) {
+        online.loading = false;
+        link.onLoaded();
+      } else {
+        window.setTimeout(poll, 100);
+      }
+    };
+    poll();
+  }
+
+  /** The rival is loaded too. */
+  public beginOnlineMatch(): void {
+    if (this.online) this.online.started = true;
+  }
+
+  public isFightingOnline(): boolean {
+    return this.online !== null && this.phase === 'playing';
+  }
+
+  public receiveOnlinePacket(packet: Int32Array): void {
+    this.online?.lock.receive(packet);
+  }
+
+  private endOnlineMatch(): void {
+    this.online?.restoreMath();
+    this.online = null;
+    this.simRandom = Math.random;
+  }
+
+  /** What both computers must agree on. */
+  private hashFight(): number {
+    let hash = this.projectiles.length * 31 + this.statusZones.length;
+    const add = (value: number) => { hash = (Math.imul(hash, 31) + Math.round(value * 100)) | 0; };
+    for (const f of [this.player, this.enemy]) {
+      [f.pos.x, f.pos.y, f.pos.z, f.vel.x, f.vel.y, f.vel.z, f.yaw, f.damagePercent, f.furyMeter, f.shieldHealth,
+        f.stocks, f.kos, f.stateTimer, f.grabHoldTimer, f.combatState.length].forEach(add);
+    }
+    this.projectiles.forEach((p) => { add(p.pos.x); add(p.pos.y); add(p.pos.z); });
+    this.biome?.structures.forEach((s) => add(s.health));
+    this.hazards.forEach((h) => add(h.health));
+    this.powerUps.forEach((p) => { add(p.pos.x); add(p.kind.length); });
+    add(this.timeScale);
+    return hash;
+  }
+
   private launchMatchInternal(): void {
     this.cycleTimeOfDay();
     this.clearProjectiles();
@@ -2380,6 +2491,7 @@ export class KaijuArenaEngine {
     this.clearGroundDecals();
     this.clearAfterimages();
     this.clearDebrisChunks();
+    this.clearOrbitalBeams();
     this.previewYawOffset = 0;
     this.previewAngularVel = 0;
     this.inactivityTimer = 0;
@@ -2441,6 +2553,8 @@ export class KaijuArenaEngine {
       const banner =
         this.gameMode === 'local_2p'
           ? '¡P1 vs P2!'
+          : this.gameMode === 'online'
+            ? '¡COMBATE ONLINE!'
           : this.gameMode === 'challenge'
             ? `RETO: ${ch.title.toUpperCase()}`
             : this.gameMode === 'arcade'
@@ -2468,6 +2582,7 @@ export class KaijuArenaEngine {
   }
 
   public togglePause(): void {
+    if (this.online) return;
     if (this.phase === 'playing') {
       this.autoPausedIdle = false;
       this.phase = 'paused';
@@ -2482,6 +2597,7 @@ export class KaijuArenaEngine {
   }
 
   public returnToSelect(): void {
+    this.endOnlineMatch();
     this.clearProjectiles();
     this.clearStatusZones();
     this.clearPowerUps();
@@ -2526,7 +2642,9 @@ export class KaijuArenaEngine {
     this.sound.unlock();
     if (this.phase !== 'playing') return;
     if (action === 'burst') {
-      this.tryBurstBreaker(this.player);
+      // Online every action has to travel as an input; the ultimate button also breaks combos.
+      if (this.online) this.inputManager.triggerTouchAction('ultimate');
+      else this.tryBurstBreaker(this.player);
     } else if (action === 'guard') {
       this.inputManager.setTouchGuard(true);
       if (this.touchGuardTimeout !== null) window.clearTimeout(this.touchGuardTimeout);
@@ -3273,7 +3391,7 @@ export class KaijuArenaEngine {
     this.sound.playRoar(f.species.speciesId);
     this.spawnShockRing(f.pos, new THREE.Color(f.species.accentColor).getHex(), 5.6, 0.48);
     this.spawnFloatingDamage(f.pos, '¡RUGIDO +9%!', f.species.accentColor);
-    if (f.isPlayer) {
+    if (f === this.me) {
       this.progress.tauntsUsed += 1;
       saveProgress(this.progress);
     }
@@ -3650,7 +3768,7 @@ export class KaijuArenaEngine {
       this.spawnShockRing(f.pos, new THREE.Color(f.species.accentColor).getHex(), 5.0, 0.35);
       this.spawnFloatingDamage(f.pos, '¡FURIA 100%!', f.species.accentColor);
       this.postBanner(
-        f.isPlayer ? '¡FURIA LISTA! PULSA Q / R' : `¡${f.species.monsterName.toUpperCase()} FURIA LISTA!`,
+        f === this.me ? '¡FURIA LISTA! PULSA Q / R' : `¡${f.species.monsterName.toUpperCase()} FURIA LISTA!`,
         f.species.accentColor
       );
     }
@@ -4727,7 +4845,7 @@ export class KaijuArenaEngine {
       attacker.advantageLabel = '¡VENTAJA!';
       attacker.advantageTimer = 1.5;
     }
-    if (attacker.isPlayer) {
+    if (attacker === this.me) {
       this.bestComboThisMatch = Math.max(this.bestComboThisMatch, attacker.comboCount);
       if (attacker.comboCount > this.progress.bestCombo) {
         this.progress.bestCombo = attacker.comboCount;
@@ -5085,7 +5203,7 @@ export class KaijuArenaEngine {
     this.syncFighterInvulnerability(victim);
     victim.rig.root.updateMatrixWorld(true);
 
-    if (f.isPlayer) {
+    if (f === this.me) {
       this.progress.grabThrows += 1;
       saveProgress(this.progress);
     }
@@ -5576,7 +5694,7 @@ export class KaijuArenaEngine {
       this.spawnShockRing(impactPoint, 0xffe066, 4.4, 0.28);
       this.spawnFloatingDamage(impactPoint, 'PARADA', '#fde047');
       this.postBanner('¡PARADA!', '#ffe066');
-      if (target.isPlayer) {
+      if (target === this.me) {
         this.progress.successfulParries += 1;
         saveProgress(this.progress);
       }
@@ -5696,7 +5814,7 @@ export class KaijuArenaEngine {
       target.staggerMeter = 0;
       attacker.advantageLabel = '¡REMATE!';
       attacker.advantageTimer = 2.2;
-      if (attacker.isPlayer) this.finishersThisMatch += 1;
+      if (attacker === this.me) this.finishersThisMatch += 1;
       this.finisherSlowMoActive = true;
       this.finisherSlowMoTimer = 0;
       this.finisherFocusPos.copy(target.pos);
@@ -5747,7 +5865,7 @@ export class KaijuArenaEngine {
     target.damagePercent = THREE.MathUtils.clamp(target.damagePercent + effectiveDamage, 0, 999);
     target.hitFlashTimer = isFinisherStrike ? 0.28 : 0.16;
 
-    if (attacker?.isPlayer) this.playerDamageDealt += effectiveDamage;
+    if (attacker === this.me) this.playerDamageDealt += effectiveDamage;
     else if (attacker) this.enemyDamageDealt += effectiveDamage;
 
     if (
@@ -6165,7 +6283,7 @@ export class KaijuArenaEngine {
       // Preserve the dash momentum instead of overwriting it with the walk lerp.
       f.isSprinting = false;
       const progress = 1 - THREE.MathUtils.clamp(f.dodgeTimer / Math.max(0.05, f.dodgeDuration), 0, 1);
-      const decay = (progress > 0.65 ? 0.84 : 0.96) ** (dt * 60);
+      const decay = Math.pow(progress > 0.65 ? 0.84 : 0.96, dt * 60);
       f.vel.x *= decay;
       f.vel.z *= decay;
       if (f.dodgeDirection === 'forward') {
@@ -6939,8 +7057,8 @@ export class KaijuArenaEngine {
         bracing: f.grabBraceHeld,
       }) * dt);
       // The victim surface is re-synced after the current visible animation pose.
-      f.vel.x *= 0.78 ** (dt * 60);
-      f.vel.z *= 0.78 ** (dt * 60);
+      f.vel.x *= Math.pow(0.78, dt * 60);
+      f.vel.z *= Math.pow(0.78, dt * 60);
       f.rig.grabArrow.visible = true;
       f.rig.grabArrow.rotation.y = Math.atan2(f.grabThrowDirX, f.grabThrowDirZ) - f.yaw;
       if (victim.grappleEscapeProgress >= getGrappleEscapeThreshold(victim.species.speciesId) || f.grabGripStrength <= 0) {
@@ -7016,8 +7134,8 @@ export class KaijuArenaEngine {
     if (f.combatState === CombatState.SHIELDING) {
       f.shieldHealth = Math.max(0, f.shieldHealth - 11.0 * dt);
       // Plants its feet instead of sliding on the speed it carried.
-      f.vel.x *= 0.8 ** (dt * 60);
-      f.vel.z *= 0.8 ** (dt * 60);
+      f.vel.x *= Math.pow(0.8, dt * 60);
+      f.vel.z *= Math.pow(0.8, dt * 60);
       if (f.shieldHealth <= 0) this.triggerShieldBreak(f);
     } else if (f.combatState !== CombatState.SHIELD_BROKEN) {
       f.shieldHealth = Math.min(f.maxShieldHealth, f.shieldHealth + 14.0 * dt);
@@ -7141,7 +7259,7 @@ export class KaijuArenaEngine {
           this.syncFighterInvulnerability(f);
           this.spawnShockRing(_vecA.set(f.pos.x, 0.05, f.pos.z), 0x38bdf8, 2.8, 0.25);
           this.spawnFloatingDamage(f.pos, 'BORDE', '#7dd3fc');
-          this.postBanner(f.isPlayer ? '¡SUJETO AL BORDE! ESPACIO/W: SUBIR' : '¡RIVAL EN EL BORDE!', '#7dd3fc');
+          this.postBanner(f === this.me ? '¡SUJETO AL BORDE! ESPACIO/W: SUBIR' : '¡RIVAL EN EL BORDE!', '#7dd3fc');
         }
       }
 
@@ -7693,6 +7811,7 @@ export class KaijuArenaEngine {
       THREE.MathUtils.clamp(f.contactAccentTimer / 0.14, 0, 1) * f.contactAccentStrength,
       f.impactDeformTimer > 0 ? f.impactDeformStrength * 0.72 : 0,
     );
+    // Some of these parts can be hit, so online they must move the same on a slow computer.
     for (const part of f.rig.secondaryMotion) {
       const targetRotation = part.baseRotation + sampleSecondaryMotion({
         kind: part.kind ?? 'appendage',
@@ -7703,7 +7822,7 @@ export class KaijuArenaEngine {
         gaitWeight: gaitWeight * animationProfile.appendageMotion,
         attackWeight: secondaryAttackWeight * animationProfile.attackDrive,
         impactWeight: secondaryImpactWeight,
-        qualityScale: this.secondaryMotionQualityScale,
+        qualityScale: this.online ? 1 : this.secondaryMotionQualityScale,
       });
       const blend = part.kind === 'fur' || part.kind === 'scale' ? 6 : 8;
       part.group.rotation[part.axis] = THREE.MathUtils.lerp(part.group.rotation[part.axis], targetRotation, Math.min(1, dt * blend));
@@ -7888,7 +8007,7 @@ export class KaijuArenaEngine {
 
     const scorer = f.lastAttacker ?? this.findNearestEnemy(f);
     scorer.kos += 1;
-    if (scorer.isPlayer && this.gameMode !== 'practice') {
+    if (scorer === this.me && this.gameMode !== 'practice') {
       this.progress.totalKos += 1;
     }
 
@@ -7995,6 +8114,9 @@ export class KaijuArenaEngine {
     if (this.gameMode === 'arcade') {
       this.arcadeRunTime += this.matchTime;
     }
+
+    /** Did whoever sits at this computer win? */
+    const won = (winner === 'player') === (this.me === this.player);
 
     let newlyUnlocked: KaijuMutation[] = [];
     let newlyUnlockedSkins: KaijuSkin[] = [];
@@ -8103,23 +8225,24 @@ export class KaijuArenaEngine {
       });
     } else if (
       this.gameMode === 'local_2p' ||
+      this.gameMode === 'online' ||
       this.gameMode === 'ffa_4' ||
       this.gameMode === 'team_2v2'
     ) {
       this.progress.matchesPlayed += 1;
-      if (this.isMultiFighterMode()) {
-        if (this.winner === 'player') this.progress.wins += 1;
+      if (this.isMultiFighterMode() || this.gameMode === 'online') {
+        if (won) this.progress.wins += 1;
         else this.progress.losses += 1;
       }
       recordMatchHistory(this.progress, {
         mode: this.gameMode,
         arenaName: this.selectedArena.name,
         timeOfDay: this.timeOfDay,
-        playerSpecies: this.player.species.speciesId,
-        enemySpecies: this.enemy.species.speciesId,
-        won: this.winner === 'player',
+        playerSpecies: this.me.species.speciesId,
+        enemySpecies: (this.me === this.player ? this.enemy : this.player).species.speciesId,
+        won: won,
         matchTime: Math.round(this.matchTime),
-        kos: this.player.kos,
+        kos: this.me.kos,
         bestCombo: this.bestComboThisMatch,
       });
     }
@@ -8127,11 +8250,11 @@ export class KaijuArenaEngine {
     let masteryXpGained = 0;
     let masteryRankUp = null;
     if (this.gameMode !== 'practice') {
-      const mStats = this.progress.mastery[this.player.species.speciesId];
+      const mStats = this.progress.mastery[this.me.species.speciesId];
       if (mStats) {
         const res = applyMatchMastery(mStats, {
-          won: this.winner === 'player',
-          kos: this.player.kos,
+          won: won,
+          kos: this.me.kos,
           damageDealt: this.playerDamageDealt,
           finishers: this.finishersThisMatch,
           elementalReactions: this.reactionsThisMatch,
@@ -8149,7 +8272,7 @@ export class KaijuArenaEngine {
     this.onProgressChanged?.(this.progress);
 
     this.matchSummary = {
-      winner: this.winner,
+      winner: won ? 'player' : 'enemy',
       playerDamageDealt: Math.round(this.playerDamageDealt),
       enemyDamageDealt: Math.round(this.enemyDamageDealt),
       buildingsDemolishedThisMatch: this.buildingsDemolishedThisMatch,
@@ -8171,29 +8294,29 @@ export class KaijuArenaEngine {
           ? '¡VICTORIA EQUIPO AZUL!'
           : '¡VICTORIA EQUIPO ROJO!'
         : this.gameMode === 'ffa_4'
-          ? this.winner === 'player'
+          ? won
             ? '¡CAMPEÓN DE LA ARENA!'
             : `¡GANA ${(this.getAllFighters().find((x) => x.id === this.winnerFighterId)?.species.monsterName ?? 'RIVAL').toUpperCase()}!`
           : this.gameMode === 'challenge'
-            ? this.winner === 'player'
+            ? won
               ? `¡RETO SUPERADO · ${challengeMedalEarned?.toUpperCase() ?? ''}!`
               : 'RETO FALLIDO'
             : this.gameMode === 'local_2p'
-              ? this.winner === 'player'
+              ? won
                 ? '¡GANA P1!'
                 : '¡GANA P2!'
-              : this.gameMode === 'arcade' && this.winner === 'player' && this.arcadeStage === 4
+              : this.gameMode === 'arcade' && won && this.arcadeStage === 4
                 ? '¡CAMPEÓN ARCADE!'
                 : this.gameMode === 'tournament' &&
-                    this.winner === 'player' &&
+                    won &&
                     this.tournamentState?.currentRound === 'done'
                   ? '¡CAMPEÓN DEL TORNEO!'
-                  : this.gameMode === 'survival' && this.winner === 'player'
+                  : this.gameMode === 'survival' && won
                     ? `¡OLEADA ${this.survivalWave} SUPERADA!`
-                    : this.winner === 'player'
+                    : won
                       ? '¡VICTORIA!'
                       : 'DERROTA';
-    this.postBanner(label, this.winner === 'player' ? '#4ade80' : '#f87171');
+    this.postBanner(label, won ? '#4ade80' : '#f87171');
     this.emitSnapshot();
   }
 
@@ -8479,7 +8602,7 @@ export class KaijuArenaEngine {
 
   private spawnPowerUp(): void {
     const kinds: PowerUpType[] = ['heal', 'fury', 'shield', 'orbital_laser', 'reflect_shield'];
-    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const kind = kinds[Math.floor(this.simRandom() * kinds.length)];
     const color =
       kind === 'heal'
         ? 0x22c55e
@@ -8493,7 +8616,7 @@ export class KaijuArenaEngine {
     const spot = new THREE.Vector3();
     let support: PlatformState | null = null;
     for (let tries = 0; tries < 8; tries++) {
-      spot.set((Math.random() - 0.5) * 34, BLAST_HALF_H, (Math.random() - 0.5) * 34);
+      spot.set((this.simRandom() - 0.5) * 34, BLAST_HALF_H, (this.simRandom() - 0.5) * 34);
       support = findPlatformSupport(this.biome?.platforms ?? [], spot);
       if (!support?.spec.move) break;
     }
@@ -8557,7 +8680,7 @@ export class KaijuArenaEngine {
     if (!this.matchRules.itemsEnabled || this.phase !== 'playing') return;
     this.powerUpSpawnTimer -= dt;
     if (this.powerUpSpawnTimer <= 0 && this.powerUps.length < 2) {
-      this.powerUpSpawnTimer = 11.0 + Math.random() * 4.5;
+      this.powerUpSpawnTimer = 11.0 + this.simRandom() * 4.5;
       this.spawnPowerUp();
     }
 
@@ -8746,8 +8869,8 @@ export class KaijuArenaEngine {
       const group = new THREE.Group();
       const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
       for (let i = 0; i < 3; i++) {
-        const tx = (Math.random() - 0.5) * 32;
-        const tz = (Math.random() - 0.5) * 32;
+        const tx = (this.simRandom() - 0.5) * 32;
+        const tz = (this.simRandom() - 0.5) * 32;
         targets.push({ x: tx, z: tz, exploded: false });
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(4.2, 5.1, 28),
@@ -8823,8 +8946,8 @@ export class KaijuArenaEngine {
       const group = new THREE.Group();
       const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
       for (let i = 0; i < 4; i++) {
-        const tx = (Math.random() - 0.5) * 34;
-        const tz = (Math.random() - 0.5) * 34;
+        const tx = (this.simRandom() - 0.5) * 34;
+        const tz = (this.simRandom() - 0.5) * 34;
         targets.push({ x: tx, z: tz, exploded: false });
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(3.8, 4.9, 28),
@@ -8852,8 +8975,8 @@ export class KaijuArenaEngine {
       const group = new THREE.Group();
       const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
       for (let i = 0; i < 3; i++) {
-        const tx = (Math.random() - 0.5) * 30;
-        const tz = (Math.random() - 0.5) * 30;
+        const tx = (this.simRandom() - 0.5) * 30;
+        const tz = (this.simRandom() - 0.5) * 30;
         targets.push({ x: tx, z: tz, exploded: false });
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(4.0, 4.8, 28),
@@ -8892,7 +9015,7 @@ export class KaijuArenaEngine {
       cone.rotation.x = Math.PI;
       cone.position.y = 8.0;
       group.add(cone);
-      const startX = (Math.random() < 0.5 ? -1 : 1) * 18;
+      const startX = (this.simRandom() < 0.5 ? -1 : 1) * 18;
       group.position.set(startX, 0, -10);
       this.scene.add(group);
       this.activeEvent = {
@@ -8916,7 +9039,7 @@ export class KaijuArenaEngine {
     if (!this.activeEvent) {
       this.eventCooldownTimer -= dt;
       if (this.eventCooldownTimer <= 0) {
-        this.eventCooldownTimer = 15.0 + Math.random() * 5.0;
+        this.eventCooldownTimer = 15.0 + this.simRandom() * 5.0;
         this.startArenaEvent();
       }
       return;
@@ -9214,7 +9337,8 @@ export class KaijuArenaEngine {
       arc.mesh.geometry.dispose();
       (arc.mesh.material as THREE.Material).dispose();
     });
-    trim(this.projectiles, 72, (projectile) => {
+    // These two do damage: how many there are must not depend on the graphics quality.
+    this.trimOldest(this.projectiles, 72, (projectile) => {
       this.scene.remove(projectile.mesh);
       projectile.mesh.traverse((child) => {
         if (child instanceof THREE.Mesh) {
@@ -9224,7 +9348,7 @@ export class KaijuArenaEngine {
         }
       });
     });
-    trim(this.statusZones, 36, () => {});
+    this.trimOldest(this.statusZones, 36, () => {});
   }
 
   private updateEffects(dt: number, realDelta: number): void {
@@ -9457,7 +9581,9 @@ export class KaijuArenaEngine {
       const fighters = this.getLivingFighters().map((f, idx) => ({
         f,
         label:
-          f.id === 'player'
+          this.gameMode === 'online'
+            ? f === this.me ? 'TÚ' : 'RIVAL'
+            : f.id === 'player'
             ? 'P1'
             : f.id === 'enemy'
               ? this.gameMode === 'local_2p'
@@ -9610,10 +9736,10 @@ export class KaijuArenaEngine {
     }
 
     const targetFov =
-      this.phase === 'playing' && this.player
-        ? this.player.combatState === CombatState.DODGING
+      this.phase === 'playing' && this.me
+        ? this.me.combatState === CombatState.DODGING
           ? 53.5
-          : this.player.isSprinting
+          : this.me.isSprinting
             ? 51.5
             : 48
         : 48;
@@ -9709,6 +9835,8 @@ export class KaijuArenaEngine {
           ? Math.round(this.playerDamageDealt)
           : this.player.kos;
 
+    const me = this.me;
+    const rival = me === this.player ? this.enemy : this.player;
     this.onSnapshot({
       phase: this.phase,
       gameMode: this.gameMode,
@@ -9729,14 +9857,14 @@ export class KaijuArenaEngine {
       introTimer: this.introTimer,
       introLabel,
       clashSlowMoActive: this.clashSlowMoActive,
-      player: this.buildFighterSnapshot(this.player),
-      enemy: this.buildFighterSnapshot(this.enemy),
+      player: this.buildFighterSnapshot(me),
+      enemy: this.buildFighterSnapshot(rival),
       fighters: this.getAllFighters().map((f) => this.buildFighterSnapshot(f)),
       winnerTeam: this.winnerTeam,
       winnerFighterId: this.winnerFighterId,
       matchTime: this.matchTime,
       timeRemaining,
-      winner: this.winner,
+      winner: this.winner && ((this.winner === 'player') === (me === this.player) ? 'player' : 'enemy'),
       matchSummary: this.matchSummary,
       killCamActive: this.killCamActive,
       ultimateActive: this.ultimateActive,
@@ -9763,6 +9891,19 @@ export class KaijuArenaEngine {
             : `CPU · ${this.cpuDifficulty === 'easy' ? 'Fácil' : this.cpuDifficulty === 'normal' ? 'Normal' : this.cpuDifficulty === 'hard' ? 'Difícil' : 'Pesadilla'}`,
       muted: this.sound.muted,
       autoPausedIdle: this.autoPausedIdle,
+      online: this.online && {
+        status: this.online.lock.diverged
+          ? 'diverged'
+          : this.online.loading
+            ? 'loading'
+            : !this.online.started
+              ? 'rival_loading'
+              : this.online.lock.stalled && this.phase === 'playing'
+                ? 'waiting'
+                : 'ok',
+        delay: this.online.lock.delay,
+        stalledSteps: this.online.lock.stalledSteps,
+      },
       webglError: this.webglError,
     });
   }
@@ -9787,16 +9928,33 @@ export class KaijuArenaEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
-  private tick = (now = performance.now()): void => {
-    if (this.disposed || !this.renderer) return;
-    this.updatePerfHud(now - this.lastTimestamp);
-    const realDelta = Math.min(0.05, Math.max(0.001, (now - this.lastTimestamp) / 1000));
-    this.lastTimestamp = now;
+  /** Runs as many fixed steps as this refresh owes, or none while an input of the rival is missing. */
+  private advanceOnline(realDelta: number): void {
+    const { lock, started } = this.online!;
+    if (!started) {
+      this.updateCamera(realDelta);
+      this.inputManager.endFrame();
+      return;
+    }
+    const steps = lock.stepsDue(realDelta);
+    let done = 0;
+    while (done < steps && this.phase === 'playing' && lock.canStep()) {
+      const local = this.inputManager.readPlayerFrame(this.p1Source, true, true);
+      this.inputManager.endFrame();
+      this.advance(STEP, lock.take(encodeInput(local)));
+      // A computer that draws less often must still see the bones where the last step left them.
+      this.player.rig.root.updateMatrixWorld(true);
+      this.enemy.rig.root.updateMatrixWorld(true);
+      lock.check(() => this.hashFight());
+      done += 1;
+    }
+    if (done === 0) this.inputManager.holdFrame();
+  }
+
+  /** One step of the game, without drawing it. Online both players' inputs come in `inputs`. */
+  private advance(realDelta: number, inputs?: [number, number]): void {
     this.elapsedClock += realDelta;
     this.killCamCooldown = Math.max(0, this.killCamCooldown - realDelta);
-    this.updateAdaptiveQuality(realDelta);
-
-    this.inputManager.pollGamepadsMeta();
     this.updateKillCam(realDelta);
     const dt = realDelta * this.timeScale;
 
@@ -9852,8 +10010,9 @@ export class KaijuArenaEngine {
         this.inputManager.endFrame();
       } else if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - realDelta);
-        // The fighters are frozen, not the player: presses wait for the next live frame.
-        this.inputManager.holdFrame();
+        // The fighters are frozen, not the players: presses wait.
+        if (!inputs) this.inputManager.holdFrame();
+        else this.online?.lock.hold(inputs);
       } else {
         this.matchTime += realDelta;
         if (this.suddenDeathActive) {
@@ -9861,8 +10020,8 @@ export class KaijuArenaEngine {
           this.suddenDeathBombTimer -= realDelta;
           if (this.suddenDeathTimer >= 6.0 && this.suddenDeathBombTimer <= 0) {
             this.suddenDeathBombTimer = 6.5;
-            const bx = (Math.random() - 0.5) * 28;
-            const bz = (Math.random() - 0.5) * 28;
+            const bx = (this.simRandom() - 0.5) * 28;
+            const bz = (this.simRandom() - 0.5) * 28;
             const bp = _vecA.set(bx, 0.8, bz);
             this.sound.playExplosion();
             this.spawnBurst(bp, 0xf43f5e, 18, 13, false);
@@ -9933,7 +10092,11 @@ export class KaijuArenaEngine {
           this.p1Source.kind === 'keyboard_p1' &&
           this.p2Source.kind === 'keyboard_p2';
 
-        if (!this.player.eliminated) {
+        if (inputs && this.online) {
+          const [hostFrame, guestFrame] = this.online.lock.release(inputs);
+          this.applyActionFrame(this.player, hostFrame, dt);
+          this.applyActionFrame(this.enemy, guestFrame, dt);
+        } else if (!this.player.eliminated) {
           const p1Frame = this.inputManager.readPlayerFrame(
             this.p1Source,
             !sharedKeyboard,
@@ -9965,7 +10128,7 @@ export class KaijuArenaEngine {
           this.applyActionFrame(this.player, p1Frame, dt);
         }
 
-        if (!this.enemy.eliminated) {
+        if (!inputs && !this.enemy.eliminated) {
           if (this.gameMode === 'local_2p') {
             const p2Frame = this.inputManager.readPlayerFrame(this.p2Source, false, false);
             this.applyActionFrame(this.enemy, p2Frame, dt);
@@ -10033,6 +10196,21 @@ export class KaijuArenaEngine {
       this.updateEffects(dt, realDelta);
       this.updateImpactDebugVisuals(realDelta);
       this.updateCamera(realDelta);
+    }
+  }
+
+  private tick = (now = performance.now()): void => {
+    if (this.disposed || !this.renderer) return;
+    this.updatePerfHud(now - this.lastTimestamp);
+    const realDelta = Math.min(0.05, Math.max(0.001, (now - this.lastTimestamp) / 1000));
+    this.lastTimestamp = now;
+    this.updateAdaptiveQuality(realDelta);
+    this.inputManager.pollGamepadsMeta();
+
+    if (this.online && this.phase === 'playing') this.advanceOnline(realDelta);
+    else this.advance(realDelta);
+
+    if (this.phase !== 'select' || this.lobbyScreen !== 'menu') {
       this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
       this.renderWaterPlanarReflection();
       this.renderer.render(this.scene, this.camera);
@@ -10053,6 +10231,7 @@ export class KaijuArenaEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.endOnlineMatch();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     if (this.touchGuardTimeout !== null) {
