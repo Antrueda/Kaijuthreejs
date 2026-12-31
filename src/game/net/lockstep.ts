@@ -16,6 +16,7 @@ const FLAGS = [
   'upHeld', 'downHeld', 'leftHeld', 'rightHeld', 'guardHeld', 'jumpHeld', 'runHeld', 'verticalHeld',
   'guardJustPressed', 'jumpJustPressed', 'attackJustPressed', 'heavyJustPressed', 'specialJustPressed',
   'verticalJustPressed', 'grabJustPressed', 'dodgeJustPressed', 'ultimateJustPressed', 'tauntJustPressed',
+  'ultimateHeld',
 ] as const satisfies readonly (keyof PlayerActionFrame)[];
 
 /** Mask of the presses, which last one step, as opposed to what is held down. */

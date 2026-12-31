@@ -30,7 +30,7 @@ export function getControlRows(
       { label: key('heavy'), text: 'Fuerte' },
       { label: key('special', ' / clic der.'), text: 'Especial' },
       { label: key('grab'), text: 'Agarre' },
-      { label: key('ultimate'), text: 'Definitiva' },
+      { label: key('ultimate'), text: 'Definitiva, mantener rayo' },
       ...(pad ? [] : [{ label: key('taunt'), text: 'Rugido' }]),
     ],
   };

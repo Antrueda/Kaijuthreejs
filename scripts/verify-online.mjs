@@ -17,7 +17,7 @@ const { Lockstep, STEP, encodeInput, decodeInput, seededRandom, delayForPing, us
 
 const idle = decodeInput(encodeInput({ moveX: 0, moveZ: 0 }));
 assert.ok(Object.values(idle).every((v) => !v), 'sin tocar nada no se mueve');
-const pressed = { ...idle, moveX: 1, moveZ: -1, guardHeld: true, tauntJustPressed: true };
+const pressed = { ...idle, moveX: 1, moveZ: -1, guardHeld: true, tauntJustPressed: true, ultimateHeld: true };
 assert.deepEqual(decodeInput(encodeInput(pressed)), pressed, 'los controles llegan enteros');
 
 /** Runs two sides for `ticks` screen refreshes; `split` spoils the second fight from that step on. */

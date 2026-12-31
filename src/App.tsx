@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CommandListModal } from './components/CommandListModal';
+import { BeamClashBar } from './components/BeamClashBar';
 import { ControlsHelp, getControlRows } from './components/ControlsHelp';
 import { FighterHUDCard } from './components/FighterHUDCard';
 import { FullscreenButton } from './components/FullscreenButton';
@@ -26,7 +27,8 @@ import { KaijuArenaEngine } from './game/engine';
 import { loadProgress } from './game/progressStore';
 import { normalizeRoomCode, OnlineRoom, type OnlineRoomState } from './game/net/room';
 import { MUTATIONS, ROSTER } from './game/roster';
-import { loadSettings, saveSettings } from './game/settingsStore';
+import { getFaceButtonLabels } from './game/inputManager';
+import { formatKeyCode, loadSettings, saveSettings } from './game/settingsStore';
 import {
   AccessibilitySettings,
   ArenaId,
@@ -139,6 +141,11 @@ export function App() {
 
   const sharedScreen = snap?.gameMode === 'local_2p';
   const sharedKeyboard = sharedScreen && p1Source.kind === 'keyboard_p1' && p2Source.kind === 'keyboard_p2';
+  const clashButton = (source: PlayerInputSource, player: 'p1' | 'p2') =>
+    source.kind === 'gamepad' ? getFaceButtonLabels(source.vendor).attack : formatKeyCode(keyBindings[player].ultimate);
+  const clashPrompt = touchEnabled
+    ? '¡Pulsa Furia sin parar!'
+    : `¡Pulsa ${clashButton(p1Source, 'p1')}${sharedScreen ? ` (P1) o ${clashButton(p2Source, 'p2')} (P2)` : ''} sin parar!`;
   const p1Help = getControlRows(p1Source, keyBindings.p1, { sharedKeyboard, glides: snap?.player.species.speciesId === 'cyber_drake' });
   const p2Help = getControlRows(p2Source, keyBindings.p2, { sharedKeyboard });
 
@@ -851,7 +858,7 @@ export function App() {
           )}
 
           {/* Transient event banner */}
-          {snap.eventBanner && snap.phase === 'playing' && (
+          {snap.eventBanner && !snap.beamClash && snap.phase === 'playing' && (
             <div className={`pointer-events-none absolute top-20 ${phoneHud ? 'portrait:mt-28' : ''} inset-x-0 z-20 flex justify-center`}>
               <div
                 key={snap.eventBanner.seq}
@@ -877,16 +884,20 @@ export function App() {
               </div>
             )}
 
+          {snap.beamClash && snap.phase === 'playing' && <BeamClashBar clash={snap.beamClash} prompt={clashPrompt} />}
+
           {/* Virtual Touch Controls */}
           {touchEnabled && snap.phase === 'playing' && (
             <TouchControlsOverlay
               ultimateReady={snap.player.furyMeter >= 100}
+              clashing={snap.beamClash?.mine}
               burstReady={snap.player.canBurstBreaker}
               tauntReady={snap.player.tauntCooldown <= 0}
               onMove={(x, z) => engineRef.current?.setTouchJoystick(x, z)}
               onGuard={(held) => engineRef.current?.setTouchGuard(held)}
               onRun={(held) => engineRef.current?.setTouchRun(held)}
               onJumpHold={(held) => engineRef.current?.setTouchJump(held)}
+              onUltimateHold={(held) => engineRef.current?.setTouchUltimate(held)}
               onAttack={(repeat) => engineRef.current?.pressAutoStrike(repeat)}
               onAttackEnd={() => engineRef.current?.setTouchVertical(false)}
               onAction={(action) => engineRef.current?.triggerActionButton(action)}
