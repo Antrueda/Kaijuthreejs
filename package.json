@@ -16,6 +16,7 @@
     "verify:hud": "node scripts/verify-hud.mjs",
     "verify:camera": "node scripts/verify-camera.mjs",
     "verify:online": "node scripts/verify-online.mjs",
+    "verify:fury-beam": "node scripts/verify-fury-beam.mjs",
     "verify:controls": "node scripts/verify-controls.mjs",
     "verify:platforms": "node scripts/verify-platforms.mjs",
     "verify:effect-models": "node scripts/verify-effect-models.mjs",

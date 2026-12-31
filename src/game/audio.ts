@@ -650,6 +650,34 @@ export class SoundEngine {
     this.playExplosion();
   }
 
+  /** A rising hum while the energy gathers. */
+  public playBeamCharge(seconds: number): void {
+    this.playBeamTone('sine', 90, 620, seconds, 0.2);
+  }
+
+  /** The roar of a beam for as long as it can last. */
+  public playBeamFire(seconds: number): void {
+    this.playBeamTone('sawtooth', 210, 120, seconds, 0.13);
+    this.playBeamTone('square', 58, 46, seconds, 0.1);
+  }
+
+  private playBeamTone(type: OscillatorType, from: number, to: number, seconds: number, volume: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, now);
+    osc.frequency.exponentialRampToValueAtTime(to, now + seconds);
+    gain.gain.setValueAtTime(this.gainFor('combat', volume), now);
+    gain.gain.setValueAtTime(this.gainFor('combat', volume), now + seconds * 0.85);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + seconds + 0.02);
+  }
+
   public playStatusTick(kind: 'burn' | 'poison' | 'shock' | 'freeze' | 'ink'): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

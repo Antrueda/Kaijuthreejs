@@ -452,6 +452,14 @@ export interface GameSnapshot {
   matchSummary: MatchSummary | null;
   killCamActive: boolean;
   ultimateActive: boolean;
+  /** Two fury beams pushing each other: `front` is where they meet, from 0 (at `first`) to 1 (at `second`). */
+  beamClash: {
+    remaining: number;
+    front: number;
+    first: { name: string; color: string; presses: number };
+    second: { name: string; color: string; presses: number };
+    mine: boolean;
+  } | null;
   koSlowMoActive: boolean;
   finisherSlowMoActive: boolean;
   weatherLabel: string;

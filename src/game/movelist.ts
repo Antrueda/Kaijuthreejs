@@ -131,6 +131,13 @@ export const UNIVERSAL_COMMANDS: CommandEntry[] = [
     description: 'Al llenar la barra de Furia, desata una cinemática con zoom y ataque definitivo único.',
   },
   {
+    name: 'Rayo de Furia (100%)',
+    input: 'Mantener Q / R',
+    p2Input: 'Mantener Num 6 / /',
+    category: 'Básico',
+    description: 'Rayo propio de cada kaiju, más largo cuanto más mantienes. Si dos rayos se encuentran hay choque: gana quien pulse más veces Furia en 7 s. Un escudo levantado justo cuando llega (0.1 s) lo desvía.',
+  },
+  {
     name: 'Recoger y Lanzar Escombros',
     input: 'F (cerca de escombros) → F/J/U/I',
     p2Input: 'Num 4 / ; → Num 1/4',

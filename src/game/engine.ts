@@ -21,6 +21,11 @@ import {
 } from './combat/kaijuMoves';
 import { pickAutoStrike } from './combat/autoStrike';
 import { CPU_STYLES } from './combat/cpuStyles';
+import {
+  BEAM_CHARGE, BEAM_DEFLECT_WINDOW, BEAM_FIRE_MAX, BEAM_FIRE_MIN, BEAM_HOLD, BEAM_RANGE, BEAM_SHIELD_DRAIN, BEAM_STYLES,
+  CLASH_DISTANCE, CLASH_TIE_DAMAGE, CLASH_TIME, CLASH_WIN_DAMAGE, clashFront, CPU_CLASH_RATE,
+} from './combat/furyBeam';
+import { BeamVisuals, type BeamSegment, type BeamStar } from './render/beamVisuals';
 import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { buildRootShell, poseRootShell, rootMaterial, rootSpikeGeometry } from './render/rootModels';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
@@ -251,6 +256,27 @@ type AttackPose =
   | 'taunt'
   | 'none';
 
+/** How long a parry lasts from the press (see applyActionFrame and raiseCpuGuard). */
+const PARRY_TIME = 0.18;
+
+/** The fury attack of someone who holds the button down. */
+interface FuryBeam {
+  phase: 'charge' | 'fire' | 'clash';
+  timer: number;
+  target: FighterEntity;
+  dir: THREE.Vector3;
+  length: number;
+  held: boolean;
+  /** Everyone it has reached, and those it is carrying along. */
+  reached: Set<FighterEntity>;
+  caught: Set<FighterEntity>;
+  /** Where a rival turned it away, as a distance from its owner. */
+  deflectedAt: number | null;
+  tickTimer: number;
+  presses: number;
+  cpuPressTimer: number;
+}
+
 interface FighterEntity {
   id: string;
   isPlayer: boolean;
@@ -413,6 +439,14 @@ interface FighterEntity {
   aiSeenAttack: number;
   // Fury meter & cinematic Ultimate
   furyMeter: number;
+  /** Seconds the fury button has been down, until it becomes a beam or, let go sooner, the ultimate. */
+  furyHold: number;
+  beam: FuryBeam | null;
+  /** CPU: the rival beam it has already reacted to, and what it will do about it. */
+  aiSeenBeam: FuryBeam | null;
+  aiBeamPlan: 'clash' | 'deflect' | 'dodge' | 'none';
+  /** Seconds it still saves a full meter for a beam; null until it fills. */
+  aiBeamWait: number | null;
   // Rubble pickup & directional throw
   carryingRubble: boolean;
   rubbleMesh: THREE.Mesh;
@@ -849,6 +883,8 @@ export class KaijuArenaEngine {
   private ultimateTimer = 0;
   private ultimateTriggered = false;
   private ultimateCaster: FighterEntity | null = null;
+  private beamClash: { first: FighterEntity; second: FighterEntity; timer: number; front: number } | null = null;
+  private beamVisuals!: BeamVisuals;
   private koSlowMoActive = false;
   private koSlowMoTimer = 0;
   private koSlowMoPos = new THREE.Vector3();
@@ -1366,6 +1402,8 @@ export class KaijuArenaEngine {
     for (const effect of [...this.shardInstances, ...this.chunkInstances, ...Object.values(this.puddleInstances)]) effect.mesh.receiveShadow = true;
     for (const effect of [this.glowInstances, this.dropInstances, ...Object.values(this.puddleInstances)]) effect.mesh.layers.set(EFFECTS_LAYER);
     this.scene.add(...this.getInstancedEffects().map((effect) => effect.mesh));
+    this.beamVisuals = new BeamVisuals(EFFECTS_LAYER);
+    this.scene.add(this.beamVisuals.group);
     loadEffectModels().then(
       (models) => {
         if (this.disposed) return;
@@ -1890,6 +1928,11 @@ export class KaijuArenaEngine {
       aiStanceTimer: 0,
       aiSeenAttack: 0,
       furyMeter: this.gameMode === 'practice' ? 100 : isBoss ? 30 : this.matchRules.initialFury,
+      furyHold: 0,
+      beam: null,
+      aiSeenBeam: null,
+      aiBeamPlan: 'none',
+      aiBeamWait: null,
       carryingRubble: false,
       rubbleMesh,
       stunStarsGroup,
@@ -2510,6 +2553,7 @@ export class KaijuArenaEngine {
         f.stocks, f.kos, f.stateTimer, f.grabHoldTimer, f.combatState.length].forEach(add);
     }
     this.projectiles.forEach((p) => { add(p.pos.x); add(p.pos.y); add(p.pos.z); });
+    for (const f of [this.player, this.enemy]) if (f.beam) [f.beam.length, f.beam.timer, f.beam.presses, f.beam.phase.length].forEach(add);
     this.biome?.structures.forEach((s) => add(s.health));
     this.hazards.forEach((h) => add(h.health));
     this.powerUps.forEach((p) => { add(p.pos.x); add(p.kind.length); });
@@ -2564,6 +2608,7 @@ export class KaijuArenaEngine {
     this.ultimateTimer = 0;
     this.ultimateTriggered = false;
     this.ultimateCaster = null;
+    this.beamClash = null;
     this.koSlowMoActive = false;
     this.koSlowMoTimer = 0;
     this.finisherSlowMoActive = false;
@@ -2635,6 +2680,7 @@ export class KaijuArenaEngine {
   }
 
   public returnToSelect(): void {
+    this.beamVisuals.draw([], [], 0, this.camera);
     this.endOnlineMatch();
     this.clearProjectiles();
     this.clearStatusZones();
@@ -2651,6 +2697,7 @@ export class KaijuArenaEngine {
     this.killCamCooldown = 0;
     this.ultimateActive = false;
     this.ultimateCaster = null;
+    this.beamClash = null;
     this.koSlowMoActive = false;
     this.koSlowMoTimer = 0;
     this.suddenDeathActive = false;
@@ -2739,6 +2786,10 @@ export class KaijuArenaEngine {
 
   public setTouchJump(held: boolean): void {
     this.inputManager.setTouchJump(held);
+  }
+
+  public setTouchUltimate(held: boolean): void {
+    this.inputManager.setTouchUltimate(held);
   }
 
   public setTouchVertical(held: boolean): void {
@@ -3422,6 +3473,7 @@ export class KaijuArenaEngine {
     this.suddenDeathActive = true;
     this.suddenDeathTimer = 0;
     this.suddenDeathBombTimer = 6.0;
+    this.player.beam = this.enemy.beam = null;
     this.clearProjectiles();
     this.clearStatusZones();
     this.player.pos.set(-9.5, 1.5, 2.0);
@@ -3469,7 +3521,7 @@ export class KaijuArenaEngine {
   }
 
   private checkAttackClash(): void {
-    if (this.clashCooldown > 0 || this.clashSlowMoActive || this.ultimateActive) return;
+    if (this.clashCooldown > 0 || this.clashSlowMoActive || this.ultimateActive || this.beamClash) return;
     const p = this.player;
     const e = this.enemy;
     if (p.meleeActiveTimer <= 0 || e.meleeActiveTimer <= 0) return;
@@ -3839,7 +3891,7 @@ export class KaijuArenaEngine {
       this.spawnShockRing(f.pos, new THREE.Color(f.species.accentColor).getHex(), 5.0, 0.35);
       this.spawnFloatingDamage(f.pos, '¡FURIA 100%!', f.species.accentColor);
       this.postBanner(
-        f === this.me ? '¡FURIA LISTA! PULSA Q / R' : `¡${f.species.monsterName.toUpperCase()} FURIA LISTA!`,
+        f === this.me ? '¡FURIA LISTA! PULSA, O MANTÉN PARA EL RAYO' : `¡${f.species.monsterName.toUpperCase()} FURIA LISTA!`,
         f.species.accentColor
       );
     }
@@ -3890,6 +3942,408 @@ export class KaijuArenaEngine {
         this.addFrost(other, f);
       }
     }
+  }
+
+  private canStartFuryBeam(f: FighterEntity): boolean {
+    return !this.ultimateActive && !f.grabTarget && f.snareTimer <= 0 && (
+      f.combatState === CombatState.NORMAL || f.combatState === CombatState.SHIELDING ||
+      f.combatState === CombatState.PARRYING || f.combatState === CombatState.DODGING
+    );
+  }
+
+  private startFuryBeam(f: FighterEntity): void {
+    const style = BEAM_STYLES[f.species.speciesId];
+    f.furyHold = 0;
+    f.combatState = CombatState.NORMAL;
+    f.stateTimer = 0;
+    f.guardHeld = false;
+    f.heavyChargeTimer = 0;
+    f.rig.heavyChargeAura.visible = false;
+    f.meleeActiveTimer = 0;
+    f.meteorActive = false;
+    f.bufferedAttack = false;
+    if (f.carryingRubble) {
+      this.joltPrototype.releaseHeldObject(f.id);
+      f.carryingRubble = false;
+      f.rubbleMesh.visible = false;
+    }
+    this.cancelRespawnInvuln(f);
+    f.beam = {
+      phase: 'charge', timer: 0, target: this.findNearestEnemy(f), dir: new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw)), length: 0,
+      held: true, reached: new Set(), caught: new Set(), deflectedAt: null, tickTimer: 0, presses: 0, cpuPressTimer: 0.3,
+    };
+    this.beginStrike(f, BEAM_CHARGE, 'Roar_Threat', null);
+    f.attackPose = 'jab';
+    f.attackAnimDuration = BEAM_CHARGE + 0.5;
+    f.currentMoveLabel = style.name;
+    this.sound.playRoar(f.species.speciesId, 1.2);
+    this.sound.playBeamCharge(BEAM_CHARGE);
+    this.spawnShockRing(f.pos, style.edge, 5.5, 0.4);
+    this.postBanner(`¡${style.name.toUpperCase()}!`, f.species.accentColor);
+  }
+
+  /** Once the pose of the shot has blended in. */
+  private holdsBeamPose(f: FighterEntity): boolean {
+    if (!f.beam || f.beam.phase === 'charge') return false;
+    return (f.beam.phase === 'clash' ? this.beamClash?.timer ?? 0 : f.beam.timer) > 0.08;
+  }
+
+  private beamOrigin(f: FighterEntity, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(f.pos.x + Math.sin(f.yaw) * 1.5, f.pos.y + BEAM_STYLES[f.species.speciesId].height, f.pos.z + Math.cos(f.yaw) * 1.5);
+  }
+
+  /** Turns towards the target and points the beam at its chest. */
+  private aimBeam(f: FighterEntity, beam: FuryBeam): void {
+    const { target } = beam;
+    f.yaw = Math.atan2(target.pos.x - f.pos.x, target.pos.z - f.pos.z);
+    beam.dir.set(target.pos.x, target.pos.y + 1.6, target.pos.z).sub(this.beamOrigin(f, _vecB));
+    // Someone right in front would leave it pointing backwards or straight down.
+    if (beam.dir.x * Math.sin(f.yaw) + beam.dir.z * Math.cos(f.yaw) < 0.6) beam.dir.set(Math.sin(f.yaw), 0, Math.cos(f.yaw));
+    beam.dir.normalize();
+  }
+
+  private updateFuryBeams(dt: number): void {
+    if (this.beamClash) this.updateBeamClash(dt);
+    this.inputManager.beamClash = this.beamClash !== null;
+    for (const f of this.getLivingFighters()) {
+      const { beam } = f;
+      if (!beam) continue;
+      // Any blow, grab or fall cuts it short. The fury is spent when the beam leaves, not before.
+      if (f.combatState !== CombatState.NORMAL) {
+        f.beam = null;
+        f.attackAnimTimer = 0;
+        continue;
+      }
+      f.attackAnimTimer = f.attackAnimDuration;
+      if (beam.phase === 'clash') continue;
+      f.vel.set(0, 0, 0);
+      beam.timer += dt;
+      if (beam.phase === 'charge') {
+        this.aimBeam(f, beam);
+        if (beam.timer >= BEAM_CHARGE) this.fireFuryBeam(f, beam);
+      } else {
+        this.advanceFuryBeam(f, beam, dt);
+      }
+    }
+  }
+
+  private fireFuryBeam(f: FighterEntity, beam: FuryBeam): void {
+    beam.phase = 'fire';
+    beam.timer = 0;
+    beam.length = 1;
+    f.furyMeter = 0;
+    this.beginStrike(f, 0, BEAM_STYLES[f.species.speciesId].clip, null);
+    this.sound.playBeamFire(BEAM_FIRE_MAX);
+    this.screenShake = Math.max(this.screenShake, 0.7);
+    this.triggerImpactFlash(f.species.accentColor);
+    this.applySquash(f, 1.18, 0.86, 1.1);
+    this.spawnShockRing(f.pos, BEAM_STYLES[f.species.speciesId].edge, 7, 0.4);
+  }
+
+  private advanceFuryBeam(f: FighterEntity, beam: FuryBeam, dt: number): void {
+    const style = BEAM_STYLES[f.species.speciesId];
+    const origin = this.beamOrigin(f, new THREE.Vector3());
+    let reach = beam.deflectedAt ?? BEAM_RANGE;
+    if (beam.dir.y < -0.01) {
+      // Aimed down, it ends where it meets the arena floor.
+      const toFloor = (origin.y - 0.1) / -beam.dir.y;
+      const x = origin.x + beam.dir.x * toFloor;
+      const z = origin.z + beam.dir.z * toFloor;
+      if (origin.y > 0 && Math.abs(x) <= ARENA_HALF_W && Math.abs(z) <= ARENA_HALF_D) reach = Math.min(reach, toFloor);
+    }
+    beam.length = Math.min(reach, beam.length + style.speed * dt);
+    beam.tickTimer -= dt;
+    const ticks = beam.tickTimer <= 0;
+    if (ticks) beam.tickTimer += 0.12;
+    this.screenShake = Math.max(this.screenShake, 0.16);
+
+    for (const other of this.getLivingFighters()) {
+      if (!this.isHostile(f, other)) continue;
+      const toOther = new THREE.Vector3(other.pos.x, other.pos.y + 1.5, other.pos.z).sub(origin);
+      const along = toOther.dot(beam.dir);
+      const aside = Math.sqrt(Math.max(0, toOther.lengthSq() - along * along));
+      if (along < -0.8 || along > beam.length + 0.6 || aside > style.radius + 1.1 || other.isInvulnerable) {
+        beam.caught.delete(other);
+        continue;
+      }
+      if (other.beam && !this.beamClash) {
+        this.startBeamClash(f, other);
+        return;
+      }
+      const first = !beam.reached.has(other);
+      beam.reached.add(other);
+      if (other.combatState === CombatState.PARRYING && first && other.stateTimer >= PARRY_TIME - BEAM_DEFLECT_WINDOW) {
+        this.deflectFuryBeam(beam, other, along);
+        return;
+      }
+      if (other.combatState === CombatState.PARRYING || other.combatState === CombatState.SHIELDING) {
+        // The guard holds the beam back while it lasts.
+        beam.length = Math.min(beam.length, Math.max(1, along - 0.9));
+        other.shieldHealth = Math.max(0, other.shieldHealth - BEAM_SHIELD_DRAIN * dt);
+        if (ticks) this.spawnBurst(_vecA.copy(origin).addScaledVector(beam.dir, beam.length), 0x4db8ff, 5, 9, false);
+        if (other.shieldHealth <= 0) this.triggerShieldBreak(other);
+        continue;
+      }
+      if (other.combatState === CombatState.SHIELD_BROKEN) continue;
+      if (first) {
+        // An ordinary hit, so grabs, held rubble, frost and staggers answer as they always do.
+        this.applyKaijuHit(other, 3, 3, 0.05, beam.dir, f, style.name, 1);
+      }
+      beam.caught.add(other);
+      other.combatState = CombatState.HITSTUN;
+      other.stateTimer = Math.max(other.stateTimer, 0.2);
+      other.vel.set(beam.dir.x * 3.5, 0, beam.dir.z * 3.5);
+      if (ticks && !first) {
+        const damage = style.damagePerSecond * 0.12 * (f.species.attackPower ?? 1) * (other.shieldBuffTimer > 0 ? 0.65 : 1);
+        other.damagePercent = Math.min(999, other.damagePercent + damage);
+        if (f === this.me) this.playerDamageDealt += damage;
+        else this.enemyDamageDealt += damage;
+        other.hitFlashTimer = 0.05;
+        this.spawnBurst(_vecA.set(other.pos.x, other.pos.y + 1.6, other.pos.z), style.edge, 5, 11, false);
+      }
+    }
+
+    if (ticks) {
+      for (let d = 3; d < beam.length; d += 4) {
+        this.damageNearbyProps(_vecA.copy(origin).addScaledVector(beam.dir, d), style.radius + 0.6, 14, _vecC.set(beam.dir.x, 0, beam.dir.z));
+      }
+    }
+    if (beam.timer >= BEAM_FIRE_MAX || (beam.timer >= BEAM_FIRE_MIN && !beam.held)) this.endFuryBeam(f, beam);
+  }
+
+  /** The last push launches whoever is still inside. */
+  private endFuryBeam(f: FighterEntity, beam: FuryBeam): void {
+    const style = BEAM_STYLES[f.species.speciesId];
+    f.beam = null;
+    f.attackAnimTimer = Math.min(f.attackAnimTimer, 0.2);
+    f.attackCooldown = Math.max(f.attackCooldown, 0.25);
+    for (const other of beam.caught) {
+      if (other.eliminated || other.combatState !== CombatState.HITSTUN) continue;
+      const dir = new THREE.Vector3(beam.dir.x, 0, beam.dir.z).normalize().setY(0.55).normalize();
+      this.applyKaijuHit(other, style.damage, style.knockback, 1.25, dir, f, style.name, 1);
+      if (style.status) this.applyStatusEffect(other, style.status, style.statusTime, f);
+      this.registerComboHit(f);
+      this.sound.playExplosion();
+      this.spawnShockRing(other.pos, style.edge, 7, 0.4);
+    }
+  }
+
+  private deflectFuryBeam(beam: FuryBeam, by: FighterEntity, along: number): void {
+    beam.deflectedAt = beam.length = Math.max(1, along - 0.9);
+    beam.timer = Math.max(beam.timer, BEAM_FIRE_MAX - 0.6);
+    beam.held = true;
+    this.addFury(by, 25);
+    this.sound.playParry();
+    this.screenShake = Math.max(this.screenShake, 0.6);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
+    this.triggerImpactFlash('#fde047');
+    this.spawnShockRing(by.pos, 0xffe066, 7.5, 0.4);
+    this.spawnFloatingDamage(by.pos, '¡DESVÍO!', '#fde047');
+    this.postBanner('¡DESVÍO PERFECTO!', '#fde047');
+    if (by === this.me) {
+      this.progress.successfulParries += 1;
+      saveProgress(this.progress);
+    }
+  }
+
+  private startBeamClash(first: FighterEntity, second: FighterEntity): void {
+    this.beamClash = { first, second, timer: 0, front: 0.5 };
+    for (const [f, rival] of [[first, second], [second, first]]) {
+      const beam = f.beam!;
+      if (beam.phase === 'charge') this.beginStrike(f, 0, BEAM_STYLES[f.species.speciesId].clip, null);
+      beam.caught.clear();
+      beam.phase = 'clash';
+      beam.target = rival;
+      beam.presses = 0;
+      f.furyMeter = 0;
+    }
+    this.sound.playClash();
+    this.sound.playBeamFire(CLASH_TIME);
+    this.screenShake = 1;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
+    this.triggerImpactFlash('#ffffff');
+  }
+
+  private updateBeamClash(dt: number): void {
+    const clash = this.beamClash!;
+    const { first, second } = clash;
+    if (first.beam?.phase !== 'clash' || second.beam?.phase !== 'clash' || first.eliminated || second.eliminated) {
+      // One of them was carried out of the arena: the other's beam simply dies away.
+      for (const f of [first, second]) if (f.beam?.phase === 'clash') f.beam = null;
+      this.beamClash = null;
+      return;
+    }
+    clash.timer += dt;
+    clash.front += (clashFront(first.beam.presses, second.beam.presses) - clash.front) * at60(0.14, dt);
+    const apart = Math.hypot(second.pos.x - first.pos.x, second.pos.z - first.pos.z);
+    for (const f of [first, second]) {
+      // Nothing else touches them until it is settled.
+      f.tempInvulnTimer = Math.max(f.tempInvulnTimer, 0.1);
+      this.syncFighterInvulnerability(f);
+      this.aimBeam(f, f.beam!);
+      const back = _vecC.set(-Math.sin(f.yaw), 0, -Math.cos(f.yaw));
+      const room = Math.abs(f.pos.x + back.x * 2) < ARENA_HALF_W && Math.abs(f.pos.z + back.z * 2) < ARENA_HALF_D;
+      f.vel.copy(back).multiplyScalar(apart < CLASH_DISTANCE && room ? 5 : 0);
+    }
+    const span = this.beamOrigin(first, new THREE.Vector3()).distanceTo(this.beamOrigin(second, _vecA));
+    first.beam.length = span * clash.front;
+    second.beam.length = span * (1 - clash.front);
+    this.screenShake = Math.max(this.screenShake, 0.14 + 0.2 * (clash.timer / CLASH_TIME));
+    if (clash.timer >= CLASH_TIME) this.settleBeamClash(first, first.beam, second, second.beam);
+  }
+
+  private settleBeamClash(first: FighterEntity, firstBeam: FuryBeam, second: FighterEntity, secondBeam: FuryBeam): void {
+    this.beamClash = null;
+    const meeting = this.beamOrigin(first, new THREE.Vector3()).addScaledVector(firstBeam.dir, firstBeam.length);
+    const tie = firstBeam.presses === secondBeam.presses;
+    const [winner, beam, loser] = firstBeam.presses > secondBeam.presses ? [first, firstBeam, second] : [second, secondBeam, first];
+    for (const f of [first, second]) {
+      f.beam = null;
+      f.attackAnimTimer = 0.2;
+      f.tempInvulnTimer = 0;
+      f.respawnInvulnTimer = 0;
+      this.syncFighterInvulnerability(f);
+    }
+    const strike = (by: FighterEntity, hit: FighterEntity, damage: number, knockback: number) => {
+      const style = BEAM_STYLES[by.species.speciesId];
+      const dir = new THREE.Vector3(hit.pos.x - by.pos.x, 0, hit.pos.z - by.pos.z).normalize().setY(0.5).normalize();
+      this.applyKaijuHit(hit, damage, knockback, 1.3, dir, by, 'Choque de Rayos', 1);
+      if (!tie && style.status) this.applyStatusEffect(hit, style.status, style.statusTime, by);
+      this.spawnShockRing(hit.pos, style.edge, 10, 0.55);
+    };
+    if (tie) {
+      strike(first, second, CLASH_TIE_DAMAGE, 17);
+      strike(second, first, CLASH_TIE_DAMAGE, 17);
+      this.postBanner('¡EMPATE DE RAYOS!', '#fef08a');
+    } else {
+      strike(winner, loser, CLASH_WIN_DAMAGE, 23);
+      // Its beam runs on through the loser for a moment.
+      winner.beam = beam;
+      beam.phase = 'fire';
+      beam.timer = BEAM_FIRE_MAX - 0.5;
+      beam.held = true;
+      beam.reached.add(loser);
+      loser.tempInvulnTimer = 0.55;
+      this.syncFighterInvulnerability(loser);
+      this.postBanner(`¡${winner.species.monsterName.toUpperCase()} GANA EL CHOQUE!`, winner.species.accentColor);
+    }
+    this.sound.playExplosion();
+    this.sound.playKillCam();
+    this.screenShake = 1.1;
+    this.triggerImpactFlash('#ffffff');
+    this.spawnShockRing(meeting, 0xffffff, 12, 0.6);
+    this.spawnSmokePlume(meeting, 0x94a3b8, 10, 2.2, 7, 3, 1.4);
+  }
+
+  /** What the CPU does about a beam aimed at it: answers with its own, turns it away, or gets out of the way. */
+  private cpuAnswersBeam(ai: FighterEntity, parryChance: number): boolean {
+    const shooter = this.getLivingFighters().find((o) => o.beam && o.beam.phase !== 'clash' && o.beam.target === ai && this.isHostile(ai, o));
+    if (!shooter?.beam) return false;
+    const { beam } = shooter;
+    if (ai.aiSeenBeam !== beam) {
+      if (beam.phase === 'charge' && beam.timer < 0.3) return false;
+      ai.aiSeenBeam = beam;
+      const roll = Math.random();
+      ai.aiBeamPlan = ai.furyMeter >= 100 && !this.ultimateActive && roll < 0.35 + parryChance ? 'clash'
+        : Math.random() < parryChance * 0.4 ? 'deflect'
+          : Math.random() < 0.3 + parryChance ? 'dodge' : 'none';
+    }
+    if (ai.aiBeamPlan === 'clash') {
+      ai.aiBeamPlan = 'none';
+      if (this.canStartFuryBeam(ai)) this.startFuryBeam(ai);
+      return true;
+    }
+    if (beam.phase !== 'fire' || beam.deflectedAt !== null) return false;
+    const { speed, radius } = BEAM_STYLES[shooter.species.speciesId];
+    const arrival = (ai.pos.distanceTo(shooter.pos) - 2 - beam.length) / speed;
+    if (ai.aiBeamPlan === 'deflect' && ai.isOnFloor && arrival < 0.06) {
+      ai.aiBeamPlan = 'none';
+      this.raiseCpuGuard(ai, 0.6, true);
+      return true;
+    }
+    if (ai.aiBeamPlan === 'dodge' && arrival < 0.12) {
+      ai.aiBeamPlan = 'none';
+      const side = (ai.pos.x - shooter.pos.x) * beam.dir.z - (ai.pos.z - shooter.pos.z) * beam.dir.x > -radius * 0.2 ? 1 : -1;
+      this.performDodge(ai, beam.dir.z * side, -beam.dir.x * side, false);
+      return true;
+    }
+    return false;
+  }
+
+  /** `first` is whoever stands further left, which is also left on screen. */
+  private describeBeamClash(me: FighterEntity): GameSnapshot['beamClash'] {
+    if (!this.beamClash) return null;
+    const { first, second, timer, front } = this.beamClash;
+    const side = (f: FighterEntity) => ({
+      name: f.species.monsterName,
+      color: `#${BEAM_STYLES[f.species.speciesId].edge.toString(16).padStart(6, '0')}`,
+      presses: f.beam?.presses ?? 0,
+    });
+    const swap = first.pos.x > second.pos.x;
+    return {
+      remaining: Math.max(0, CLASH_TIME - timer),
+      front: swap ? 1 - front : front,
+      first: side(swap ? second : first),
+      second: side(swap ? first : second),
+      mine: first === me || second === me || this.gameMode === 'local_2p',
+    };
+  }
+
+  private drawFuryBeams(): void {
+    const segments: BeamSegment[] = [];
+    const stars: BeamStar[] = [];
+    if (this.phase === 'playing') {
+      for (const f of this.getLivingFighters()) {
+        const { beam } = f;
+        if (!beam) continue;
+        const style = BEAM_STYLES[f.species.speciesId];
+        const from = this.beamOrigin(f, new THREE.Vector3());
+        const pulse = 1 + Math.sin(this.elapsedClock * 40) * 0.06;
+        if (beam.phase === 'charge') {
+          const t = Math.min(1, beam.timer / BEAM_CHARGE);
+          stars.push({ at: from, size: (0.8 + t * 3.4) * pulse, spikes: 0.25 + t * 0.35, style });
+          this.gatherBeamEnergy(from, style.edge);
+          continue;
+        }
+        const ending = beam.phase === 'fire' ? Math.min(1, (BEAM_FIRE_MAX - beam.timer) / 0.12 + 0.15) : 1;
+        // In a clash whoever is ahead has the thicker beam.
+        const push = beam.phase === 'clash' && this.beamClash
+          ? 0.75 + 0.9 * (this.beamClash.first === f ? this.beamClash.front : 1 - this.beamClash.front) - 0.2 : 1;
+        const width = style.radius * ending * push * pulse;
+        const tip = from.clone().addScaledVector(beam.dir, beam.length);
+        segments.push({ from, dir: beam.dir, length: beam.length, width, style });
+        stars.push({ at: from, size: style.radius * 4.2 * ending * pulse, spikes: 0.45, style });
+        if (beam.deflectedAt !== null && beam.length >= beam.deflectedAt) {
+          const away = beam.dir.clone().multiplyScalar(0.35).setY(1).normalize();
+          segments.push({ from: tip, dir: away, length: 30, width, style });
+          stars.push({ at: tip, size: style.radius * 6, spikes: 0.7, style });
+        } else if (beam.phase === 'fire' && (beam.caught.size > 0 || beam.length < BEAM_RANGE - 1)) {
+          stars.push({ at: tip, size: style.radius * 4.6 * pulse, spikes: 0.6, style });
+        }
+      }
+      if (this.beamClash) {
+        const { first, second, timer } = this.beamClash;
+        const at = this.beamOrigin(first, new THREE.Vector3()).addScaledVector(first.beam!.dir, first.beam!.length);
+        stars.push({
+          at, size: 8 + 3.5 * (timer / CLASH_TIME) + Math.sin(this.elapsedClock * 31) * 0.5, spikes: 0.75,
+          style: BEAM_STYLES[first.species.speciesId], other: BEAM_STYLES[second.species.speciesId], towards: first.pos,
+        });
+        if (Math.random() < 0.35) this.spawnBurst(at, Math.random() < 0.5 ? BEAM_STYLES[first.species.speciesId].edge : BEAM_STYLES[second.species.speciesId].edge, 3, 14, false);
+      }
+    }
+    this.beamVisuals.draw(segments, stars, this.elapsedClock, this.camera);
+  }
+
+  /** Sparks that fall into the ball while it grows. */
+  private gatherBeamEnergy(at: THREE.Vector3, color: number): void {
+    if (this.particles.length >= 200) return;
+    const mesh = new THREE.Object3D();
+    const out = new THREE.Vector3().randomDirection().multiplyScalar(3.2);
+    mesh.position.copy(at).add(out);
+    this.particles.push({
+      mesh, color: new THREE.Color(color), kind: 'glow', variant: 0, vel: out.multiplyScalar(-1 / 0.32), rotVel: new THREE.Vector3(), life: 0, maxLife: 0.32,
+      scaleStart: 0.9, scaleEnd: 0.3, gravityScale: 0,
+    });
   }
 
   private executeUltimateEffect(f: FighterEntity): void {
@@ -6177,6 +6631,30 @@ export class KaijuArenaEngine {
 
   private applyActionFrame(f: FighterEntity, frame: PlayerActionFrame, dt: number): void {
     f.isSprinting = false;
+    if (f.beam) {
+      f.beam.held = frame.ultimateHeld;
+      if (frame.ultimateJustPressed) f.beam.presses += 1;
+      f.guardHeld = false;
+      return;
+    }
+    if (f.furyHold > 0) {
+      const lost = f.combatState === CombatState.HITSTUN || f.combatState === CombatState.LAUNCHED ||
+        f.combatState === CombatState.GRABBED || f.combatState === CombatState.HANGING_ON_LEDGE ||
+        f.combatState === CombatState.KNOCKED_DOWN || f.combatState === CombatState.GETTING_UP;
+      if (lost || f.furyMeter < 100) {
+        f.furyHold = 0;
+      } else if (!frame.ultimateHeld) {
+        f.furyHold = 0;
+        this.triggerUltimate(f);
+        return;
+      } else {
+        f.furyHold += dt;
+        if (f.furyHold >= BEAM_HOLD && this.canStartFuryBeam(f)) {
+          this.startFuryBeam(f);
+          return;
+        }
+      }
+    }
     const lateralHeld = frame.leftHeld || frame.rightHeld;
     f.moveHeldTime = lateralHeld || frame.upHeld || frame.downHeld ? f.moveHeldTime + dt : 0;
 
@@ -6288,7 +6766,8 @@ export class KaijuArenaEngine {
         return;
       }
       if (f.furyMeter >= 100 && !this.ultimateActive) {
-        this.triggerUltimate(f);
+        // Letting go fires the ultimate; holding on, the beam.
+        f.furyHold = Number.EPSILON;
         return;
       }
     }
@@ -6502,6 +6981,17 @@ export class KaijuArenaEngine {
 
   private handleEnemyAI(ai: FighterEntity, target: FighterEntity, dt: number): void {
     ai.isSprinting = false;
+    if (ai.beam) {
+      ai.beam.held = ai.beam.caught.size > 0;
+      if (ai.beam.phase === 'clash' && this.gameMode !== 'practice') {
+        ai.beam.cpuPressTimer -= dt;
+        if (ai.beam.cpuPressTimer <= 0) {
+          ai.beam.presses += 1;
+          ai.beam.cpuPressTimer += (0.6 + Math.random() * 0.8) / CPU_CLASH_RATE[this.cpuDifficulty];
+        }
+      }
+      return;
+    }
     // Control states must run before practice-mode behavior gates. A practice
     // dummy still needs to escape a hold and stand up after a knockdown.
     if (ai.combatState === CombatState.GRABBED) {
@@ -6607,9 +7097,22 @@ export class KaijuArenaEngine {
       return;
     }
 
-    if (ai.furyMeter >= 100 && !this.ultimateActive && this.gameMode !== 'practice' && target.pos.distanceTo(ai.pos) <= getKaijuMoves(ai.species.speciesId).ultimateReach - 1) {
-      this.triggerUltimate(ai);
-      return;
+    if (this.gameMode !== 'practice' && this.cpuAnswersBeam(ai, cfg.parryChance)) return;
+    if (ai.furyMeter < 100) ai.aiBeamWait = null;
+    else if (!this.ultimateActive && this.gameMode !== 'practice') {
+      const reach = getKaijuMoves(ai.species.speciesId).ultimateReach;
+      const distance = target.pos.distanceTo(ai.pos);
+      // With the meter full it either wants the ultimate, or saves it a while for a beam from afar.
+      ai.aiBeamWait ??= Math.random() < 0.5 ? 6 : 0;
+      ai.aiBeamWait -= dt;
+      if (ai.isOnFloor && target.combatState !== CombatState.DODGING && distance > (ai.aiBeamWait > 0 ? 6.5 : reach) && Math.random() < at60(0.05, dt)) {
+        this.startFuryBeam(ai);
+        return;
+      }
+      if (ai.aiBeamWait <= 0 && distance <= reach - 1) {
+        this.triggerUltimate(ai);
+        return;
+      }
     }
 
     const smartRatio =
@@ -7311,7 +7814,7 @@ export class KaijuArenaEngine {
         f.glideFuel -= dt;
         // The wings brake a fast fall instead of stopping it dead.
         f.vel.y = THREE.MathUtils.damp(f.vel.y, -GLIDE_FALL, f.vel.y < -GLIDE_FALL ? 9 : 3, dt);
-      } else if (!f.isOnFloor) {
+      } else if (!f.isOnFloor && !f.beam) {
         f.vel.y -= GRAVITY * dt;
       }
       f.pos.addScaledVector(f.vel, dt);
@@ -7361,6 +7864,7 @@ export class KaijuArenaEngine {
       if (
         !f.isOnFloor &&
         !f.platform &&
+        !f.beam &&
         f.ledgeCooldown <= 0 &&
         f.vel.y < 1.5 &&
         f.pos.y >= -4.2 &&
@@ -8036,7 +8540,8 @@ export class KaijuArenaEngine {
     const activeGlbRuntime = f.pyroclastRuntime ?? f.productionRuntime;
     activeGlbRuntime?.update({
       // Frozen solid: the pose stops where the ice caught it.
-      dt: f.frozenTimer > 0 ? 0 : dt,
+      // A beam holds the pose of the shot, with only a hint of motion.
+      dt: f.frozenTimer > 0 ? 0 : this.holdsBeamPose(f) ? dt * 0.04 : dt,
       combatState: f.combatState,
       grounded: f.isOnFloor,
       horizontalSpeed: horizSpeed,
@@ -8174,6 +8679,8 @@ export class KaijuArenaEngine {
     f.pos.set(0, 6.5, 2.0);
     f.vel.set(0, 0, 0);
     resetLaunchTumble(f.launchTumble);
+    f.beam = null;
+    f.furyHold = 0;
     f.damagePercent = 0;
     f.staggerMeter = 0;
     f.shieldHealth = f.maxShieldHealth;
@@ -9491,6 +9998,7 @@ export class KaijuArenaEngine {
       }
     }
     this.syncInstancedEffects();
+    this.drawFuryBeams();
 
     // Update orbital laser relic beams
     for (let i = this.orbitalBeams.length - 1; i >= 0; i--) {
@@ -9638,7 +10146,8 @@ export class KaijuArenaEngine {
     return calculateDynamicCameraFrame(this.getLivingFighters().map((f) => f.pos), BLAST_HALF_W, {
       aspect: this.camera.aspect,
       hudFraction: this.hudFraction,
-      hudTopFraction: this.hudTopFraction,
+      // The bar of a clash of beams takes the top of the window.
+      hudTopFraction: this.beamClash ? Math.max(this.hudTopFraction, 0.24) : this.hudTopFraction,
     });
   }
 
@@ -9879,6 +10388,7 @@ export class KaijuArenaEngine {
       matchSummary: this.matchSummary,
       killCamActive: this.killCamActive,
       ultimateActive: this.ultimateActive,
+      beamClash: this.describeBeamClash(me),
       koSlowMoActive: this.koSlowMoActive,
       finisherSlowMoActive: this.finisherSlowMoActive,
       weatherLabel: this.biome?.weatherLabel ?? '',
@@ -10025,7 +10535,8 @@ export class KaijuArenaEngine {
         if (!inputs) this.inputManager.holdFrame();
         else this.online?.lock.hold(inputs);
       } else {
-        this.matchTime += realDelta;
+        // The clock waits for a clash of beams, so time never runs out in the middle of one.
+        if (!this.beamClash) this.matchTime += realDelta;
         if (this.suddenDeathActive) {
           this.suddenDeathTimer += realDelta;
           this.suddenDeathBombTimer -= realDelta;
@@ -10156,6 +10667,7 @@ export class KaijuArenaEngine {
         }
 
         this.checkAttackClash();
+        this.updateFuryBeams(dt);
         this.platformTime += dt;
         this.movePlatforms();
         for (const f of this.getLivingFighters()) {
@@ -10258,6 +10770,7 @@ export class KaijuArenaEngine {
     this.impactDebugHud?.remove();
     this.perfHud?.remove();
     this.perfHud = null;
+    this.beamVisuals?.dispose();
     if (this.sparkInstances) this.getInstancedEffects().forEach((effect) => effect.dispose());
     this.effectSamples?.traverse((child) => {
       if (child instanceof THREE.Mesh) (child.material as THREE.Material).dispose();
