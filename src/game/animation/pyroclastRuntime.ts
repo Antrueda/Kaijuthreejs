@@ -88,6 +88,29 @@ export function diveStage(frame: PyroclastRuntimeFrame, wasDiving: boolean): 'fa
   return frame.diving && !blowShowing ? 'fall' : null;
 }
 
+/** The clip for a blow, by where it lands and the side struck. */
+export function hitClip(frame: PyroclastRuntimeFrame): string {
+  const zone = { head: 'Hit_Head_L', torso: 'Hit_Recoil', lower: 'Hit_Low_L' }[frame.impactZone];
+  return frame.impactSide < 0 ? zone : `${zone.replace(/_L$/, '')}_R`;
+}
+
+/**
+ * A blow that does not send the kaiju flying: start its reaction, or let it finish.
+ * It goes on after the stun, through the short hop, until the player does something else.
+ */
+export function hitReaction(
+  frame: PyroclastRuntimeFrame, newHit: boolean, showing: boolean, progress: number, jumped: boolean,
+): 'start' | 'hold' | null {
+  if (frame.combatState === 'HITSTUN') {
+    if (newHit) return frame.verticalSpeed < 8 ? 'start' : null;
+    return showing ? 'hold' : frame.grounded ? 'start' : null;
+  }
+  // Forwards only: right after landing it still slides back from the blow.
+  const walksOff = frame.grounded && progress > 0.4 && frame.localVelocityZ > frame.walkSpeed * 0.45;
+  return showing && progress < 1 && frame.combatState === 'NORMAL' && !frame.attackActive && !frame.taunting &&
+    !frame.diving && !jumped && !walksOff ? 'hold' : null;
+}
+
 function clipNameForAttack(pose: AttackPose): string {
   switch (pose) {
     case 'jab': return 'Pyroclast_Attack_Jab';
@@ -140,6 +163,7 @@ export class PyroclastRuntimeController {
   private readonly leftHandWorld = new THREE.Vector3();
   private readonly rightHandWorld = new THREE.Vector3();
   private lastJumpSequence = 0;
+  private lastImpactWeight = 0;
   private hasReceivedFirstFrame = false;
   private overlayStrength = 0;
   private glow = 1;
@@ -311,6 +335,9 @@ export class PyroclastRuntimeController {
     const justLanded = !this.previousGrounded && frame.grounded;
     const jumpTriggered = frame.jumpSequence !== this.lastJumpSequence;
     this.lastJumpSequence = frame.jumpSequence;
+    // The weight only fades, so a rise is a new blow.
+    const newHit = frame.impactReactWeight > this.lastImpactWeight + 0.001;
+    this.lastImpactWeight = frame.impactReactWeight;
 
     if (frame.combatState === 'DODGING') {
       this.jumpTakeoffActive = false;
@@ -409,6 +436,15 @@ export class PyroclastRuntimeController {
       return;
     }
 
+    const showingHit = this.currentKey.includes('_Hit_') && !this.currentKey.endsWith('Hit_Launched');
+    const hitProgress = showingHit && !this.oneShotFinished ? this.currentAction!.time / this.currentAction!.getClip().duration : 1;
+    const reaction = hitReaction(frame, newHit, showingHit, hitProgress, jumpTriggered);
+    if (reaction) {
+      this.jumpTakeoffActive = false;
+      if (reaction === 'start') this.play(`Pyroclast_${hitClip(frame)}`, false, 1, true, 0, 0.05);
+      return;
+    }
+
     if (!frame.grounded && (frame.combatState === 'LAUNCHED' || frame.combatState === 'HITSTUN' || frame.combatState === 'SHIELD_BROKEN')) {
       this.jumpTakeoffActive = false;
       this.play('Pyroclast_Hit_Launched', true, 1.0);
@@ -421,9 +457,9 @@ export class PyroclastRuntimeController {
       return;
     }
 
-    if (frame.combatState === 'HITSTUN' || frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
+    if (frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== 'Pyroclast_Hit_Recoil') this.play('Pyroclast_Hit_Recoil', false, 1.0, true);
+      this.play('Pyroclast_Dizzy', true);
       return;
     }
 
