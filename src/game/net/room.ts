@@ -3,6 +3,7 @@ import { ARENAS } from '../arenas';
 import type { OnlineLink, OnlineMatchConfig } from '../engine';
 import { ROSTER } from '../roster';
 import type { ArenaId, KaijuSpecies, MatchRules } from '../types';
+import { updateIfOutdated } from './latestVersion';
 import { delayForPing } from './lockstep';
 
 const ICE_SERVERS: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
@@ -121,8 +122,11 @@ export class OnlineRoom {
     private readonly events: OnlineRoomEvents
   ) {
     window.addEventListener('pagehide', this.leave);
-    if (import.meta.env.MODE === 'sala') this.openLocal();
-    else void this.open();
+    void updateIfOutdated(state.code).then((updating) => {
+      if (updating || this.closed) return;
+      if (import.meta.env.MODE === 'sala') this.openLocal();
+      else void this.open();
+    });
   }
 
   private update(patch: Partial<OnlineRoomState>): void {
@@ -263,7 +267,8 @@ export class OnlineRoom {
     switch (message.t) {
       case 'state': {
         if (message.build !== __BUILD_ID__) {
-          this.fail('Tenéis versiones distintas del juego. Recargad la página los dos y volved a crear la sala.');
+          this.fail('Tenéis versiones distintas del juego. La antigua se actualiza sola: cread otra sala. Si vuelve a pasar, recargad la página los dos.');
+          void updateIfOutdated('');
           return;
         }
         if (message.seq <= this.rivalSeq || !isKaiju(message.pick?.kaiju)) return;

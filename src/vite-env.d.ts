@@ -12,5 +12,5 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-/** Changes with every build: online, both players must run the same one. */
+/** Changes with the code in src: online, both players must run the same one. */
 declare const __BUILD_ID__: string;
