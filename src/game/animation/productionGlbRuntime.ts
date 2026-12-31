@@ -323,7 +323,7 @@ export class ProductionGlbRuntimeController {
     }
     if (frame.combatState === 'GETTING_UP') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== this.clip('Jump_Land')) this.playOneShotForDuration(this.clip('Jump_Land'), 0.68);
+      if (this.currentKey !== this.clip('Get_Up')) this.playOneShotForDuration(this.clip('Get_Up'), 0.68);
       return;
     }
     if (frame.isGrabbed) {
@@ -390,6 +390,12 @@ export class ProductionGlbRuntimeController {
       return;
     }
 
+    if (frame.grounded && (frame.combatState === 'SHIELDING' || frame.combatState === 'PARRYING')) {
+      this.jumpTakeoffActive = false;
+      this.play(this.clip('Guard'), true, 1, false, 0, 0.08);
+      return;
+    }
+
     if (frame.combatState === 'HITSTUN' || frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
       this.jumpTakeoffActive = false;
       if (this.currentKey !== this.clip('Hit_Recoil')) this.play(this.clip('Hit_Recoil'), false, 1.0, true);
@@ -435,6 +441,8 @@ export class ProductionGlbRuntimeController {
     } else if (moving) {
       const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0.86, 1.18);
       this.play(this.clip('Gait_Heavy_Walk'), true, rate);
+    } else if (frame.matchOutcome) {
+      this.play(this.clip(frame.matchOutcome), true);
     } else {
       this.play(this.clip('Idle_Threat'), true, 1);
     }

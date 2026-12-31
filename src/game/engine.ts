@@ -9,7 +9,7 @@ import { resolveImpactReactionCue, type ImpactZone } from './combat/impactReacti
 import { applyImpactMeshDeformation, collectImpactDeformTargets, type ImpactDeformTarget } from './combat/impactDeformation';
 import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
-import { createPyroclastRuntime, type PyroclastRuntimeController } from './animation/pyroclastRuntime';
+import { createPyroclastRuntime, type PyroclastRuntimeController, type PyroclastRuntimeFrame } from './animation/pyroclastRuntime';
 import { createProductionGlbRuntime, isStage12GlbSpecies, type ProductionGlbRuntimeController } from './animation/productionGlbRuntime';
 import {
   ABYSSAL_PULL_TIME, COLDLESS_HITS, FROST_FADE, FROST_HUG_STEP, FROST_IMMUNITY, FROST_LAYERS, FROST_SLOW, FROZEN_TIME,
@@ -330,6 +330,8 @@ interface FighterEntity {
   activeRagdollPose: ActiveRagdollPose;
   activeRagdollJoltTimer: number;
   launchTumble: LaunchTumble;
+  /** What its model was last asked to show; the end of the match starts from it. */
+  animationFrame: PyroclastRuntimeFrame | null;
   // Combo & directional/aerial/heavy attack state
   comboStep: number;
   comboResetTimer: number;
@@ -1809,6 +1811,7 @@ export class KaijuArenaEngine {
       activeRagdollPose: { mode: 'balanced', pitch: 0, roll: 0, headPitch: 0, leftArmBrace: 0, rightArmBrace: 0, leftLegBend: 0, rightLegBend: 0, balance: 100, enteredDowned: false, exitedDowned: false },
       activeRagdollJoltTimer: 0,
       launchTumble: createLaunchTumble(),
+      animationFrame: null,
       comboStep: 0,
       comboResetTimer: 0,
       comboCount: 0,
@@ -8034,7 +8037,7 @@ export class KaijuArenaEngine {
     // Stage 11E: the skinned production GLB owns Pyroclast's visible pose. The old
     // procedural rig remains as the combat/hurt-volume reference and fallback.
     const activeGlbRuntime = f.pyroclastRuntime ?? f.productionRuntime;
-    activeGlbRuntime?.update({
+    f.animationFrame = {
       // Frozen solid: the pose stops where the ice caught it.
       dt: f.frozenTimer > 0 ? 0 : dt,
       combatState: f.combatState,
@@ -8096,7 +8099,8 @@ export class KaijuArenaEngine {
         grounded: f.isOnFloor,
         down: tumblePhase === 'down',
       },
-    });
+    };
+    activeGlbRuntime?.update(f.animationFrame);
     activeGlbRuntime?.setSurfaceFeedback(
       f.hitFlashTimer > 0,
       f.respawnInvulnTimer > 0,
@@ -8245,10 +8249,52 @@ export class KaijuArenaEngine {
     this.emitSnapshot();
   }
 
+  /** Once the match is over nobody fights: each kaiju drops to the floor and celebrates or gives up. */
+  private showOutcome(f: FighterEntity, dt: number): void {
+    const frame = f.animationFrame;
+    if (!frame) return;
+    if (!Number.isFinite(frame.limpBody.groundY)) {
+      // The match ended while it was over the void.
+      f.pos.set(0, 6.5, 2);
+      f.vel.set(0, 0, 0);
+      frame.limpBody.groundY = 0;
+    }
+    const { groundY } = frame.limpBody;
+    f.vel.y -= GRAVITY * dt;
+    f.pos.y = Math.max(groundY, f.pos.y + f.vel.y * dt);
+    const grounded = f.pos.y <= groundY;
+    if (grounded) f.vel.y = 0;
+    stepLaunchTumble(f.launchTumble, 'standing', f.vel, f.yaw, dt);
+    f.rig.root.position.copy(f.pos);
+    f.rig.shieldMesh.visible = false;
+    f.shadowDisc.position.set(f.pos.x, groundY + 0.03, f.pos.z);
+    const won = f.id === this.winnerFighterId || (this.gameMode === 'team_2v2' && f.teamId === this.winnerTeam);
+    const model = f.pyroclastRuntime ?? f.productionRuntime;
+    model?.setSurfaceFeedback(false, false, this.elapsedClock, 0.8);
+    model?.update({
+      ...frame, dt, grounded, matchOutcome: won ? 'Victory' : 'Defeat', timeSeconds: this.elapsedClock,
+      combatState: CombatState.NORMAL, horizontalSpeed: 0, verticalSpeed: f.vel.y, localVelocityX: 0, localVelocityZ: 0,
+      sprinting: false, gliding: false, diving: false, attackActive: false, specialActive: false, attackPose: 'none', taunting: false,
+      isGrabbing: false, isGrabbed: false, carryingRubble: false, landingRecovery: 0, impactReactWeight: 0, squashX: 1, squashY: 1, squashZ: 1,
+      ragdollMode: 'balanced', ragdollPitch: 0, ragdollRoll: 0, ragdollHeadPitch: 0,
+      ragdollLeftArmBrace: 0, ragdollRightArmBrace: 0, ragdollLeftLegBend: 0, ragdollRightLegBend: 0,
+      limpBody: { ...frame.limpBody, looseness: 0, grounded, down: false },
+    });
+  }
+
   private finishMatch(winner: 'player' | 'enemy'): void {
     if (this.phase === 'match_over') return;
     this.winner = winner;
+    // One-on-one matches end here without having named the winner.
+    this.winnerFighterId ??= (winner === 'player' ? this.player : this.enemy).id;
     this.phase = 'match_over';
+    const champ = this.getAllFighters().find((f) => f.id === this.winnerFighterId);
+    for (const f of this.getAllFighters()) {
+      if (f.eliminated || f === champ || f.stocks > 0 || !f.animationFrame) continue;
+      // The loser comes back at the centre, clear of a winner who stands there.
+      f.animationFrame.limpBody.groundY = 0;
+      if (champ && Math.hypot(champ.pos.x - f.pos.x, champ.pos.z - f.pos.z) < 4) f.pos.x = champ.pos.x + (champ.pos.x > 0 ? -4 : 4);
+    }
 
     if (this.gameMode === 'arcade') {
       this.arcadeRunTime += this.matchTime;
@@ -10192,14 +10238,7 @@ export class KaijuArenaEngine {
         }
         this.player.rig.root.rotation.y = this.player.yaw + this.previewYawOffset;
       } else if (this.phase === 'match_over') {
-        const champ = this.winner === 'enemy' ? this.enemy : this.player;
-        const bob = Math.sin(this.elapsedClock * 5.2);
-        champ.rig.bodyGroup.position.y = Math.abs(bob) * 0.22;
-        champ.rig.leftArm.rotation.x = -2.45 + bob * 0.25;
-        champ.rig.rightArm.rotation.x = -2.45 - bob * 0.25;
-        champ.rig.leftArm.rotation.z = 0.42;
-        champ.rig.rightArm.rotation.z = -0.42;
-        champ.rig.bodyGroup.rotation.x = -0.18;
+        for (const f of this.getAllFighters()) if (!f.eliminated) this.showOutcome(f, dt);
       }
     }
 
