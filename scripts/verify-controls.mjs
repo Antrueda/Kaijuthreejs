@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { Vector3 } from 'three';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const source = read('src/game/inputManager.ts').replace(
@@ -97,11 +98,36 @@ assert.doesNotMatch(steering, /specialJustPressed && frame\.upHeld/, 'el especia
 // In the air a tap sends only the rival down; the kaiju dives while the button is held.
 const dive = engine.match(/private updateDive\(f: FighterEntity, held: boolean, dt: number\): void (\{[\s\S]*?\n  \})/)[1];
 const updateDive = new Function('f', 'held', 'dt', 'CombatState', 'DIVE_HOLD_TIME', 'DIVE_SPEED', dive);
-const flyer = () => ({ verticalHeldTime: 0, diveReady: true, meteorActive: false, isOnFloor: false, combatState: 0, vel: { y: 2 } });
+const flyer = () => ({ verticalHeldTime: 0, diveReady: true, meteorActive: false, isOnFloor: false, combatState: 0, vel: { x: 9, y: 2, z: 9 } });
 const run = (f, held, steps) => { for (let i = 0; i < steps; i++) updateDive(f, held, 1 / 60, { NORMAL: 0 }, 0.14, -22); return f; };
 const tapped = run(run(flyer(), true, 5), false, 5);
 assert.ok(!tapped.meteorActive && tapped.vel.y === 2, 'un toque no baja al kaiju');
 const diving = run(flyer(), true, 20);
 assert.ok(diving.meteorActive && diving.vel.y === -22, 'mantener baja en picada');
+assert.ok(diving.vel.x === 0 && diving.vel.z === 0, 'la picada cae recta');
 assert.ok(!run(diving, false, 1).meteorActive && diving.vel.y > -10, 'soltar frena la bajada');
+// The held dive hits: whoever it falls on, whoever stands close to the crash, and each rival only once.
+const diveSource = engine.match(/private strikeWithDive\(f: FighterEntity, crash: boolean\): void (\{[\s\S]*?\n  \})/)[1];
+const reaches = [...engine.matchAll(/DIVE_(?:FALL|CRASH)_REACH = ([\d.]+)/g)].map((m) => Number(m[1]));
+const strikeWithDive = new Function('f', 'crash', 'THREE', 'CombatState', 'MutationEffectType', 'DIVE_FALL_REACH', 'DIVE_CRASH_REACH',
+  ts.transpileModule(`function strike() ${diveSource}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + 'return strike.call(this);');
+const diveOn = (distance, crash, times = 1, combatState = 0) => {
+  const hits = [];
+  const rival = { pos: new Vector3(0, 0, 3), isOnFloor: true };
+  const fight = {
+    selectedMutation: {}, hitstopTimer: 0, getLivingFighters: () => [diver, rival], isHostile: (a, b) => a !== b,
+    resolveFighterContact: () => ({ distance }), applyKaijuHit: (target, damage) => hits.push([target, damage]), registerComboHit() {}, gainOverdrive() {},
+  };
+  const diver = { pos: new Vector3(), yaw: 0, combatState, diveHits: new Set() };
+  for (let i = 0; i < times; i++) strikeWithDive.call(fight, diver, crash, { Vector3 }, { NORMAL: 0 }, {}, ...reaches);
+  return hits.length;
+};
+assert.equal(diveOn(1, false), 1, 'la picada golpea a quien cae debajo');
+assert.equal(diveOn(3, false), 0, 'en el aire solo alcanza a quien toca');
+assert.equal(diveOn(3, true), 1, 'el impacto en el suelo alcanza a quien está cerca');
+assert.equal(diveOn(5, true), 0, 'el impacto no alcanza a quien está lejos');
+assert.equal(diveOn(1, true, 5), 1, 'cada picada golpea una sola vez');
+assert.equal(diveOn(1, true, 1, 1), 0, 'si lo derribaron a mitad de la picada ya no golpea');
+assert.match(engine, /if \(wasMeteor\) \{\s*this\.strikeWithDive\(f, true\)/, 'el aterrizaje golpea');
+assert.match(engine, /if \(f\.meteorActive\) this\.strikeWithDive\(f, false\)/, 'la caída golpea');
 console.log('Controles OK: pulsaciones en la pausa de impacto, escudo, combo al caminar y movimiento por tiempo.');

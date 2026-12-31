@@ -130,6 +130,9 @@ const DIRECTION_TAP_TIME = 0.2;
 /** Seconds the vertical button must stay down in the air before the kaiju dives behind its blow. */
 const DIVE_HOLD_TIME = 0.14;
 const DIVE_SPEED = -22;
+/** Reach from the diving feet to the rival's body: while falling, and in the crash on the ground. */
+const DIVE_FALL_REACH = 1.3;
+const DIVE_CRASH_REACH = 3.7;
 /** Fighters do not block each other: a walking combo stops here instead of passing through the rival and missing. */
 const COMBO_STOP_RANGE = 2.6;
 
@@ -374,6 +377,8 @@ interface FighterEntity {
   meteorActive: boolean;
   /** A meteor thrown by a player, who may still turn it into a dive by holding the button. */
   diveReady: boolean;
+  /** Rivals this downward blow has already hit: the blow, the fall and the crash hurt each one only once. */
+  diveHits: Set<FighterEntity>;
   verticalHeldTime: number;
   /** The jump with a held rival, once per grab. */
   grabLifted: boolean;
@@ -1890,6 +1895,7 @@ export class KaijuArenaEngine {
       heavyChargeTimer: 0,
       meteorActive: false,
       diveReady: false,
+      diveHits: new Set(),
       verticalHeldTime: 0,
       grabLifted: false,
       attackAnimTimer: 0,
@@ -5000,6 +5006,7 @@ export class KaijuArenaEngine {
         f.attackPose = 'meteor';
         // The vertical button (up and down together) dives only while held; the CPU always dives.
         f.diveReady = upHeld;
+        f.diveHits.clear();
         if (!upHeld) {
           f.meteorActive = true;
           f.vel.y = DIVE_SPEED;
@@ -5162,11 +5169,13 @@ export class KaijuArenaEngine {
       let airHitLanded = false;
       for (const cand of this.getLivingFighters()) {
         if (!this.isHostile(f, cand)) continue;
+        if (f.attackPose === 'meteor' && f.diveHits.has(cand)) continue;
         const contact = this.resolveFighterContact(attackCenter, cand);
         // The old range was measured center-to-center. Move it to the anatomical
         // hurt-volume surface while retaining a similar effective reach envelope.
         const contactReach = Math.max(0.1, range - 0.58 + (isDashAttack ? 0.45 : 0));
         if (contact.distance <= contactReach) {
+          if (f.attackPose === 'meteor') f.diveHits.add(cand);
           const isAirExchange = !f.isOnFloor || !cand.isOnFloor;
           this.applyKaijuHit(cand, dmg, baseKb, kbScale * kbBoost, strikeDir, f, moveName, shieldMult, contact);
           this.registerComboHit(f, dmg);
@@ -5859,6 +5868,8 @@ export class KaijuArenaEngine {
     if (plunge) {
       victim.isOnFloor = false;
       f.diveReady = true;
+      f.diveHits.clear();
+      f.diveHits.add(victim);
       this.applyKaijuHit(victim, 14, 15, 1.05, _vecC.set(tx * 0.3, -0.92, tz * 0.3).normalize(), f, 'Estrellado', 1.0, slamContact);
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
       this.spawnShockRing(victim.pos, 0xfacc15, 4.8, 0.3);
@@ -6985,11 +6996,40 @@ export class KaijuArenaEngine {
       f.diveReady = false;
     } else if (f.verticalHeldTime >= DIVE_HOLD_TIME) {
       f.meteorActive = true;
+      // Straight down: with its running speed it would land metres past the rival below.
+      f.vel.x = 0;
       f.vel.y = DIVE_SPEED;
+      f.vel.z = 0;
     } else if (!held) {
       f.diveReady = false;
       if (f.meteorActive) f.vel.y = Math.max(f.vel.y, DIVE_SPEED / 3);
       f.meteorActive = false;
+    }
+  }
+
+  /** The diving body hurts whoever it falls on, and its crash whoever stands close. */
+  private strikeWithDive(f: FighterEntity, crash: boolean): void {
+    if (f.combatState !== CombatState.NORMAL) return;
+    const feet = new THREE.Vector3(f.pos.x, f.pos.y + 0.6, f.pos.z);
+    const kbBoost =
+      f.isPlayer && this.selectedMutation.effectType === MutationEffectType.BOOST_KNOCKBACK
+        ? this.selectedMutation.magnitude
+        : 1.0;
+    for (const other of this.getLivingFighters()) {
+      if (f.diveHits.has(other) || !this.isHostile(f, other)) continue;
+      const contact = this.resolveFighterContact(feet, other);
+      if (contact.distance > (crash ? DIVE_CRASH_REACH : DIVE_FALL_REACH)) continue;
+      f.diveHits.add(other);
+      const dir = new THREE.Vector3(other.pos.x - f.pos.x, 0, other.pos.z - f.pos.z);
+      if (dir.lengthSq() < 0.01) dir.set(Math.sin(f.yaw), 0, Math.cos(f.yaw));
+      // In the air it drags the rival down; on the ground it sends them flying away.
+      dir.normalize();
+      if (other.isOnFloor) dir.multiplyScalar(0.8).setY(0.6);
+      else dir.multiplyScalar(0.38).setY(-0.92);
+      this.applyKaijuHit(other, 15.0, 15.0, 1.05 * kbBoost, dir.normalize(), f, 'Picada', 1.35, contact);
+      this.registerComboHit(f, 15.0);
+      this.gainOverdrive(f);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
     }
   }
 
@@ -7880,6 +7920,7 @@ export class KaijuArenaEngine {
           this.spawnSmokePlume(_vecA.set(f.pos.x, f.pos.y + 0.15, f.pos.z), 0xcbd5e1, 3, 0.8, 2.3, 0.55, 0.5);
         }
         if (wasMeteor) {
+          this.strikeWithDive(f, true);
           this.sound.playWallSlam();
           this.screenShake = Math.max(this.screenShake, 0.68);
           this.spawnShockRing(f.pos, 0xff9f1c, 6.2, 0.34);
@@ -7890,6 +7931,7 @@ export class KaijuArenaEngine {
         if (f.combatState === CombatState.LAUNCHED && !bounced) f.combatState = CombatState.NORMAL;
       } else if (targetGround < -10 || f.pos.y > targetGround + 0.1) {
         f.isOnFloor = false;
+        if (f.meteorActive) this.strikeWithDive(f, false);
       }
 
       // Real ledge grabbing on all 4 edges of the 60x60 plateau
