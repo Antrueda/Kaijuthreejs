@@ -103,7 +103,7 @@ export function App() {
   const roomRef = useRef<OnlineRoom | null>(null);
   const [room, setRoom] = useState<OnlineRoomState | null>(null);
   const [inviteCode] = useState(() => normalizeRoomCode(new URLSearchParams(window.location.search).get('sala') ?? ''));
-  const [onlineOpen, setOnlineOpen] = useState(inviteCode !== '');
+  const [onlineOpen, setOnlineOpen] = useState(() => new URLSearchParams(window.location.search).has('sala'));
 
   useEffect(() => {
     if (!mountRef.current) return;

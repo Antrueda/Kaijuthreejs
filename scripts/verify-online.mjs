@@ -1,7 +1,9 @@
 // Online: two Lockstep sides over a bad network take the same inputs in the same order, and notice when the fights split.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import ts from 'typescript';
 
 const toUrl = (source) => {
@@ -78,6 +80,18 @@ for (const name of ['spawnPowerUp', 'startArenaEvent', 'updatePowerUps']) {
   const body = engine.slice(start, engine.indexOf('\n  }\n', start));
   assert.ok(start > 0 && !body.includes('Math.random'), `${name} usa simRandom`);
 }
+
+// Two copies of the same code can play together, wherever they were built; different code cannot.
+const { buildId } = await import('../server/build-id.mjs');
+const copies = mkdtempSync(join(tmpdir(), 'build-id-'));
+const copy = (name, code) => {
+  mkdirSync(join(copies, name, 'game'), { recursive: true });
+  writeFileSync(join(copies, name, 'game', 'a.ts'), code);
+  return buildId(join(copies, name));
+};
+assert.equal(copy('linux', 'a\nb\n'), copy('windows', 'a\r\nb\r\n'));
+assert.notEqual(copy('linux', 'a\nb\n'), copy('otra', 'a\nc\n'));
+rmSync(copies, { recursive: true });
 
 // Local rooms: two seats, every message reaches only the other side, and other pages are turned away.
 const { attachRooms } = await import('../server/local-rooms.mjs');
