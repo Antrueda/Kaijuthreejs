@@ -1,5 +1,6 @@
 import { planStrikeClip } from '../combat/strikeTiming';
 import * as THREE from 'three';
+import { SkinDamage } from '../render/skinDamage';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { KaijuRig } from '../kaijuModels';
@@ -142,6 +143,7 @@ export class PyroclastRuntimeController {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private readonly clips = new Map<string, THREE.AnimationClip>();
   private readonly ownedMaterials: THREE.Material[] = [];
+  public readonly damage: SkinDamage;
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
@@ -172,6 +174,7 @@ export class PyroclastRuntimeController {
     this.rig = rig;
     this.visualRoot = new THREE.Group();
     this.visualRoot.name = 'Pyroclast_11F_RuntimeVisual';
+    this.damage = new SkinDamage('Pyroclast');
     const clonedScene = cloneSkeleton(source.scene);
     clonedScene.name = 'Pyroclast_11F_SkinnedModel';
     clonedScene.traverse((object) => {
@@ -231,6 +234,7 @@ export class PyroclastRuntimeController {
   private cloneMaterial(material: THREE.Material, skin?: { bodyTint?: string; accentHex?: string; emissiveHex?: string }): THREE.Material {
     const cloned = material.clone();
     this.ownedMaterials.push(cloned);
+    this.damage.apply(cloned);
     const standard = cloned as THREE.MeshStandardMaterial;
     if (skin) {
       if (standard.color && skin.bodyTint) standard.color.multiply(new THREE.Color(skin.bodyTint));

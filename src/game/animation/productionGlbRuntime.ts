@@ -1,5 +1,6 @@
 import { planStrikeClip } from '../combat/strikeTiming';
 import * as THREE from 'three';
+import { SkinDamage } from '../render/skinDamage';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { KaijuRig } from '../kaijuModels';
@@ -101,6 +102,7 @@ export class ProductionGlbRuntimeController {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private readonly clips = new Map<string, THREE.AnimationClip>();
   private readonly ownedMaterials: THREE.Material[] = [];
+  public readonly damage: SkinDamage;
   private readonly baseMaterialStates: Array<{ mat: THREE.MeshStandardMaterial; emissiveHex: number; emissiveIntensity: number }> = [];
   private readonly rig: KaijuRig;
   private readonly bones = new Map<string, THREE.Object3D>();
@@ -139,6 +141,7 @@ export class ProductionGlbRuntimeController {
     this.visualRoot = new THREE.Group();
     this.visualRoot.name = `${this.prefix}_Stage13_RuntimeVisual`;
 
+    this.damage = new SkinDamage(this.prefix);
     const clonedScene = cloneSkeleton(source.scene);
     clonedScene.name = `${this.prefix}_Stage13_SkinnedModel`;
     clonedScene.traverse((object) => {
@@ -200,6 +203,7 @@ export class ProductionGlbRuntimeController {
   ): THREE.Material {
     const cloned = material.clone();
     this.ownedMaterials.push(cloned);
+    this.damage.apply(cloned);
     const std = cloned as THREE.MeshStandardMaterial;
     if (skin) {
       if (std.color && skin.bodyTint) std.color.multiply(new THREE.Color(skin.bodyTint));

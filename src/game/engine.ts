@@ -8614,6 +8614,7 @@ export class KaijuArenaEngine {
     };
     if (this.arenaEnvironment?.texture) activeGlbRuntime?.setEnvironment(this.arenaEnvironment.texture);
     activeGlbRuntime?.update(f.animationFrame);
+    activeGlbRuntime?.damage.update(f.damagePercent, f.impactZone);
     activeGlbRuntime?.setSurfaceFeedback(
       f.hitFlashTimer > 0,
       f.respawnInvulnTimer > 0,
