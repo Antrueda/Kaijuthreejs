@@ -34,6 +34,8 @@ import { createEventVisual, EVENT_BY_ARENA, EVENT_STRIKES, TORNADO_REACH, type A
 import { DEBRIS_BY_ARENA, getEffectGeometry, loadEffectModels, type EffectModels } from './render/effectModels';
 import { EFFECTS_LAYER, InstancedEffect, type InstancedEffectItem } from './render/instancedEffects';
 import { PROJECTILE_TRAILS, createProjectileVisual, type TrailStyle } from './render/projectileVisuals';
+import { ArenaEnvironment } from './render/arenaEnvironment';
+import { Glow } from './render/glow';
 import { getAdaptiveVisualSettings } from './render/visualQuality';
 import { resolveKaijuContactPoint, type ImpactAnatomicalPart, type KaijuContactPoint, type KaijuWorldHurtVolume } from './combat/impactContact';
 import { createImpactDebugRig, disposeImpactDebugRig, setImpactDebugContact, setImpactDebugVisible, updateImpactDebugAnatomyVolumes, updateImpactDebugVolumes, type ImpactDebugRig } from './combat/impactDebug';
@@ -800,6 +802,8 @@ export class KaijuArenaEngine {
   private sunLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
   private studioEnvMap: THREE.Texture | null = null;
+  private arenaEnvironment: ArenaEnvironment | null = null;
+  private glow: Glow | null = null;
   private cubeRenderTarget!: THREE.WebGLCubeRenderTarget;
   private cubeCamera!: THREE.CubeCamera;
   private reflectionFace = -1;
@@ -1604,6 +1608,9 @@ export class KaijuArenaEngine {
     if (this.enemy) this.enemy.rig.root.visible = true;
 
     const env = this.cubeRenderTarget.texture;
+    this.arenaEnvironment ??= new ArenaEnvironment(this.renderer);
+    this.arenaEnvironment.update(env, this.sunLight, this.rimLight);
+    for (const f of this.getAllFighters()) (f.pyroclastRuntime ?? f.productionRuntime)?.setEnvironment(this.arenaEnvironment.texture!);
     if (this.biome) {
       for (const m of this.biome.reflectiveMaterials) m.envMap = env;
     }
@@ -8605,6 +8612,7 @@ export class KaijuArenaEngine {
         down: tumblePhase === 'down',
       },
     };
+    if (this.arenaEnvironment?.texture) activeGlbRuntime?.setEnvironment(this.arenaEnvironment.texture);
     activeGlbRuntime?.update(f.animationFrame);
     activeGlbRuntime?.setSurfaceFeedback(
       f.hitFlashTimer > 0,
@@ -9768,6 +9776,11 @@ export class KaijuArenaEngine {
     const deviceRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const settings = getAdaptiveVisualSettings(this.adaptiveQualityLevel, this.isSoftwareGl, deviceRatio);
     this.renderer.setPixelRatio(settings.pixelRatio);
+    // Phones share this level but not its power.
+    if (!settings.glow || window.matchMedia('(pointer: coarse)').matches) {
+      this.glow?.dispose();
+      this.glow = null;
+    } else this.glow ??= new Glow(this.renderer);
     this.renderer.shadowMap.enabled = settings.shadowsEnabled;
     this.renderer.shadowMap.type = settings.shadowMapType === 'pcf-soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.secondaryMotionQualityScale = settings.secondaryMotionScale;
@@ -10777,6 +10790,7 @@ export class KaijuArenaEngine {
       this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
       this.renderWaterPlanarReflection();
       this.renderer.render(this.scene, this.camera);
+      this.glow?.render();
     }
 
     this.snapshotTimer += realDelta;
@@ -10848,6 +10862,8 @@ export class KaijuArenaEngine {
     this.crackTex.dispose();
     this.scorchTex.dispose();
     if (this.studioEnvMap) this.studioEnvMap.dispose();
+    this.arenaEnvironment?.dispose();
+    this.glow?.dispose();
     this.cubeRenderTarget.dispose();
     this.waterReflectTarget.dispose();
     this.sharedDebrisGeo.dispose();

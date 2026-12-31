@@ -248,6 +248,14 @@ export class PyroclastRuntimeController {
     return cloned;
   }
 
+  /** The surroundings its skin reflects. */
+  public setEnvironment(texture: THREE.Texture): void {
+    for (const material of this.ownedMaterials as THREE.MeshStandardMaterial[]) {
+      if (material.envMap === texture) return;
+      material.envMap = texture;
+    }
+  }
+
   /** Hit flash, respawn blink and, as `glow`, how hot the lava in the cracks is (1 is its usual light). */
   public setSurfaceFeedback(hitFlash: boolean, respawnInvuln: boolean, elapsedTime: number, glow = 1): void {
     this.glow = THREE.MathUtils.lerp(this.glow, glow, 0.08);

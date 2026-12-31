@@ -218,6 +218,14 @@ export class ProductionGlbRuntimeController {
     return cloned;
   }
 
+  /** The surroundings its skin reflects. */
+  public setEnvironment(texture: THREE.Texture): void {
+    for (const material of this.ownedMaterials as THREE.MeshStandardMaterial[]) {
+      if (material.envMap === texture) return;
+      material.envMap = texture;
+    }
+  }
+
   /** Apply real-time visual hit-flash and respawn invulnerability blink on skinned GLB meshes. */
   public setSurfaceFeedback(hitFlash: boolean, respawnInvuln: boolean, elapsedTime: number): void {
     const blinkOn = respawnInvuln && Math.sin(elapsedTime * 22) > 0;
