@@ -6,6 +6,8 @@ import type { ArenaId } from '../types';
 export interface EffectModels {
   geometries: ReadonlyMap<string, THREE.BufferGeometry>;
   atlas: THREE.MeshStandardMaterial;
+  /** The explosive barrel, standing on the floor. */
+  barrel: THREE.Mesh;
 }
 
 interface DebrisSet {
@@ -37,9 +39,9 @@ export const DEBRIS_BY_ARENA: Record<ArenaId, DebrisSet> = {
 let models: Promise<EffectModels> | null = null;
 
 export function loadEffectModels(): Promise<EffectModels> {
-  models ??= new GLTFLoader()
-    .loadAsync('/assets/effects/effects.glb')
-    .then(({ scene }) => {
+  const loader = new GLTFLoader();
+  models ??= Promise.all([loader.loadAsync('/assets/effects/effects.glb'), loader.loadAsync('/assets/effects/barrel.glb')])
+    .then(([{ scene }, { scene: barrelScene }]) => {
       const geometries = new Map<string, THREE.BufferGeometry>();
       let atlas: THREE.MeshStandardMaterial | null = null;
       scene.traverse((child) => {
@@ -48,7 +50,7 @@ export function loadEffectModels(): Promise<EffectModels> {
         if (child.material.name === 'Escombro') atlas = child.material;
       });
       if (!atlas) throw new Error('effects.glb has no "Escombro" material');
-      return { geometries, atlas };
+      return { geometries, atlas, barrel: barrelScene.getObjectByName('Barrel_01') as THREE.Mesh };
     })
     .catch((error: unknown) => {
       models = null;

@@ -752,7 +752,7 @@ export function buildArenaBiome(
       attr.needsUpdate = true;
     });
   } else if (arena.id === 'farm') {
-    // Farm: lush valley, wooden windmill, swaying crops, drifting clouds, AND caustic farm pond
+    // Farm: lush valley, wooden windmill, swaying crops AND caustic farm pond
     const valleyMat = track(new THREE.MeshStandardMaterial({ color: 0x5c7d3b, roughness: 0.94 }));
     const valley = new THREE.Mesh(track(new THREE.PlaneGeometry(520, 520)), valleyMat);
     valley.rotation.x = -Math.PI / 2;
@@ -843,31 +843,11 @@ export function buildArenaBiome(
     root.add(crops);
     replacedByModel.push(crops);
 
-    // Drifting puffy clouds
-    const cloudMat = track(new THREE.MeshBasicMaterial({ color: 0xfff8eb, transparent: true, opacity: 0.82 }));
-    const clouds: THREE.Group[] = [];
-    for (let i = 0; i < 7; i++) {
-      const c = new THREE.Group();
-      const s1 = new THREE.Mesh(track(new THREE.SphereGeometry(3.2, 10, 8)), cloudMat);
-      const s2 = new THREE.Mesh(track(new THREE.SphereGeometry(2.3, 10, 8)), cloudMat);
-      s2.position.set(2.7, -0.3, 0);
-      const s3 = new THREE.Mesh(track(new THREE.SphereGeometry(2.5, 10, 8)), cloudMat);
-      s3.position.set(-2.5, -0.4, 0.2);
-      c.add(s1, s2, s3);
-      c.position.set((i - 3) * 20, 24 + (i % 3) * 3.5, -46 - (i % 2) * 14);
-      root.add(c);
-      clouds.push(c);
-    }
-
     animatedCallbacks.push((time) => {
       const modelled = root.getObjectByName('plataformas')?.children;
       const blades = modelled?.find((c) => c.name === 'aspas') ?? hub;
       const basket = platforms.find((p) => p.spec.move?.orbit);
       if (basket) blades.rotation.z = Math.atan2(basket.y + 0.4 - mill.position.y - hub.position.y, basket.x - mill.position.x);
-      clouds.forEach((c, i) => {
-        c.position.x += 0.025 + (i % 2) * 0.015;
-        if (c.position.x > 75) c.position.x = -75;
-      });
       if (modelled) {
         for (const row of modelled) {
           if (row.name.startsWith('trigo')) row.rotation.z = Math.sin(time * 2.2 + row.position.x * 0.5) * 0.1;

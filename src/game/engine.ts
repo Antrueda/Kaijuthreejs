@@ -6,6 +6,7 @@ import { ARENAS, getArenaById } from './arenas';
 import { SoundEngine } from './audio';
 import { calculateKnockbackSpeed } from './combat/knockback';
 import { resolveImpactReactionCue, type ImpactZone } from './combat/impactReaction';
+import { Sky } from './render/sky';
 import { applyImpactMeshDeformation, collectImpactDeformTargets, type ImpactDeformTarget } from './combat/impactDeformation';
 import { sampleSecondaryMotion } from './combat/secondaryMotion';
 import { applyPyroclastCinematicBody, pyroclastHeadPitchAccent, pyroclastHeadRollAccent, pyroclastJawAccent, pyroclastTailAccent } from './animation/pyroclastCinematic';
@@ -71,7 +72,6 @@ import { createHeatHazeMaterial } from './shaders';
 import { getSkinById, getSkinsForSpecies } from './skins';
 import {
   createContactShadowTexture,
-  createCrackDecalTexture,
   createHazardTexture,
   createScorchDecalTexture,
   createSkyGradientTexture,
@@ -926,6 +926,7 @@ export class KaijuArenaEngine {
 
   private biome: BuiltBiome | null = null;
   private skyTex: THREE.CanvasTexture | null = null;
+  private readonly sky = new Sky();
   private player!: FighterEntity;
   private enemy!: FighterEntity;
   private extraFighters: FighterEntity[] = [];
@@ -960,7 +961,7 @@ export class KaijuArenaEngine {
   private contactShadowTex!: THREE.CanvasTexture;
   private smokeTex!: THREE.CanvasTexture;
   private glowTex!: THREE.CanvasTexture;
-  private crackTex!: THREE.CanvasTexture;
+  private crackTex!: THREE.Texture;
   private scorchTex!: THREE.CanvasTexture;
   private sharedDebrisGeo!: THREE.BoxGeometry;
   private sharedSparkGeo!: THREE.SphereGeometry;
@@ -1374,7 +1375,10 @@ export class KaijuArenaEngine {
     this.contactShadowTex = createContactShadowTexture();
     this.smokeTex = createSoftSmokeTexture();
     this.glowTex = createSoftGlowTexture();
-    this.crackTex = createCrackDecalTexture();
+    this.crackTex = new THREE.TextureLoader().load('/assets/effects/crack.webp');
+    this.crackTex.colorSpace = THREE.SRGBColorSpace;
+    this.crackTex.anisotropy = maxAniso;
+    this.scene.add(this.sky.mesh);
     this.scorchTex = createScorchDecalTexture();
     this.sharedDebrisGeo = new THREE.BoxGeometry(0.65, 0.65, 0.65);
     this.sharedSparkGeo = new THREE.SphereGeometry(0.28, 7, 6);
@@ -1444,6 +1448,21 @@ export class KaijuArenaEngine {
       f.rubbleMesh.geometry = this.sharedBoulderGeo;
       f.rubbleMesh.material = this.createBoulderMaterial(0.05);
       f.rubbleMesh.scale.setScalar(this.boulderScale);
+    }
+    for (const { group } of this.hazards) {
+      if (group.getObjectByName(models.barrel.name)) continue;
+      for (const child of [...group.children] as THREE.Mesh[]) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+        group.remove(child);
+      }
+      // Its own copy: clearing the arena disposes what the barrels hold.
+      const barrel = new THREE.Mesh(models.barrel.geometry.clone(), (models.barrel.material as THREE.Material).clone());
+      barrel.name = models.barrel.name;
+      barrel.scale.setScalar(2.9);
+      barrel.rotation.y = group.position.x + group.position.z;
+      barrel.castShadow = barrel.receiveShadow = true;
+      group.add(barrel);
     }
     for (const { rubbleBeacon } of this.biome?.structures ?? []) {
       rubbleBeacon.geometry = this.sharedBoulderGeo;
@@ -1516,6 +1535,8 @@ export class KaijuArenaEngine {
     if (this.skyTex) this.skyTex.dispose();
     this.skyTex = createSkyGradientTexture(arenaId);
     this.scene.background = this.skyTex;
+    this.sky.setColors(this.skyTex);
+    this.sky.setArena(arenaId);
     this.scene.fog = new THREE.FogExp2(this.selectedArena.fogColor, this.selectedArena.fogDensity);
 
     this.hemiLight.color.setHex(this.selectedArena.hemiSky);
@@ -2391,6 +2412,7 @@ export class KaijuArenaEngine {
         this.skyTex = new THREE.CanvasTexture(c);
         this.skyTex.colorSpace = THREE.SRGBColorSpace;
         this.scene.background = this.skyTex;
+        this.sky.setColors(this.skyTex);
       }
     }
   }
@@ -10790,6 +10812,7 @@ export class KaijuArenaEngine {
     if (this.phase !== 'select' || this.lobbyScreen !== 'menu') {
       this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
       this.renderWaterPlanarReflection();
+      this.sky.update(this.elapsedClock);
       this.renderer.render(this.scene, this.camera);
       this.glow?.render();
     }
@@ -10858,6 +10881,7 @@ export class KaijuArenaEngine {
       this.weatherVel = null;
     }
     if (this.skyTex) this.skyTex.dispose();
+    this.sky.dispose();
     this.smokeTex.dispose();
     this.glowTex.dispose();
     this.crackTex.dispose();

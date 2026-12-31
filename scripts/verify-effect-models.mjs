@@ -19,4 +19,11 @@ for (const [name, piece] of pieces) {
 }
 assert.ok(gltf.materials.some((m) => m.name === 'Escombro'), 'Falta el material Escombro');
 assert.ok(glb.length < 1_500_000, 'effects.glb pesa demasiado');
+for (const arena of ['city', 'beach', 'mountains', 'farm', 'volcano', 'harbor']) {
+  assert.ok(read(`public/assets/skies/${arena}.webp`).length < 200_000, `El cielo de ${arena} pesa demasiado`);
+}
+assert.ok(read('public/assets/effects/crack.webp').length < 60_000, 'La grieta pesa demasiado');
+const barrel = read('public/assets/effects/barrel.glb');
+assert.ok(barrel.length < 300_000, 'El barril pesa demasiado');
+assert.ok(JSON.parse(barrel.subarray(20, 20 + barrel.readUInt32LE(12))).nodes.some((n) => n.name === 'Barrel_01' && 'mesh' in n), 'barrel.glb no tiene Barrel_01');
 console.log(`Modelos de efectos OK: ${used.size} piezas usadas, ${(glb.length / 1e6).toFixed(2)} MB.`);
