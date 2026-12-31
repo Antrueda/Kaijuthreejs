@@ -1,3 +1,4 @@
+import { DefaultLoadingManager } from 'three';
 import { DEFAULT_AUDIO_SETTINGS } from './settingsStore';
 import { ArenaId, AudioSettings, KaijuSpecies } from './types';
 
@@ -75,7 +76,7 @@ export class SoundEngine {
   private async loadMusic(ctx: AudioContext, arenaId: ArenaId): Promise<void> {
     try {
       const stems = await Promise.all(['base', 'fury'].map(async (stem) => {
-        const response = await fetch(`/assets/music/${arenaId}-${stem}.mp3`);
+        const response = await fetch(DefaultLoadingManager.resolveURL(`/assets/music/${arenaId}-${stem}.mp3`));
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return ctx.decodeAudioData(await response.arrayBuffer());
       }));
