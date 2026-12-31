@@ -44,7 +44,57 @@ body,
   animation: killcamFlash 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Fury ready: flames behind the fighter's box and a pulsing glow. Only transform and opacity move, to stay cheap on phones. */
+.fury-ready {
+  box-shadow: 0 0 5px 1px #fde047, 0 0 16px 5px rgb(249 115 22 / 0.8);
+}
+
+.fury-ready::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 10px 3px #fef08a, inset 0 0 8px 2px #fde047;
+  animation: furyGlow 0.9s ease-in-out infinite alternate;
+}
+
+.fury-fire {
+  position: absolute;
+  inset: 0;
+}
+
+.fury-fire i {
+  position: absolute;
+  bottom: 90%;
+  width: 27%;
+  clip-path: polygon(50% 0, 72% 32%, 95% 62%, 100% 100%, 0 100%, 6% 64%, 34% 40%);
+  background: linear-gradient(to top, #fef08a 15%, #fbbf24 40%, #f97316 70%, #dc2626);
+  transform-origin: 50% 100%;
+  animation: furyFlame 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes furyGlow {
+  from {
+    opacity: 0.15;
+  }
+}
+
+@keyframes furyFlame {
+  from {
+    transform: scale(1.1, 0.82) skewX(-5deg);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(0.85, 1.12) skewX(5deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .fury-ready::after,
+  .fury-fire i {
+    animation: none;
+  }
+
   .killcam-flash {
     animation: none;
     opacity: 0.2;
