@@ -19,7 +19,7 @@ for (const token of ["pyroclast_optimized.glb", 'GLTFLoader', 'AnimationMixer', 
 for (const clip of [
   'Pyroclast_Jump_Takeoff', 'Pyroclast_Jump_Air', 'Pyroclast_Jump_Land',
   'Pyroclast_Dodge_Left', 'Pyroclast_Dodge_Right', 'Pyroclast_Dodge_Forward',
-  'Pyroclast_Dodge_Backward', 'Pyroclast_Hit_Recoil', 'Pyroclast_Hit_Launched',
+  'Pyroclast_Dodge_Backward', 'Pyroclast_Hit_Launched',
   'Pyroclast_Gait_Sprint',
 ]) assert.ok(runtime.includes(clip), `Runtime 11E: no selecciona el clip ${clip}.`);
 for (const token of ['jumpSequence', 'dodgeDirection', 'sprinting: f.isSprinting', 'createPyroclastRuntime(rig, skin)', 'activeGlbRuntime = f.pyroclastRuntime', 'activeGlbRuntime?.update']) {

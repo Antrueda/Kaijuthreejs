@@ -119,7 +119,7 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
       scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)).getWorldPosition(new THREE.Vector3()).toArray());
   };
   assert.ok(animations.some((c) => c.name.endsWith('_Dive_Land')), `${kaiju}: falta el choque de la picada`);
-  for (const loop of ['_Dive', 'Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle', '_Guard', '_Victory', '_Defeat']) {
+  for (const loop of ['_Dive', 'Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle', '_Guard', '_Victory', '_Defeat', '_Dizzy']) {
     assert.ok(distance(pose(loop, 0), pose(loop, 1)) < 0.03, `${kaiju} ${loop}: el ciclo da un salto`);
   }
   // Whoever guards, wins, loses or gets up is not shown just standing there.
@@ -127,7 +127,7 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     const bones = kaiju === 'CyberDrake' ? ['Head', ...wingTips] : undefined;
     assert.ok(distance(pose(clip, 0, bones), pose('Idle_Threat', 0, bones)) > 0.5, `${kaiju} ${clip}: se confunde con la postura de reposo`);
   }
-  const grounded = ['_Get_Up', 'Jump_Land', 'Hit_Recoil', 'Roar_Threat', 'Rubble_Throw', 'Dodge_Left', 'Dodge_Right', 'Dodge_Forward', 'Dodge_Backward',
+  const grounded = ['_Get_Up', 'Jump_Land', 'Hit_Recoil', 'Hit_Recoil_R', 'Hit_Head_L', 'Hit_Head_R', 'Hit_Low_L', 'Hit_Low_R', 'Roar_Threat', 'Rubble_Throw', 'Dodge_Left', 'Dodge_Right', 'Dodge_Forward', 'Dodge_Backward',
     'Attack_Jab', 'Attack_Claw_Cross', 'Attack_Finisher', 'Attack_Uppercut', 'Attack_Tail_Sweep', 'Attack_Lunge', 'Attack_Heavy_Slam'];
   for (const clip of grounded) {
     assert.ok(distance(pose(clip, 1), pose('Idle_Threat', 0)) < 0.4, `${kaiju} ${clip}: no vuelve a su postura`);
@@ -168,3 +168,22 @@ assert.equal(diveStage({ ...falling, attackActive: false, diving: false }, true)
 assert.equal(diveStage({ ...falling, grounded: true, diving: false }, true), 'crash');
 assert.equal(diveStage({ ...falling, grounded: true, diving: false }, false), null);
 assert.equal(diveStage({ ...falling, combatState: 'HITSTUN', attackProgress: 0.6 }, true), null);
+
+// A blow restarts its reaction, which lasts until the kaiju does something; a strong one sends it flying instead.
+const hitSource = read('src/game/animation/pyroclastRuntime.ts').toString().match(/export function hitClip[\s\S]*?\n}\n[\s\S]*?export function hitReaction[\s\S]*?\n}\n/)[0];
+const { hitClip, hitReaction } = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(hitSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`);
+const struck = { combatState: 'HITSTUN', grounded: false, verticalSpeed: 2, localVelocityZ: 0, walkSpeed: 12, impactZone: 'head', impactSide: 1 };
+assert.deepEqual(['head', 'torso', 'lower'].flatMap((impactZone) => [-1, 1].map((impactSide) => hitClip({ impactZone, impactSide }))),
+  ['Hit_Head_L', 'Hit_Head_R', 'Hit_Recoil', 'Hit_Recoil_R', 'Hit_Low_L', 'Hit_Low_R']);
+assert.equal(hitReaction(struck, true, true, 0.5, false), 'start', 'otro golpe empieza de nuevo');
+assert.equal(hitReaction(struck, false, true, 1, false), 'hold');
+assert.equal(hitReaction({ ...struck, verticalSpeed: 12 }, true, false, 1, false), null, 'un golpe fuerte lo lanza');
+const free = { ...struck, combatState: 'NORMAL', grounded: true };
+assert.equal(hitReaction(free, false, true, 0.6, false), 'hold');
+assert.equal(hitReaction(free, false, true, 1, false), null);
+assert.equal(hitReaction(free, false, true, 0.2, true), null, 'saltar la corta');
+assert.equal(hitReaction({ ...free, attackActive: true }, false, true, 0.2, false), null, 'atacar la corta');
+assert.equal(hitReaction({ ...free, localVelocityZ: 10 }, false, true, 0.6, false), null, 'andar la corta');
+assert.equal(hitReaction({ ...free, localVelocityZ: -10 }, false, true, 0.6, false), 'hold', 'resbalar por el golpe no la corta');

@@ -6,7 +6,7 @@ import type { KaijuRig } from '../kaijuModels';
 import { LimpBody } from './limpBody';
 import { PRODUCTION_CHARACTER_ASSETS } from '../models/productionAssetManifest';
 import { applyPyroclastPerformance, type PyroclastPerformanceFrame } from './pyroclastPerformance';
-import { diveStage, type PyroclastRuntimeFrame } from './pyroclastRuntime';
+import { diveStage, hitClip, hitReaction, type PyroclastRuntimeFrame } from './pyroclastRuntime';
 
 export type ProductionGlbSpecies =
   | 'mecha_kong'
@@ -117,6 +117,7 @@ export class ProductionGlbRuntimeController {
   private attackProgressPrevious = 0;
   private lastAttackSequence = 0;
   private lastJumpSequence = 0;
+  private lastImpactWeight = 0;
   private hasReceivedFirstFrame = false;
   private overlayStrength = 0;
   private readonly syncPosition = new THREE.Vector3();
@@ -300,6 +301,9 @@ export class ProductionGlbRuntimeController {
     const justLanded = !this.previousGrounded && frame.grounded;
     const jumpTriggered = frame.jumpSequence !== this.lastJumpSequence;
     this.lastJumpSequence = frame.jumpSequence;
+    // The weight only fades, so a rise is a new blow.
+    const newHit = frame.impactReactWeight > this.lastImpactWeight + 0.001;
+    this.lastImpactWeight = frame.impactReactWeight;
 
     if (frame.combatState === 'DODGING') {
       this.jumpTakeoffActive = false;
@@ -384,6 +388,15 @@ export class ProductionGlbRuntimeController {
       return;
     }
 
+    const showingHit = this.currentKey.includes('_Hit_') && !this.currentKey.endsWith('Hit_Launched');
+    const hitProgress = showingHit && !this.oneShotFinished ? this.currentAction!.time / this.currentAction!.getClip().duration : 1;
+    const reaction = hitReaction(frame, newHit, showingHit, hitProgress, jumpTriggered);
+    if (reaction) {
+      this.jumpTakeoffActive = false;
+      if (reaction === 'start') this.play(this.clip(hitClip(frame)), false, 1, true, 0, 0.05);
+      return;
+    }
+
     if (!frame.grounded && (frame.combatState === 'LAUNCHED' || frame.combatState === 'HITSTUN' || frame.combatState === 'SHIELD_BROKEN')) {
       this.jumpTakeoffActive = false;
       this.play(this.clip('Hit_Launched'), true, 1.0);
@@ -396,9 +409,9 @@ export class ProductionGlbRuntimeController {
       return;
     }
 
-    if (frame.combatState === 'HITSTUN' || frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
+    if (frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== this.clip('Hit_Recoil')) this.play(this.clip('Hit_Recoil'), false, 1.0, true);
+      this.play(this.clip('Dizzy'), true);
       return;
     }
 
