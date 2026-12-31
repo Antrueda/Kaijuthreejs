@@ -39,7 +39,7 @@ import { bounceLaunched, createLaunchTumble, kickLaunchTumble, resetLaunchTumble
 import { applyActiveRagdollImpulse, createActiveRagdollState, requestActiveRagdollRecovery, stepActiveRagdoll, type ActiveRagdollPose, type ActiveRagdollState } from './physics/activeRagdoll';
 import { getKaijuAbilityProfile } from './combat/kaijuAbilities';
 import { calculateDynamicCameraFrame, type DynamicCameraFrame, FIGHT_FOV } from './camera/dynamicCamera';
-import { STEP_UP, findPlatformHit, findPlatformSupport, findPlatformWall, stepPlatforms, type PlatformState } from './platforms';
+import { STEP_UP, canMove, findPlatformHit, findPlatformSupport, findPlatformWall, stepPlatforms, trainArrival, type PlatformState } from './platforms';
 import { formatInputSourceLabel, PlayerActionFrame, UnifiedInputManager } from './inputManager';
 import { applySkinToRig, buildKaijuRig, KaijuRig } from './kaijuModels';
 import { CHARACTER_PROFILES } from './movelist';
@@ -2496,6 +2496,7 @@ export class KaijuArenaEngine {
 
   private launchMatchInternal(): void {
     this.cycleTimeOfDay();
+    if (this.biome) stepPlatforms(this.biome.platforms, this.platformTime, this.matchRules.eventsEnabled);
     this.clearProjectiles();
     this.clearStatusZones();
     this.clearPowerUps();
@@ -3136,7 +3137,7 @@ export class KaijuArenaEngine {
     const previousY = pos.y - vel.y * dt;
     _fxPoint.copy(pos).setY(pos.y - rest);
     const platform = findPlatformHit(this.biome?.platforms ?? [], _fxPoint, previousY - rest);
-    if (platform && !platform.spec.move) {
+    if (platform && !canMove(platform)) {
       if (previousY - rest >= platform.y - 0.05) floor = platform.y;
       else {
         pos.x -= vel.x * dt * 2;
@@ -3466,7 +3467,7 @@ export class KaijuArenaEngine {
   private spawnStatusZone(pos: THREE.Vector3, owner: FighterEntity, kind: PuddleKind): void {
     // Zones lie on the fixed platform under `pos`; a moving one would leave them in the air.
     const platform = findPlatformSupport(this.biome?.platforms ?? [], pos);
-    const y = platform && !platform.spec.move ? platform.y : 0;
+    const y = platform && !canMove(platform) ? platform.y : 0;
     const isLava = kind === 'lava';
     const isInk = kind === 'ink';
     const radius = isLava ? 3.8 : 4.2;
@@ -3477,7 +3478,7 @@ export class KaijuArenaEngine {
     mesh.position.set(pos.x, y + 0.06 + (this.statusZones.length % 6) * 0.006, pos.z);
     this.statusZones.push({
       puddle: { mesh, color: new THREE.Color(0, Math.random(), 0) },
-      reach: platform && !platform.spec.move
+      reach: platform && !canMove(platform)
         ? new THREE.Vector4(
           pos.x - platform.x + platform.spec.width / 2, platform.x + platform.spec.width / 2 - pos.x,
           pos.z - platform.z + platform.spec.depth / 2, platform.z + platform.spec.depth / 2 - pos.z,
@@ -6598,6 +6599,19 @@ export class KaijuArenaEngine {
       }
     }
 
+    // Gets off the track before the train comes, and off the train before it leaves the arena.
+    const train = this.biome?.platforms.find((p) => p.spec.pass);
+    const arrival = train ? trainArrival(train, ai.pos.z) : null;
+    if (train && arrival !== null && ai.combatState === CombatState.NORMAL && Math.abs(ai.pos.x - train.x) < 3.4) {
+      const riding = ai.platform === train;
+      const onTrack = !riding && ai.pos.y > 4 && ai.pos.y < train.y && arrival > 0 && arrival < 0.5 + smartRatio * 1.3;
+      if (onTrack || (riding && ai.pos.z > 2)) {
+        ai.vel.x = THREE.MathUtils.lerp(ai.vel.x, -Math.sign(train.x) * ai.walkSpeed * 1.4, at60(0.3, dt));
+        ai.vel.z *= 0.85 ** (dt * 60);
+        return;
+      }
+    }
+
     // 2) Proactive combo extensions: Uppercut jump-cancel & dash-cancel follow-up
     if (ai.hasJumpCancel && Math.random() < at60(smartRatio * 0.8, dt)) {
       ai.hasJumpCancel = false;
@@ -8409,7 +8423,7 @@ export class KaijuArenaEngine {
         remove = true;
         this.spawnBurst(p.pos, 0x8b95a5, 10, 8, true);
         if (p.isRubble) this.damageNearbyProps(p.pos, 3.8, 65.0, p.vel);
-        else if (p.pos.y > platform.y - 0.8 && !platform.spec.move) {
+        else if (p.pos.y > platform.y - 0.8 && !canMove(platform)) {
           _vecA.set(p.pos.x, platform.y, p.pos.z);
           if (p.speciesId === 'pyroclast') this.spawnStatusZone(_vecA, p.shooter, 'lava');
           else if (p.speciesId === 'bramble_titan') this.spawnStatusZone(_vecA, p.shooter, 'spores');
@@ -8690,7 +8704,7 @@ export class KaijuArenaEngine {
     for (let tries = 0; tries < 8; tries++) {
       spot.set((this.simRandom() - 0.5) * 34, BLAST_HALF_H, (this.simRandom() - 0.5) * 34);
       support = findPlatformSupport(this.biome?.platforms ?? [], spot);
-      if (!support?.spec.move) break;
+      if (!support || !canMove(support)) break;
     }
     const { x, z } = spot;
     const y = (support?.y ?? 0) + 1.55;
@@ -9103,6 +9117,25 @@ export class KaijuArenaEngine {
         tornadoDir: new THREE.Vector3(-Math.sign(startX) * 6.5, 0, 3.8),
       };
       this.postBanner('¡TORNADO EN LA GRANJA!', '#e7e5e4');
+    }
+  }
+
+  private movePlatforms(): void {
+    if (!this.biome) return;
+    const { platforms } = this.biome;
+    const train = platforms.find((p) => p.spec.pass);
+    const wasRunning = train !== undefined && train.dz > 0;
+    stepPlatforms(platforms, this.platformTime, this.matchRules.eventsEnabled);
+    if (!train || train.dz <= 0) return;
+    if (!wasRunning) this.sound.playTrainHorn();
+    for (const f of this.getLivingFighters()) {
+      if (f.wallSlamCooldown > 0 || findPlatformWall([train], f.pos) === null) continue;
+      f.wallSlamCooldown = 0.65;
+      // Off the track and towards the arena, unless it was clearly on the outer side.
+      const offset = f.pos.x - train.x;
+      const side = Math.abs(offset) > 1.5 ? Math.sign(offset) : -Math.sign(train.x);
+      this.screenShake = Math.max(this.screenShake, 0.7);
+      this.applyKaijuHit(f, 18.0, 20.0, 1.1, _vecC.set(side * 0.8, 0.55, 0.75).normalize(), null, 'Tren', 1.3);
     }
   }
 
@@ -10228,7 +10261,7 @@ export class KaijuArenaEngine {
 
         this.checkAttackClash();
         this.platformTime += dt;
-        if (this.biome) stepPlatforms(this.biome.platforms, this.platformTime);
+        this.movePlatforms();
         for (const f of this.getLivingFighters()) {
           if (f.respawnInvulnTimer > 0) {
             f.respawnInvulnTimer = Math.max(0, f.respawnInvulnTimer - realDelta);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { attachArenaModel } from './arenaModels';
 import { buildPlatformModel } from './platformModels';
-import { createPlatforms, type PlatformState } from './platforms';
+import { canMove, createPlatforms, trainArrival, type PlatformState } from './platforms';
 import { createCausticWaterMaterial, createClearcoatFlakeMaterial } from './shaders';
 import { createArenaFloorPBR, createBuildingFacadeTexture, createBuildingNormalTexture } from './textures';
 import { ArenaDefinition, ArenaStructureSpec } from './types';
@@ -176,8 +176,28 @@ export function buildArenaBiome(
     return group;
   });
   animatedCallbacks.push(() => {
-    platforms.forEach((p, i) => p.spec.move && platformGroups[i].position.set(p.x, p.y, p.z));
+    platforms.forEach((p, i) => canMove(p) && platformGroups[i].position.set(p.x, p.y, p.z));
   });
+
+  // Red lights along the track blink from the moment a train leaves its tunnel until its tail has passed.
+  const train = platforms.find((p) => p.spec.pass);
+  if (train) {
+    const lamp = track(new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
+    const lampGeometry = track(new THREE.BoxGeometry(0.16, 0.16, 1.1));
+    const lamps = new THREE.Group();
+    for (const side of [-2.35, 2.35]) {
+      for (let z = -27; z <= 27; z += 6) {
+        const mesh = new THREE.Mesh(lampGeometry, lamp);
+        mesh.position.set(train.x + side, train.y - (train.spec.drop ?? 0) - 0.1, z);
+        lamps.add(mesh);
+      }
+    }
+    root.add(lamps);
+    animatedCallbacks.push((time) => {
+      const coming = trainArrival(train, 30 + train.spec.depth);
+      lamps.visible = coming !== null && coming > 0 && Math.sin(time * 14) > -0.2;
+    });
+  }
 
   // --- Destructible Structures (varied box & cylinder silhouettes, 3 crack tiers) ---
   for (const spec of arena.structures) {

@@ -31,7 +31,7 @@ export const ARENAS: ArenaDefinition[] = [
       { x: 0, z: -6.5, blastRadius: 9.0, blastDamage: 24.0 },
     ],
     platforms: [
-      // Tren elevado a la izquierda, con marquesina para subir y un vagón parado
+      // Tren elevado a la izquierda, con marquesina para subir y un tren que pasa
       { x: -24.5, z: 0, width: 4.6, depth: 58, top: 5.0, thin: true, drop: 0.7, style: 'concrete' },
       { x: -24.5, z: -24, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
       { x: -24.5, z: -12, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
@@ -39,7 +39,7 @@ export const ARENAS: ArenaDefinition[] = [
       { x: -24.5, z: 12, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
       { x: -24.5, z: 24, width: 1.2, depth: 1.2, top: 4.3, style: 'concrete' },
       { x: -20.6, z: 2.5, width: 3.4, depth: 6, top: 2.6, thin: true, drop: 0.3, style: 'metal' },
-      { x: -24.5, z: -17, width: 3, depth: 15, top: 7.7, style: 'metal', drop: 2.7 },
+      { x: -24.5, z: -15, width: 3, depth: 28, top: 7.7, style: 'metal', drop: 2.7, pass: { reach: 86, seconds: 10.75, period: 22 }, model: 'tren' },
       // Edificio en obras a la derecha: tres forjados y un montacargas
       { x: 24.5, z: 4.5, width: 6.4, depth: 6, top: 2.6, thin: true, drop: 0.35, style: 'concrete' },
       { x: 24.5, z: -1.5, width: 6.4, depth: 6, top: 5.2, thin: true, drop: 0.35, style: 'concrete' },

@@ -118,7 +118,7 @@ def mordisco(p, r, seed, esc=(1, 1, 1), mat=ESCOMBRO):
     for x in MATS: me.materials.append(x)
     o = bpy.data.objects.new('corte', me); bpy.context.scene.collection.objects.link(o); return o
 
-def cortar(o, cutters, tope=99):
+def cortar(o, cutters, tope=99, minimo=.5):
     # solo pasan por el booleano las piezas que toca algun corte; el resto queda intacto y ligero
     cajas = [([min(v.co[i] for v in c.data.vertices) for i in range(3)], [max(v.co[i] for v in c.data.vertices) for i in range(3)]) for c in cutters]
     bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table(); visto = set(); fuera = []; borrar = []
@@ -142,7 +142,7 @@ def cortar(o, cutters, tope=99):
             md = o.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = c; md.solver = 'EXACT'; md.use_self = propio
             md.material_mode = 'INDEX'
         dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); o.modifiers.clear()
-        if len(me.polygons) > .5*len(o.data.polygons): break
+        if len(me.polygons) > minimo*len(o.data.polygons): break
     else: raise RuntimeError(f'{o.name}: el corte borro la pieza')
     old = o.data; o.data = me; bpy.data.meshes.remove(old)
     for c in cutters: d = c.data; bpy.data.objects.remove(c); bpy.data.meshes.remove(d)
