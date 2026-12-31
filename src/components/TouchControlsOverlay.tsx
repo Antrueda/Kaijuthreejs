@@ -17,12 +17,15 @@ type TouchButton = TouchAction | 'guard' | 'attack';
 
 interface TouchControlsOverlayProps {
   ultimateReady: boolean;
+  /** Two beams are pushing each other: the fury button grows and every tap counts. */
+  clashing?: boolean;
   burstReady?: boolean;
   tauntReady?: boolean;
   onMove: (x: number, z: number) => void;
   onGuard: (held: boolean) => void;
   onRun: (held: boolean) => void;
   onJumpHold: (held: boolean) => void;
+  onUltimateHold: (held: boolean) => void;
   /** The single attack button: once when pressed, then again and again while it is held. */
   onAttack: (repeat: boolean) => void;
   onAttackEnd: () => void;
@@ -48,6 +51,8 @@ const LAYOUT: Record<TouchButton, [x: number, y: number, size: number]> = {
   ultimate: [208, 142, 62], burst: [208, 142, 62], taunt: [-32, 196, 44],
 };
 
+const CLASH_BUTTON: [number, number, number] = [228, 160, 104];
+
 const STICK_RADIUS = 48;
 /** Pushing the thumb well past the ring runs; walking never does it by accident. */
 const RUN_DISTANCE = STICK_RADIUS * 1.6;
@@ -57,12 +62,14 @@ const STICK_HOME = { x: 84, y: 84 };
 
 export function TouchControlsOverlay({
   ultimateReady,
+  clashing = false,
   burstReady = false,
   tauntReady = true,
   onMove,
   onGuard,
   onRun,
   onJumpHold,
+  onUltimateHold,
   onAttack,
   onAttackEnd,
   onAction,
@@ -84,6 +91,7 @@ export function TouchControlsOverlay({
     onRun(false);
     onGuard(false);
     onJumpHold(false);
+    onUltimateHold(false);
     stopAttack();
   };
   const releaseRef = useRef(release);
@@ -132,6 +140,7 @@ export function TouchControlsOverlay({
     e.currentTarget.setPointerCapture(e.pointerId);
     if (id === 'guard') return onGuard(true);
     if (id === 'jump') onJumpHold(true);
+    if (id === 'ultimate') onUltimateHold(true);
     if (id === 'attack') {
       window.clearInterval(attackRepeat.current);
       attackRepeat.current = window.setInterval(() => onAttack(true), ATTACK_REPEAT);
@@ -143,6 +152,7 @@ export function TouchControlsOverlay({
   const lift = (id: TouchButton) => {
     if (id === 'guard') onGuard(false);
     if (id === 'jump') onJumpHold(false);
+    if (id === 'ultimate') onUltimateHold(false);
     if (id === 'attack') stopAttack();
   };
 
@@ -184,8 +194,8 @@ export function TouchControlsOverlay({
 
       {(Object.keys(LAYOUT) as TouchButton[]).map((id) => {
         if (id === 'burst' && !burstReady) return null;
-        if (id === 'ultimate' && (!ultimateReady || burstReady)) return null;
-        const [x, y, size] = LAYOUT[id];
+        if (id === 'ultimate' && !clashing && (!ultimateReady || burstReady)) return null;
+        const [x, y, size] = id === 'ultimate' && clashing ? CLASH_BUTTON : LAYOUT[id];
         const { label, icon: Icon, color } = LOOK[id];
         return (
           <button

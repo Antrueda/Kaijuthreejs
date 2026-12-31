@@ -21,6 +21,7 @@ export interface PlayerActionFrame {
   grabJustPressed: boolean;
   dodgeJustPressed: boolean;
   ultimateJustPressed: boolean;
+  ultimateHeld: boolean;
   tauntJustPressed: boolean;
   runHeld: boolean;
 }
@@ -45,6 +46,7 @@ export function emptyActionFrame(): PlayerActionFrame {
     grabJustPressed: false,
     dodgeJustPressed: false,
     ultimateJustPressed: false,
+    ultimateHeld: false,
     tauntJustPressed: false,
     runHeld: false,
   };
@@ -173,6 +175,7 @@ export interface TouchInputState {
   runHeld: boolean;
   jumpHeld: boolean;
   verticalHeld: boolean;
+  ultimateHeld: boolean;
   queued: Set<'attack' | 'heavy' | 'special' | 'vertical' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'>;
 }
 
@@ -202,9 +205,12 @@ export class UnifiedInputManager {
     runHeld: false,
     jumpHeld: false,
     verticalHeld: false,
+    ultimateHeld: false,
     queued: new Set(),
   };
   private touchGuardJustPressed = false;
+  /** Set by the fight while two beams push each other. */
+  public beamClash = false;
   private onPauseRequested: () => void;
   private onGamepadsChanged: (pads: DetectedGamepad[]) => void;
   private lastPadSignature = '';
@@ -323,6 +329,10 @@ export class UnifiedInputManager {
     this.touch.verticalHeld = held;
   }
 
+  public setTouchUltimate(held: boolean): void {
+    this.touch.ultimateHeld = held;
+  }
+
   public triggerTouchAction(
     action: 'attack' | 'heavy' | 'special' | 'vertical' | 'grab' | 'jump' | 'dodge' | 'ultimate' | 'taunt'
   ): void {
@@ -396,6 +406,7 @@ export class UnifiedInputManager {
       frame.grabJustPressed = this.keyJustPressed.has(b1.grab);
       frame.dodgeJustPressed = this.keyJustPressed.has(b1.dodge) || this.keyJustPressed.has('ControlLeft');
       frame.ultimateJustPressed = this.keyJustPressed.has(b1.ultimate) || this.keyJustPressed.has('KeyR');
+      frame.ultimateHeld = this.keys.has(b1.ultimate) || this.keys.has('KeyR');
       frame.tauntJustPressed = this.keyJustPressed.has(b1.taunt);
       frame.runHeld = this.keys.has(b1.run);
     } else if (source.kind === 'keyboard_p2') {
@@ -427,6 +438,7 @@ export class UnifiedInputManager {
         this.keyJustPressed.has('ControlRight') ||
         this.keyJustPressed.has('Quote');
       frame.ultimateJustPressed = this.keyJustPressed.has(b2.ultimate) || this.keyJustPressed.has('Slash');
+      frame.ultimateHeld = this.keys.has(b2.ultimate) || this.keys.has('Slash');
       frame.tauntJustPressed = this.keyJustPressed.has(b2.taunt);
       frame.runHeld = this.keys.has(b2.run);
     } else if (source.kind === 'gamepad') {
@@ -447,6 +459,7 @@ export class UnifiedInputManager {
       if (this.touch.runHeld) frame.runHeld = true;
       if (this.touch.jumpHeld) frame.jumpHeld = true;
       if (this.touch.verticalHeld) frame.verticalHeld = true;
+      if (this.touch.ultimateHeld) frame.ultimateHeld = true;
       if (this.touchGuardJustPressed) frame.guardJustPressed = true;
 
       if (this.touch.queued.has('attack')) frame.attackJustPressed = true;
@@ -523,7 +536,9 @@ export class UnifiedInputManager {
     frame.verticalJustPressed = just(7);
     frame.verticalHeld = Boolean(cur[7]);
     frame.runHeld = Boolean(cur[10]);
-    frame.ultimateJustPressed = just(11);
+    // Nobody can hammer a stick click: in a clash of beams the attack button counts too.
+    frame.ultimateJustPressed = just(11) || (this.beamClash && just(2));
+    frame.ultimateHeld = Boolean(cur[11]);
     frame.tauntJustPressed = just(8);
 
     if (just(9) && !cached.pauseTriggered) {
