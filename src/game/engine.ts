@@ -24,6 +24,7 @@ import { buildFrostShell, poseFrostShell } from './render/frostShell';
 import { buildRootShell, poseRootShell, rootMaterial, rootSpikeGeometry } from './render/rootModels';
 import { GRAB_SLAM_DELAY, GRAB_THROW_DELAY, HEAVY_CHARGE, STRIKE_DELAY, type StrikePose } from './combat/strikeTiming';
 import { createDotMaterial, createIceMaterial, createPuddleGeometry, createPuddleMaterial, effectTime, type PuddleKind } from './render/effectMaterials';
+import { createEventVisual, EVENT_BY_ARENA, EVENT_STRIKES, TORNADO_REACH, type ArenaEventKind, type EventVisual } from './render/eventVisuals';
 import { DEBRIS_BY_ARENA, getEffectGeometry, loadEffectModels, type EffectModels } from './render/effectModels';
 import { EFFECTS_LAYER, InstancedEffect, type InstancedEffectItem } from './render/instancedEffects';
 import { PROJECTILE_TRAILS, createProjectileVisual, type TrailStyle } from './render/projectileVisuals';
@@ -504,14 +505,31 @@ interface PowerUpEntity {
   life: number;
 }
 
+const ARENA_EVENTS: Record<ArenaEventKind, {
+  label: string;
+  duration: number;
+  /** Blows, and the side of the square they fall in. */
+  targets?: number;
+  spread?: number;
+  banner: string;
+  color: string;
+}> = {
+  airstrike: { label: 'Bombardeo Aéreo', duration: 3.4, targets: 3, spread: 32, banner: '¡ALERTA: BOMBARDEO AÉREO!', color: '#f87171' },
+  wave: { label: 'Ola Gigante', duration: 5.5, banner: '¡ALERTA: OLA GIGANTE!', color: '#38bdf8' },
+  earthquake: { label: 'Terremoto Alpino', duration: 3.0, banner: '¡TERREMOTO! SALTA', color: '#fbbf24' },
+  tornado: { label: 'Tornado Rural', duration: 6.5, banner: '¡TORNADO EN LA GRANJA!', color: '#e7e5e4' },
+  volcano_eruption: { label: 'Erupción de Magma', duration: 3.6, targets: 4, spread: 34, banner: '¡ALERTA: ERUPCIÓN DE MAGMA!', color: '#fb923c' },
+  harbor_storm: { label: 'Descarga Portuaria', duration: 3.2, targets: 3, spread: 30, banner: '¡ALERTA: DESCARGA ELÉCTRICA!', color: '#38bdf8' },
+};
+
 interface ActiveArenaEvent {
-  kind: 'airstrike' | 'wave' | 'earthquake' | 'tornado' | 'volcano_eruption' | 'harbor_storm';
+  kind: ArenaEventKind;
   label: string;
   timer: number;
   duration: number;
   triggered: boolean;
-  mesh: THREE.Object3D;
-  targets: Array<{ x: number; z: number; exploded: boolean }>;
+  visual: EventVisual;
+  targets: Array<{ x: number; z: number }>;
   waveZ: number;
   tornadoPos: THREE.Vector3;
   tornadoDir: THREE.Vector3;
@@ -1413,6 +1431,9 @@ export class KaijuArenaEngine {
     for (const id of Object.keys(PROJECTILE_TRAILS)) {
       if (id !== 'rubble') this.effectSamples.add(createProjectileVisual(id as KaijuSpecies['speciesId'], this.effectModels, this.getActiveEnvMap()));
     }
+    for (const kind of Object.values(EVENT_BY_ARENA)) {
+      this.effectSamples.add(createEventVisual(kind, [{ x: 0, z: 0 }], this.effectModels).root);
+    }
     this.scene.add(this.effectSamples);
     this.renderer.compile(this.scene, this.camera);
   }
@@ -2047,8 +2068,8 @@ export class KaijuArenaEngine {
 
   private clearArenaEvent(): void {
     if (this.activeEvent) {
-      this.scene.remove(this.activeEvent.mesh);
-      this.activeEvent.mesh.traverse((c) => {
+      this.scene.remove(this.activeEvent.visual.root);
+      this.activeEvent.visual.root.traverse((c) => {
         if (c instanceof THREE.Mesh) {
           c.geometry.dispose();
           const m = c.material;
@@ -8949,175 +8970,32 @@ export class KaijuArenaEngine {
   }
 
   private startArenaEvent(): void {
-    const id = this.selectedArenaId;
+    const kind = EVENT_BY_ARENA[this.selectedArenaId];
+    const { label, duration, targets: count = 0, spread = 0, banner, color } = ARENA_EVENTS[kind];
     this.sound.playEventWarning();
-    if (id === 'city') {
-      const group = new THREE.Group();
-      const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
-      for (let i = 0; i < 3; i++) {
-        const tx = (this.simRandom() - 0.5) * 32;
-        const tz = (this.simRandom() - 0.5) * 32;
-        targets.push({ x: tx, z: tz, exploded: false });
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(4.2, 5.1, 28),
-          new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(tx, 0.14, tz);
-        group.add(ring);
-      }
-      this.scene.add(group);
-      this.activeEvent = {
-        kind: 'airstrike',
-        label: 'Bombardeo Aéreo',
-        timer: 0,
-        duration: 3.4,
-        triggered: false,
-        mesh: group,
-        targets,
-        waveZ: 0,
-        tornadoPos: new THREE.Vector3(),
-        tornadoDir: new THREE.Vector3(),
-      };
-      this.postBanner('¡ALERTA: BOMBARDEO AÉREO!', '#f87171');
-    } else if (id === 'beach') {
-      const wave = new THREE.Mesh(
-        new THREE.BoxGeometry(62, 4.6, 5.2),
-        new THREE.MeshStandardMaterial({
-          color: 0x0ea5e9,
-          emissive: 0x0284c7,
-          emissiveIntensity: 0.45,
-          transparent: true,
-          opacity: 0.68,
-          roughness: 0.15,
-        })
-      );
-      wave.position.set(0, 2.2, -31);
-      this.scene.add(wave);
-      this.activeEvent = {
-        kind: 'wave',
-        label: 'Ola Gigante',
-        timer: 0,
-        duration: 5.5,
-        triggered: false,
-        mesh: wave,
-        targets: [],
-        waveZ: -31,
-        tornadoPos: new THREE.Vector3(),
-        tornadoDir: new THREE.Vector3(),
-      };
-      this.postBanner('¡ALERTA: OLA GIGANTE!', '#38bdf8');
-    } else if (id === 'mountains') {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(24, 27, 36),
-        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(0, 0.12, 0);
-      this.scene.add(ring);
-      this.activeEvent = {
-        kind: 'earthquake',
-        label: 'Terremoto Alpino',
-        timer: 0,
-        duration: 3.0,
-        triggered: false,
-        mesh: ring,
-        targets: [],
-        waveZ: 0,
-        tornadoPos: new THREE.Vector3(),
-        tornadoDir: new THREE.Vector3(),
-      };
-      this.postBanner('¡TERREMOTO! SALTA', '#fbbf24');
-    } else if (id === 'volcano') {
-      const group = new THREE.Group();
-      const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
-      for (let i = 0; i < 4; i++) {
-        const tx = (this.simRandom() - 0.5) * 34;
-        const tz = (this.simRandom() - 0.5) * 34;
-        targets.push({ x: tx, z: tz, exploded: false });
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(3.8, 4.9, 28),
-          new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(tx, 0.14, tz);
-        group.add(ring);
-      }
-      this.scene.add(group);
-      this.activeEvent = {
-        kind: 'volcano_eruption',
-        label: 'Erupción de Magma',
-        timer: 0,
-        duration: 3.6,
-        triggered: false,
-        mesh: group,
-        targets,
-        waveZ: 0,
-        tornadoPos: new THREE.Vector3(),
-        tornadoDir: new THREE.Vector3(),
-      };
-      this.postBanner('¡ALERTA: ERUPCIÓN DE MAGMA!', '#fb923c');
-    } else if (id === 'harbor') {
-      const group = new THREE.Group();
-      const targets: Array<{ x: number; z: number; exploded: boolean }> = [];
-      for (let i = 0; i < 3; i++) {
-        const tx = (this.simRandom() - 0.5) * 30;
-        const tz = (this.simRandom() - 0.5) * 30;
-        targets.push({ x: tx, z: tz, exploded: false });
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(4.0, 4.8, 28),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(tx, 0.14, tz);
-        group.add(ring);
-      }
-      this.scene.add(group);
-      this.activeEvent = {
-        kind: 'harbor_storm',
-        label: 'Descarga Portuaria',
-        timer: 0,
-        duration: 3.2,
-        triggered: false,
-        mesh: group,
-        targets,
-        waveZ: 0,
-        tornadoPos: new THREE.Vector3(),
-        tornadoDir: new THREE.Vector3(),
-      };
-      this.postBanner('¡ALERTA: DESCARGA ELÉCTRICA!', '#38bdf8');
-    } else {
-      const group = new THREE.Group();
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(4.2, 16.0, 14, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: 0xd6d3d1,
-          transparent: true,
-          opacity: 0.52,
-          side: THREE.DoubleSide,
-          wireframe: false,
-        })
-      );
-      cone.rotation.x = Math.PI;
-      cone.position.y = 8.0;
-      group.add(cone);
-      const startX = (this.simRandom() < 0.5 ? -1 : 1) * 18;
-      group.position.set(startX, 0, -10);
-      this.scene.add(group);
-      this.activeEvent = {
-        kind: 'tornado',
-        label: 'Tornado Rural',
-        timer: 0,
-        duration: 6.5,
-        triggered: false,
-        mesh: group,
-        targets: [],
-        waveZ: 0,
-        tornadoPos: new THREE.Vector3(startX, 0, -10),
-        tornadoDir: new THREE.Vector3(-Math.sign(startX) * 6.5, 0, 3.8),
-      };
-      this.postBanner('¡TORNADO EN LA GRANJA!', '#e7e5e4');
-    }
+    const targets = Array.from({ length: count }, () => ({
+      x: (this.simRandom() - 0.5) * spread,
+      z: (this.simRandom() - 0.5) * spread,
+    }));
+    const startX = kind === 'tornado' ? (this.simRandom() < 0.5 ? -1 : 1) * 18 : 0;
+    const visual = createEventVisual(kind, targets, this.effectModels);
+    this.activeEvent = {
+      kind,
+      label,
+      timer: 0,
+      duration,
+      triggered: false,
+      visual,
+      targets,
+      waveZ: -31,
+      tornadoPos: new THREE.Vector3(startX, 0, -10),
+      tornadoDir: new THREE.Vector3(-Math.sign(startX) * 6.5, 0, 3.8),
+    };
+    if (kind === 'wave') visual.root.position.z = this.activeEvent.waveZ;
+    if (kind === 'tornado') visual.root.position.copy(this.activeEvent.tornadoPos);
+    visual.update(0);
+    this.scene.add(visual.root);
+    this.postBanner(banner, color);
   }
 
   private movePlatforms(): void {
@@ -9152,15 +9030,10 @@ export class KaijuArenaEngine {
 
     const ev = this.activeEvent;
     ev.timer += dt;
+    ev.visual.update(ev.timer);
 
     if (ev.kind === 'airstrike') {
-      if (!ev.triggered) {
-        const pulse = 0.84 + Math.sin(ev.timer * 18.0) * 0.14;
-        ev.mesh.children.forEach((c) => {
-          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.22 - ev.timer * 0.25, 0.65, 1.22));
-        });
-      }
-      if (ev.timer >= 1.9 && !ev.triggered) {
+      if (ev.timer >= EVENT_STRIKES.airstrike.at && !ev.triggered) {
         ev.triggered = true;
         this.sound.playExplosion();
         this.screenShake = Math.max(this.screenShake, 0.9);
@@ -9175,7 +9048,7 @@ export class KaijuArenaEngine {
           this.pushWaterRipple(t.x, t.z, 1.45);
           this.damageNearbyProps(p, 6.2, 82.0);
           for (const f of this.getLivingFighters()) {
-            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.6 && f.pos.y < 5.0) {
+            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= EVENT_STRIKES.airstrike.radius && f.pos.y < 5.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.65, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 16.0, 18.0, 1.1, dir, null, 'Bombardeo', 1.2);
             }
@@ -9183,13 +9056,7 @@ export class KaijuArenaEngine {
         }
       }
     } else if (ev.kind === 'volcano_eruption') {
-      if (!ev.triggered) {
-        const pulse = 0.86 + Math.sin(ev.timer * 19.0) * 0.14;
-        ev.mesh.children.forEach((c) => {
-          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.2 - ev.timer * 0.24, 0.68, 1.2));
-        });
-      }
-      if (ev.timer >= 1.85 && !ev.triggered) {
+      if (ev.timer >= EVENT_STRIKES.volcano_eruption.at && !ev.triggered) {
         ev.triggered = true;
         this.sound.playExplosion();
         this.screenShake = Math.max(this.screenShake, 0.92);
@@ -9204,7 +9071,7 @@ export class KaijuArenaEngine {
           this.pushWaterRipple(t.x, t.z, 1.65);
           this.damageNearbyProps(p, 5.8, 76.0);
           for (const f of this.getLivingFighters()) {
-            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.3 && f.pos.y < 5.2) {
+            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= EVENT_STRIKES.volcano_eruption.radius && f.pos.y < 5.2) {
               const dir = _vecC.set(f.pos.x - t.x, 0.72, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 15.0, 19.0, 1.15, dir, null, 'Erupción', 1.15);
               this.applyStatusEffect(f, 'burn', 2.8);
@@ -9213,13 +9080,7 @@ export class KaijuArenaEngine {
         }
       }
     } else if (ev.kind === 'harbor_storm') {
-      if (!ev.triggered) {
-        const pulse = 0.85 + Math.sin(ev.timer * 22.0) * 0.15;
-        ev.mesh.children.forEach((c) => {
-          c.scale.setScalar(pulse * THREE.MathUtils.clamp(1.18 - ev.timer * 0.25, 0.68, 1.18));
-        });
-      }
-      if (ev.timer >= 1.65 && !ev.triggered) {
+      if (ev.timer >= EVENT_STRIKES.harbor_storm.at && !ev.triggered) {
         ev.triggered = true;
         this.sound.playClash();
         this.screenShake = Math.max(this.screenShake, 0.82);
@@ -9233,7 +9094,7 @@ export class KaijuArenaEngine {
           this.pushWaterRipple(t.x, t.z, 1.55);
           this.damageNearbyProps(p, 5.6, 58.0);
           for (const f of this.getLivingFighters()) {
-            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= 5.4 && f.pos.y < 6.0) {
+            if (Math.hypot(f.pos.x - t.x, f.pos.z - t.z) <= EVENT_STRIKES.harbor_storm.radius && f.pos.y < 6.0) {
               const dir = _vecC.set(f.pos.x - t.x, 0.58, f.pos.z - t.z).normalize();
               this.applyKaijuHit(f, 13.0, 17.0, 1.1, dir, null, 'Descarga', 1.35);
               this.applyStatusEffect(f, 'shock', 1.8);
@@ -9243,7 +9104,10 @@ export class KaijuArenaEngine {
       }
     } else if (ev.kind === 'wave') {
       ev.waveZ += 12.2 * dt;
-      ev.mesh.position.z = ev.waveZ;
+      ev.visual.root.position.z = ev.waveZ;
+      if (Math.random() < dt * 16) {
+        this.spawnSmokePlume(_vecA.set((Math.random() - 0.5) * 60, 4.4, ev.waveZ + 1.5), 0xeaf6fb, 1, 0.9, 3.2, 1.2, 0.7);
+      }
       if (Math.random() < dt * 4.5) {
         this.pushWaterRipple((Math.random() - 0.5) * 32, ev.waveZ, 1.55);
       }
@@ -9263,16 +9127,15 @@ export class KaijuArenaEngine {
       }
     } else if (ev.kind === 'earthquake') {
       this.screenShake = Math.max(this.screenShake, 0.36);
-      if (!ev.triggered) {
-        ev.mesh.scale.setScalar(0.9 + Math.sin(ev.timer * 20.0) * 0.08);
-      }
-      if (ev.timer >= 1.5 && !ev.triggered) {
+      if (ev.timer >= EVENT_STRIKES.earthquake.at && !ev.triggered) {
         ev.triggered = true;
         this.sound.playBuildingCollapse();
         this.screenShake = 1.0;
         this.pushWaterRipple(0, 0, 2.1);
-        this.spawnSmokePlume(new THREE.Vector3(0, 0.8, 0), 0xa8a29e, 10, 2.2, 7.6, 2.4, 1.9);
-        this.spawnGroundDecal((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, 'crack', 7.4);
+        // Snow shaken off the whole floor.
+        for (let i = 0; i < 14; i++) {
+          this.spawnSmokePlume(_vecA.set((Math.random() - 0.5) * 50, 0.6, (Math.random() - 0.5) * 50), 0xf1f6fb, 2, 1.8, 6.4, 3.4, 1.7);
+        }
         this.spawnBouncingDebris(new THREE.Vector3(0, 1.8, 0), 0x78716c, 8);
         for (const f of this.getLivingFighters()) {
           if (f.isOnFloor) {
@@ -9288,11 +9151,10 @@ export class KaijuArenaEngine {
         }
       }
     } else if (ev.kind === 'tornado') {
-      ev.mesh.rotation.y += dt * 7.5;
       ev.tornadoPos.addScaledVector(ev.tornadoDir, dt);
       if (Math.abs(ev.tornadoPos.x) > 22) ev.tornadoDir.x *= -1;
       if (Math.abs(ev.tornadoPos.z) > 22) ev.tornadoDir.z *= -1;
-      ev.mesh.position.copy(ev.tornadoPos);
+      ev.visual.root.position.copy(ev.tornadoPos);
       if (this.biome) {
         for (const s of this.biome.structures) {
           if (s.collapseState === 'intact' && Math.hypot(s.pos.x - ev.tornadoPos.x, s.pos.z - ev.tornadoPos.z) < 6.4) {
@@ -9302,7 +9164,7 @@ export class KaijuArenaEngine {
       }
       for (const f of this.getLivingFighters()) {
         const d = Math.hypot(f.pos.x - ev.tornadoPos.x, f.pos.z - ev.tornadoPos.z);
-        if (d < 7.0) {
+        if (d < TORNADO_REACH) {
           f.vel.y = Math.max(f.vel.y, 10.5);
           f.vel.x += (ev.tornadoPos.x - f.pos.x) * dt * 5.2;
           f.vel.z += (ev.tornadoPos.z - f.pos.z) * dt * 5.2;
