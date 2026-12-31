@@ -236,7 +236,7 @@ export class ProductionGlbRuntimeController {
   }
 
   private play(name: string, loop: boolean, timeScale = 1, forceRestart = false, startTime = 0, maxBlend = Infinity): void {
-    const clampedRate = THREE.MathUtils.clamp(timeScale, 0.78, 1.72);
+    const clampedRate = THREE.MathUtils.clamp(timeScale, name.includes('Gait_') ? 0.5 : 0.78, 1.72);
     if (!forceRestart && this.currentKey === name) {
       this.currentAction?.setEffectiveTimeScale(clampedRate);
       return;
@@ -435,12 +435,11 @@ export class ProductionGlbRuntimeController {
     this.jumpTakeoffActive = false;
 
     const moving = frame.horizontalSpeed > Math.max(0.75, frame.walkSpeed * 0.09);
-    if (moving && frame.sprinting) {
-      const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed * 1.52), 0.94, 1.28);
-      this.play(this.clip('Gait_Sprint'), true, rate);
-    } else if (moving) {
-      const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0.86, 1.18);
-      this.play(this.clip('Gait_Heavy_Walk'), true, rate);
+    if (moving) {
+      // The clips plant the foot at the full walk or sprint speed, so the rate follows the real speed.
+      const sprintSpeed = frame.walkSpeed * 1.48;
+      if (frame.sprinting) this.play(this.clip('Gait_Sprint'), true, frame.horizontalSpeed / sprintSpeed);
+      else this.play(this.clip('Gait_Heavy_Walk'), true, frame.horizontalSpeed / frame.walkSpeed);
     } else if (frame.matchOutcome) {
       this.play(this.clip(frame.matchOutcome), true);
     } else {

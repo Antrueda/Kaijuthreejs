@@ -7743,7 +7743,7 @@ export class KaijuArenaEngine {
       if (f.footstepTimer <= 0) {
         const heavyFactor =
           f.species.speciesId === 'bramble_titan' || f.species.speciesId === 'pyroclast' ? 1.15 : 1.0;
-        f.footstepTimer = (f.isSprinting ? 0.24 : 0.42) * heavyFactor;
+        f.footstepTimer = (f.isSprinting ? 0.24 : 0.28) * heavyFactor;
         this.sound.playFootstep(f.species.speciesId, f.isSprinting, this.selectedArenaId);
       }
     } else if (!f.isOnFloor) {
