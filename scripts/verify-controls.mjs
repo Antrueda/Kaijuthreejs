@@ -98,12 +98,13 @@ assert.doesNotMatch(steering, /specialJustPressed && frame\.upHeld/, 'el especia
 // In the air a tap sends only the rival down; the kaiju dives while the button is held.
 const dive = engine.match(/private updateDive\(f: FighterEntity, held: boolean, dt: number\): void (\{[\s\S]*?\n  \})/)[1];
 const updateDive = new Function('f', 'held', 'dt', 'CombatState', 'DIVE_HOLD_TIME', 'DIVE_SPEED', dive);
-const flyer = () => ({ verticalHeldTime: 0, diveReady: true, meteorActive: false, isOnFloor: false, combatState: 0, vel: { y: 2 } });
+const flyer = () => ({ verticalHeldTime: 0, diveReady: true, meteorActive: false, isOnFloor: false, combatState: 0, vel: { x: 9, y: 2, z: 9 } });
 const run = (f, held, steps) => { for (let i = 0; i < steps; i++) updateDive(f, held, 1 / 60, { NORMAL: 0 }, 0.14, -22); return f; };
 const tapped = run(run(flyer(), true, 5), false, 5);
 assert.ok(!tapped.meteorActive && tapped.vel.y === 2, 'un toque no baja al kaiju');
 const diving = run(flyer(), true, 20);
 assert.ok(diving.meteorActive && diving.vel.y === -22, 'mantener baja en picada');
+assert.ok(diving.vel.x === 0 && diving.vel.z === 0, 'la picada cae recta');
 assert.ok(!run(diving, false, 1).meteorActive && diving.vel.y > -10, 'soltar frena la bajada');
 // The held dive hits: whoever it falls on, whoever stands close to the crash, and each rival only once.
 const diveSource = engine.match(/private strikeWithDive\(f: FighterEntity, crash: boolean\): void (\{[\s\S]*?\n  \})/)[1];

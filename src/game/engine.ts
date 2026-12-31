@@ -6996,7 +6996,10 @@ export class KaijuArenaEngine {
       f.diveReady = false;
     } else if (f.verticalHeldTime >= DIVE_HOLD_TIME) {
       f.meteorActive = true;
+      // Straight down: with its running speed it would land metres past the rival below.
+      f.vel.x = 0;
       f.vel.y = DIVE_SPEED;
+      f.vel.z = 0;
     } else if (!held) {
       f.diveReady = false;
       if (f.meteorActive) f.vel.y = Math.max(f.vel.y, DIVE_SPEED / 3);
