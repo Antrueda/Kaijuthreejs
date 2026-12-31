@@ -582,46 +582,6 @@ export function createSoftGlowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Radial fracture crack decal texture stamped permanently onto the arena floor
- * after heavy slams and building collapses.
- */
-export function createCrackDecalTexture(): THREE.CanvasTexture {
-  const [canvas, ctx] = createCanvas(256, 256);
-  ctx.clearRect(0, 0, 256, 256);
-
-  const g = ctx.createRadialGradient(128, 128, 6, 128, 128, 108);
-  g.addColorStop(0, 'rgba(12, 14, 18, 0.72)');
-  g.addColorStop(0.45, 'rgba(20, 22, 28, 0.34)');
-  g.addColorStop(1, 'rgba(20, 22, 28, 0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-
-  ctx.strokeStyle = 'rgba(8, 10, 14, 0.9)';
-  ctx.lineCap = 'round';
-  const branches = 9;
-  for (let b = 0; b < branches; b++) {
-    let ang = (b / branches) * Math.PI * 2 + (b % 2) * 0.25;
-    let x = 128;
-    let y = 128;
-    ctx.lineWidth = 4.2 - (b % 3) * 0.8;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let s = 0; s < 5; s++) {
-      const len = 16 + ((b * 7 + s * 13) % 14);
-      ang += Math.sin(b * 3.1 + s * 2.3) * 0.32;
-      x += Math.cos(ang) * len;
-      y += Math.sin(ang) * len;
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
  * Charred radial scorch mark decal stamped onto the arena floor after explosions
  * and fiery/ultimate impacts.
  */
