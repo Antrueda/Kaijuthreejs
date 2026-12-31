@@ -39,9 +39,9 @@ const own = {
   FrostYeti: [['Ultimate', 0.72, 0.065, hands]],
   CyberDrake: [['Ultimate', 0.72, 0.065, wingTips]],
 };
-/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and tail; Bramble charges with its antlers; the Yeti and Bramble sweep with an arm. */
+/** Kraken strikes with its tentacles, the Drake with wings, feet and head, Pyroclast also with horns, jaws and tail; Bramble charges with its antlers; the Yeti, Bramble and Kong sweep with an arm. */
 const strikers = (kaiju, suffix, limbs) => {
-  if (kaiju === 'AbyssKraken' && /^Attack_(?!Tail)|Meteor/.test(suffix)) return whips;
+  if (kaiju === 'AbyssKraken' && /^Attack_|Meteor/.test(suffix)) return whips;
   if (kaiju === 'CyberDrake') {
     if (/Jab|Cross|Finisher/.test(suffix)) return wingTips;
     if (/Uppercut|Meteor/.test(suffix)) return ['Toe2.R', 'Toe2.L'];
@@ -50,7 +50,7 @@ const strikers = (kaiju, suffix, limbs) => {
   if (kaiju === 'Pyroclast' && /Uppercut|Lunge/.test(suffix)) return ['Head'];
   if (kaiju === 'Pyroclast' && /Meteor/.test(suffix)) return ['Tail_Tip'];
   if (kaiju === 'BrambleTitan' && suffix === 'Attack_Lunge') return ['Head'];
-  return (kaiju === 'FrostYeti' || kaiju === 'BrambleTitan') && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
+  return ['FrostYeti', 'BrambleTitan', 'MechaKong'].includes(kaiju) && suffix === 'Attack_Tail_Sweep' ? hands : limbs;
 };
 
 /** Skeleton and clips only: Node cannot decode the textures. */
@@ -108,18 +108,28 @@ const rows = await Promise.all(Object.entries(models).map(async ([kaiju, file]) 
     out.push([suffix, gap]);
   }
   assert.ok(kaiju === 'MechaKong' || animations.some((c) => c.name.endsWith('Special_Launch')), `${kaiju}: falta su disparo`);
-  const pose = (suffix, at) => {
+  const pose = (suffix, at, bones = ['Head', ...hands]) => {
     const clip = animations.find((c) => c.name.endsWith(suffix));
     const mixer = new THREE.AnimationMixer(scene);
     mixer.clipAction(clip).play();
     mixer.setTime(at * (clip.duration - 1e-4));
     scene.updateMatrixWorld(true);
-    return ['Head', ...hands].flatMap((name) =>
+    return bones.flatMap((name) =>
       scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)).getWorldPosition(new THREE.Vector3()).toArray());
   };
   assert.ok(animations.some((c) => c.name.endsWith('_Dive_Land')), `${kaiju}: falta el choque de la picada`);
-  for (const loop of ['_Dive', 'Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle']) {
+  for (const loop of ['_Dive', 'Idle_Threat', 'Gait_Heavy_Walk', 'Gait_Sprint', 'Grab_Hold', 'Grabbed_Struggle', '_Guard', '_Victory', '_Defeat']) {
     assert.ok(distance(pose(loop, 0), pose(loop, 1)) < 0.03, `${kaiju} ${loop}: el ciclo da un salto`);
+  }
+  // Whoever guards, wins, loses or gets up is not shown just standing there.
+  for (const clip of ['_Guard', '_Victory', '_Defeat', '_Get_Up']) {
+    const bones = kaiju === 'CyberDrake' ? ['Head', ...wingTips] : undefined;
+    assert.ok(distance(pose(clip, 0, bones), pose('Idle_Threat', 0, bones)) > 0.5, `${kaiju} ${clip}: se confunde con la postura de reposo`);
+  }
+  const grounded = ['_Get_Up', 'Jump_Land', 'Hit_Recoil', 'Roar_Threat', 'Rubble_Throw', 'Dodge_Left', 'Dodge_Right', 'Dodge_Forward', 'Dodge_Backward',
+    'Attack_Jab', 'Attack_Claw_Cross', 'Attack_Finisher', 'Attack_Uppercut', 'Attack_Tail_Sweep', 'Attack_Lunge', 'Attack_Heavy_Slam'];
+  for (const clip of grounded) {
+    assert.ok(distance(pose(clip, 1), pose('Idle_Threat', 0)) < 0.4, `${kaiju} ${clip}: no vuelve a su postura`);
   }
   stances.push([kaiju, pose('Idle_Threat', 0)]);
   return [kaiju, out];

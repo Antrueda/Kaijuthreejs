@@ -33,6 +33,10 @@ export const PYROCLAST_ANIMATION_CLIPS = [
   { name: 'Pyroclast_Special_Magma_Meteor', duration: 0.6, loop: false, purpose: 'downward air blow: somersault that brings the tail down like a club' },
   { name: 'Pyroclast_Dive', duration: 0.4, loop: true, purpose: 'plunge behind the downward blow, feet first' },
   { name: 'Pyroclast_Dive_Land', duration: 0.56, loop: false, purpose: 'crash into the floor after a plunge' },
+  { name: 'Pyroclast_Guard', duration: 1.6, loop: true, purpose: 'forearms crossed while the shield is up' },
+  { name: 'Pyroclast_Get_Up', duration: 0.68, loop: false, purpose: 'pushes itself up after a knockdown' },
+  { name: 'Pyroclast_Victory', duration: 2.4, loop: true, purpose: 'roar of the winner' },
+  { name: 'Pyroclast_Defeat', duration: 3.2, loop: true, purpose: 'the loser on one knee' },
   { name: 'Pyroclast_Special_Tectonic_Eruption', duration: 1.15, loop: false, purpose: 'wide grounded brace and seismic release' },
   { name: 'Pyroclast_Air_Recovery', duration: 0.52, loop: false, purpose: 'aerial recovery twist with compact tuck and counter-rotation' },
 ] as const;

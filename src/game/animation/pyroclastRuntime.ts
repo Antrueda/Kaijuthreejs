@@ -20,6 +20,8 @@ export interface PyroclastRuntimeFrame {
   gliding?: boolean;
   /** Plunging behind a downward blow. */
   diving?: boolean;
+  /** Set once the match is over: clip that shows who won. */
+  matchOutcome?: 'Victory' | 'Defeat' | null;
   verticalSpeed: number;
   dodgeSide: -1 | 1;
   dodgeDirection: 'left' | 'right' | 'forward' | 'backward';
@@ -331,7 +333,7 @@ export class PyroclastRuntimeController {
     }
     if (frame.combatState === 'GETTING_UP') {
       this.jumpTakeoffActive = false;
-      if (this.currentKey !== 'Pyroclast_Jump_Land') this.playOneShotForDuration('Pyroclast_Jump_Land', 0.68);
+      if (this.currentKey !== 'Pyroclast_Get_Up') this.playOneShotForDuration('Pyroclast_Get_Up', 0.68);
       return;
     }
 
@@ -412,6 +414,12 @@ export class PyroclastRuntimeController {
       return;
     }
 
+    if (frame.grounded && (frame.combatState === 'SHIELDING' || frame.combatState === 'PARRYING')) {
+      this.jumpTakeoffActive = false;
+      this.play('Pyroclast_Guard', true, 1, false, 0, 0.08);
+      return;
+    }
+
     if (frame.combatState === 'HITSTUN' || frame.combatState === 'STAGGERED' || frame.combatState === 'SHIELD_BROKEN') {
       this.jumpTakeoffActive = false;
       if (this.currentKey !== 'Pyroclast_Hit_Recoil') this.play('Pyroclast_Hit_Recoil', false, 1.0, true);
@@ -457,6 +465,8 @@ export class PyroclastRuntimeController {
     } else if (moving) {
       const rate = THREE.MathUtils.clamp(frame.horizontalSpeed / Math.max(1, frame.walkSpeed), 0.86, 1.18);
       this.play('Pyroclast_Gait_Heavy_Walk', true, rate);
+    } else if (frame.matchOutcome) {
+      this.play(`Pyroclast_${frame.matchOutcome}`, true);
     } else {
       this.play('Pyroclast_Idle_Threat', true, 1);
     }
